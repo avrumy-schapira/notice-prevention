@@ -37,6 +37,7 @@ export function FilingPanel({ filingId }: { filingId: string }) {
   const [job, setJob] = useState<Job | null>(null)
   const [banks, setBanks] = useState<FBank[]>([])
   const [agentSeen, setAgentSeen] = useState<string | null>(null)
+  const [showErr, setShowErr] = useState(false)
 
   const load = useCallback(async () => {
     const [a, b, c] = await Promise.all([
@@ -110,13 +111,22 @@ export function FilingPanel({ filingId }: { filingId: string }) {
           )}
         </div>
         {job && job.status !== 'done' && (
-          <div className={`flex h-11 items-center gap-2 border-b px-5 text-sm ${job.status === 'error' ? 'border-red-100 bg-red-50 text-red-700' : 'border-zinc-100 bg-zinc-50 text-zinc-700'}`}>
-            {job.status === 'error' ? <AlertTriangle className="h-4 w-4" /> : <Loader2 className="h-4 w-4 animate-spin" />}
-            {job.status === 'waiting' && (agentSeen && Date.now() - new Date(agentSeen).getTime() < 120_000
-              ? 'Waiting for the agent to pick this up…'
-              : 'Waiting for the agent. It isn’t running right now. Start it on the admin computer with UltraTax open.')}
-            {job.status === 'running' && 'Pulling from UltraTax… this takes about 30–45 seconds.'}
-            {job.status === 'error' && <>Pull failed: {job.error}</>}
+          <div className={`flex items-start gap-2 border-b px-5 py-3 text-sm ${job.status === 'error' ? 'border-red-100 bg-red-50 text-red-700' : 'border-zinc-100 bg-zinc-50 text-zinc-700'}`}>
+            {job.status === 'error' ? <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" /> : <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin" />}
+            <div className="min-w-0 flex-1">
+              {job.status === 'waiting' && (agentSeen && Date.now() - new Date(agentSeen).getTime() < 120_000
+                ? 'Waiting for the agent to pick this up…'
+                : 'Waiting for the agent. It isn’t running right now. Start it on the admin computer with UltraTax open.')}
+              {job.status === 'running' && 'Pulling from UltraTax… this takes about 30–45 seconds.'}
+              {job.status === 'error' && (
+                <>
+                  <p className={`whitespace-pre-wrap break-words ${showErr ? '' : 'line-clamp-2'}`}>Pull failed: {job.error}</p>
+                  {(job.error?.length ?? 0) > 160 && (
+                    <button onClick={() => setShowErr(!showErr)} className="mt-1 text-xs font-medium underline">{showErr ? 'Hide details' : 'Show details'}</button>
+                  )}
+                </>
+              )}
+            </div>
           </div>
         )}
         <ol className="grid grid-cols-5">

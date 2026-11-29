@@ -4,7 +4,9 @@ import { supabase } from '../lib/supabase'
 import { useAuth } from '../lib/auth'
 import { date, dateTime, method, money } from '../lib/format'
 import { FILING_SELECT, type Filing, type PaymentLine } from '../lib/types'
-import { Badge, Button, Card, Empty, Loading, SectionTitle, StatusBadge, Sub, Table, Td, Tr } from './ui'
+import { Badge, Button, Card, Empty, Loading, SectionTitle, Sub, Table, Td, Tr } from './ui'
+import { ProgressLabel } from './Progress'
+import { progress, staleEntry } from '../lib/progress'
 import { BankReveal } from './BankReveal'
 import { EmailModal } from './EmailModal'
 import { Modal } from './Modal'
@@ -29,7 +31,7 @@ const clientResponse = (l: PaymentLine) =>
       : <Badge>Waiting</Badge>
 
 // What the client sent back (new bank account), shown under the line
-const NewBank = ({ l }: { l: PaymentLine }) => l.response === 'modified' && l.new_method === 'efw' ? (
+const NewBank = ({ l }: { l: PaymentLine }) => l.response === 'modified' && l.new_method === 'efw' && !l.entered_in_ultratax_at ? (
   <div className="mt-1 rounded-md bg-amber-50 px-2 py-1 text-xs text-amber-900">
     <div className="mb-0.5 font-medium">Client’s new {l.new_account_type ?? 'checking'} account</div>
     <div><BankReveal kind="payment_line" id={l.id} field="new_routing" label="Routing" /></div>
@@ -168,6 +170,7 @@ export function FilingPanel({ filingId }: { filingId: string }) {
   // after entering in UltraTax, the next pull is the final pull
   const finalDue = !!f.ultratax_entered_at && (!f.final_pull_at || f.final_pull_at < f.ultratax_entered_at)
   const entryJob = job && ['set_bank', 'set_date_filed', 'enter_ultratax'].includes(job.kind)
+  const stale = staleEntry(f)
   const stepAt = [f.last_pull_at, f.email_sent_at, f.client_responded_at, f.final_pull_at, f.filed_at]
 
   return (
@@ -211,7 +214,7 @@ export function FilingPanel({ filingId }: { filingId: string }) {
       {emailing && <EmailModal filingId={filingId} entityId={f.entities.id} stage={f.stage} openFlags={open.length} onClose={() => setEmailing(false)} onSent={load} />}
       <Card>
         <div className="flex h-16 items-center justify-between border-b border-zinc-100 px-5">
-          <StatusBadge status={f.status} />
+          <ProgressLabel p={progress(f)} wide />
           {isAdmin && (
             <div className="flex gap-2">
               {finalDue
@@ -242,11 +245,6 @@ export function FilingPanel({ filingId }: { filingId: string }) {
             </div>
           </div>
         )}
-        {entryJob && job.status === 'done' && (
-          <div className="flex items-center gap-2 border-b border-emerald-100 bg-emerald-50 px-5 py-3 text-sm font-medium text-emerald-800">
-            <Check className="h-4 w-4" />Entered in UltraTax · {dateTime(job.finished_at)}
-          </div>
-        )}
         <ol className="grid grid-cols-5">
           {STEPS.map((label, i) => (
             <li key={label} className="flex items-center gap-3 border-r border-zinc-100 px-5 py-4 last:border-r-0">
@@ -262,11 +260,17 @@ export function FilingPanel({ filingId }: { filingId: string }) {
         </ol>
       </Card>
 
-      {flags.length > 0 && (
+      {(flags.length > 0 || stale) && (
         <section>
-          <SectionTitle>Checks {open.length > 0 && <Badge tone="amber">{open.length} open</Badge>}</SectionTitle>
+          <SectionTitle>Checks {open.length + (stale ? 1 : 0) > 0 && <Badge tone="amber">{open.length + (stale ? 1 : 0)} open</Badge>}</SectionTitle>
           <Card>
             <ul className="divide-y divide-zinc-100">
+              {stale && (
+                <li className="flex min-h-14 items-center gap-3 px-5 py-2">
+                  <AlertTriangle className="h-4 w-4 shrink-0 text-amber-500" />
+                  <div className="flex-1 text-sm">Entered in UltraTax on {date(f.ultratax_entered_at)} and not filed yet, so the date filed in UltraTax is old. Press Enter in UltraTax again.</div>
+                </li>
+              )}
               {flags.map((x) => (
                 <li key={x.id} className="flex min-h-14 items-center gap-3 px-5 py-2">
                   {x.status === 'open' ? <AlertTriangle className="h-4 w-4 shrink-0 text-amber-500" /> : <Check className="h-4 w-4 shrink-0 text-emerald-600" />}

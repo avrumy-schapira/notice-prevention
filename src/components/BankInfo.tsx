@@ -53,7 +53,7 @@ export function EntityBankInfo({ entity }: { entity: Ent }) {
 
   const load = useCallback(async () => {
     const [b, r] = await Promise.all([
-      supabase.from('bank_accounts').select('id, label, bank_name, account_type, last4, source, sources, last_used_at').eq('entity_id', entity.id).order('created_at'),
+      supabase.from('bank_accounts').select('id, label, bank_name, account_type, last4, source, sources, last_used_at').eq('entity_id', entity.id).is('retired_at', null).order('created_at'),
       supabase.from('email_recipients').select('id, email').eq('entity_id', entity.id).order('created_at'),
     ])
     setBanks((b.data as Bank[]) ?? []); setRecs((r.data as Rec[]) ?? [])

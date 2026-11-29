@@ -178,7 +178,7 @@ function PlanEditor({ entityId, rate, onClose, onSaved }: { entityId: string; ra
 
   const loadBanks = useCallback(async () => {
     const [b, e] = await Promise.all([
-      supabase.from('bank_accounts').select('id, last4, label, account_type').eq('entity_id', entityId).order('created_at'),
+      supabase.from('bank_accounts').select('id, last4, label, account_type').eq('entity_id', entityId).is('retired_at', null).order('created_at'),
       supabase.from('entities').select('return_type').eq('id', entityId).single(),
     ])
     setBanks((b.data as Bank[]) ?? []); setReturnType(e.data?.return_type ?? null)

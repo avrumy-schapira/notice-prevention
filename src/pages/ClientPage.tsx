@@ -8,7 +8,7 @@ type Line = {
   id: string; department: string; tax_type: string; direction: 'due' | 'refund'; amount: number; method: string | null
   last4: string | null; payment_date: string | null; response: string; new_method: string | null; new_last4: string | null; paid: string | null
 }
-type Data = { state: 'open' | 'used' | 'expired' | 'filed' | 'not_found'; purpose: 'review' | 'paid_check'; client: string; tax_year: number; stage: string; lines: Line[] }
+type Data = { state: 'open' | 'used' | 'expired' | 'filed' | 'not_found'; purpose: 'review' | 'paid_check'; client: string; return_type: string | null; tax_year: number; stage: string; lines: Line[] }
 type Answer = { action?: 'confirm' | 'modify'; method: 'efw' | 'credit_card' | 'check'; routing: string; routing2: string; account: string; account2: string; account_type: 'checking' | 'savings' }
 
 const DEPT: Record<string, string> = { IRS: 'IRS (federal)', NYS: 'New York State', NYC: 'New York City', NJ: 'New Jersey' }
@@ -72,7 +72,18 @@ export function ClientPage() {
   if (d.state === 'expired') return <Note title="This link has expired">Please call our office or reply to our email.</Note>
 
   const what = d.stage === 'extension' ? `${d.tax_year} tax extension` : `${d.tax_year} tax return`
-  const set = (id: string, p: Partial<Answer>) => { setCopied(null); setAns({ ...ans, [id]: { ...(ans[id] ?? blank()), ...p } }) }
+  // 1065 / 1120 / 1120-S: New York State and New York City use one bank in UltraTax, so a new bank on one is used for both
+  const nyOne = ['1065', '1120', '1120-S'].includes(d.return_type ?? '')
+  const isNY = (l: Line) => nyOne && (l.department === 'NYS' || l.department === 'NYC')
+  const nyPair = d.lines.filter(isNY).length > 1
+  const set = (id: string, p: Partial<Answer>) => {
+    setCopied(null)
+    const next = { ...ans, [id]: { ...(ans[id] ?? blank()), ...p } }
+    const a = next[id], line = d.lines.find((x) => x.id === id)
+    if (line && isNY(line) && a.action === 'modify' && a.method === 'efw')
+      for (const o of d.lines) if (o.id !== id && isNY(o) && (o.method === 'efw' || o.direction === 'refund')) next[o.id] = { ...a }
+    setAns(next)
+  }
   // same new bank for every other payment / refund, so the client types it once
   const applyToOthers = (id: string) => {
     const a = ans[id]
@@ -166,6 +177,7 @@ export function ClientPage() {
                       <label className="text-sm"><span className="mb-1 block text-zinc-600">Routing number again</span><input className={input} inputMode="numeric" autoComplete="off" maxLength={9} value={a.routing2} onPaste={(e) => e.preventDefault()} onChange={(e) => set(l.id, { routing2: e.target.value.replace(/\D/g, '') })} /></label>
                       <label className="text-sm"><span className="mb-1 block text-zinc-600">Account number</span><input className={input} inputMode="numeric" autoComplete="off" maxLength={17} value={a.account} onChange={(e) => set(l.id, { account: e.target.value.replace(/\D/g, '') })} /></label>
                       <label className="text-sm"><span className="mb-1 block text-zinc-600">Account number again</span><input className={input} inputMode="numeric" autoComplete="off" maxLength={17} value={a.account2} onPaste={(e) => e.preventDefault()} onChange={(e) => set(l.id, { account2: e.target.value.replace(/\D/g, '') })} /></label>
+                      {nyPair && isNY(l) && <p className="sm:col-span-2 text-sm text-zinc-500">New York State and New York City are paid from one bank, so this bank is used for both.</p>}
                       <div className="sm:col-span-2 flex gap-2"><Choice on={a.account_type === 'checking'} onClick={() => set(l.id, { account_type: 'checking' })}>Checking</Choice><Choice on={a.account_type === 'savings'} onClick={() => set(l.id, { account_type: 'savings' })}>Savings</Choice></div>
                       {d.lines.length > 1 && !problem(a) && (
                         copied === l.id

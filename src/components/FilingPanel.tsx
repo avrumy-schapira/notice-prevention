@@ -37,6 +37,22 @@ const paymentStatus = (l: PaymentLine) =>
         : l.client_paid_response === 'paid' ? <Badge tone="blue">Client says paid</Badge>
           : <Badge>Pending</Badge>
 
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
+const ACTION: Record<string, string> = {
+  email_sent: 'Review email sent', reminder_sent: 'Reminder sent', payment_check_sent: '“Did it go through” email sent',
+  client_answered: 'Client answered', client_paid_answer: 'Client answered: paid or not', auto_email_skipped: 'Automatic email skipped',
+  auto_email_failed: 'Automatic email failed', pull_done: 'Pull done', final_pull_done: 'Final pull done', pull_failed: 'Pull failed',
+  pull_requested: 'Pull requested', final_pull_requested: 'Final pull requested', marked_filed: 'Marked as filed',
+  preparer_approved_in_karbon: 'Preparer approved in Karbon', automatic_emails_on: 'Automatic emails turned on', automatic_emails_off: 'Automatic emails turned off',
+}
+const actionLabel = (a: string) => ACTION[a] ?? cap(a.replaceAll('_', ' '))
+// "Job 12 · Payment lines 3 · Test" instead of raw keys
+const detailText = (d: Record<string, unknown> | null) => {
+  if (!d) return ''
+  return Object.entries(d).filter(([k, v]) => v !== false && v != null && v !== '' && k !== 'key')
+    .map(([k, v]) => (v === true ? cap(k) : `${cap(k.replaceAll('_', ' '))}: ${typeof v === 'string' && !v.includes('@') ? cap(v) : v}`)).join(' · ')
+}
+
 const STEPS = ['Pulled', 'Emailed', 'Client answered', 'Final pull', 'Filed'] as const
 
 export function FilingPanel({ filingId }: { filingId: string }) {
@@ -147,7 +163,7 @@ export function FilingPanel({ filingId }: { filingId: string }) {
               {job.status === 'waiting' && (agentSeen && Date.now() - new Date(agentSeen).getTime() < 120_000
                 ? 'Waiting for the agent to pick this up…'
                 : 'Waiting for the agent. It isn’t running right now. Start it on the admin computer with UltraTax open.')}
-              {job.status === 'running' && 'Pulling from UltraTax… this takes about 30–45 seconds.'}
+              {job.status === 'running' && 'Pulling from UltraTax… this takes a few seconds.'}
               {job.status === 'error' && (
                 <>
                   <p className={`whitespace-pre-wrap break-words ${showErr ? '' : 'line-clamp-2'}`}>Pull failed: {job.error}</p>
@@ -204,7 +220,7 @@ export function FilingPanel({ filingId }: { filingId: string }) {
                   <Td className="text-zinc-600">{b.screen}</Td>
                   <Td><BankReveal kind="filing_bank" id={b.id} field="routing" /></Td>
                   <Td><BankReveal kind="filing_bank" id={b.id} field="account" last4={b.last4} /></Td>
-                  <Td className="capitalize text-zinc-600">{b.account_type ?? '—'}</Td>
+                  <Td className="text-zinc-600 first-letter:uppercase">{b.account_type ?? '—'}</Td>
                 </Tr>
               ))}
             </Table>
@@ -270,7 +286,7 @@ export function FilingPanel({ filingId }: { filingId: string }) {
               {log.map((x) => (
                 <Tr key={x.id}>
                   <Td className="text-zinc-500">{dateTime(x.created_at)}</Td>
-                  <Td><span className="first-letter:uppercase">{x.action.replaceAll('_', ' ')}</span>{x.details && Object.keys(x.details).length ? <span className="ml-2 text-zinc-400">{Object.entries(x.details).map(([k, v]) => `${k}: ${v}`).join(' · ')}</span> : null}</Td>
+                  <Td><span>{actionLabel(x.action)}</span>{detailText(x.details) && <span className="ml-2 text-zinc-400">{detailText(x.details)}</span>}</Td>
                   <Td className="text-zinc-500">{x.profiles?.email?.split('@')[0] ?? 'system'}</Td>
                 </Tr>
               ))}

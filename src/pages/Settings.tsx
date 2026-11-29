@@ -52,7 +52,7 @@ function Senders() {
             <li key={role} className="flex items-center gap-4 px-5 py-4">
               <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-zinc-100"><Mail className="h-5 w-5 text-zinc-600" /></div>
               <div className="min-w-0 flex-1">
-                <div className="text-sm font-medium">{label}: {senders === null ? '…' : own ? own.email : fallback ? <span className="text-amber-700">using {fallback.email} for now</span> : 'not connected'}</div>
+                <div className="text-sm font-medium">{label}: {senders === null ? '…' : own ? own.email : fallback ? <span className="text-amber-700">Using {fallback.email} for now</span> : 'Not connected'}</div>
                 <div className="text-xs text-zinc-500">{hint}{own ? ` · connected ${dateTime(own.connected_at)}` : ''}</div>
               </div>
               <Button variant={own ? 'secondary' : 'primary'} disabled={!!busy} onClick={() => connect(role)}>{own ? 'Change' : 'Connect Gmail'}</Button>
@@ -152,7 +152,7 @@ export function Settings() {
           <SectionTitle>Rates</SectionTitle>
           <Card className="max-w-xl space-y-5 p-6">
             {rows.map((r, i) => (
-              <Field key={r.key} label={r.key.replaceAll('_', ' ')} hint={r.note}>
+              <Field key={r.key} label={r.key.charAt(0).toUpperCase() + r.key.slice(1).replaceAll('_', ' ')} hint={r.note}>
                 <input className={inputCls} value={r.value} onChange={(e) => setRows(rows.map((x, j) => j === i ? { ...x, value: e.target.value } : x))} />
               </Field>
             ))}

@@ -81,7 +81,7 @@ export function PlansList({ entityIds, entityId, showEntity }: { entityIds?: str
                   <Td className="font-medium">{p.department}</Td>
                   <Td className="tabular-nums">{p.tax_year}</Td>
                   <Td right className="font-medium tabular-nums">{money(p.target_amount)}</Td>
-                  <Td className="capitalize text-zinc-600">{p.frequency} · {WHO[p.who_pays]}</Td>
+                  <Td className="text-zinc-600 first-letter:uppercase">{p.frequency} · {WHO[p.who_pays]}</Td>
                   <Td>
                     <div className="flex items-center gap-2">
                       <div className="h-1.5 w-20 overflow-hidden rounded-full bg-zinc-100"><div className="h-full bg-zinc-900" style={{ width: `${pays.length ? (made / pays.length) * 100 : 0}%` }} /></div>
@@ -121,12 +121,12 @@ function PlanModal({ plan, rate, onClose, onChanged }: { plan: Plan; rate: numbe
       <div className="-mx-6 -mt-6 mb-0" />
       <div className="mb-5 grid grid-cols-4 gap-4 rounded-lg border border-zinc-200 bg-zinc-50 p-4">
         <div><div className="text-xs text-zinc-500">Total</div><div className="font-semibold tabular-nums">{money(plan.target_amount)}</div></div>
-        <div><div className="text-xs text-zinc-500">Schedule</div><div className="capitalize">{plan.frequency}, day {plan.pay_day}</div></div>
+        <div><div className="text-xs text-zinc-500">Schedule</div><div className="first-letter:uppercase">{plan.frequency}, day {plan.pay_day}</div></div>
         <div><div className="text-xs text-zinc-500">Paid from</div><div>{plan.bank_accounts ? `•••• ${plan.bank_accounts.last4}` : '—'}</div></div>
         <div>
           <div className="text-xs text-zinc-500">Penalty savings</div>
           <div className="flex items-center gap-2"><span className="font-semibold tabular-nums text-emerald-700">{money(savings)}</span>
-            <button onClick={toggleSavings} className="text-xs text-zinc-500 underline">{plan.show_savings ? 'shown to client' : 'hidden from client'}</button></div>
+            <button onClick={toggleSavings} className="text-xs text-zinc-500 underline">{plan.show_savings ? 'Shown to client' : 'Hidden from client'}</button></div>
         </div>
       </div>
       <Table cols={[['#', '44px'], ['Date', '120px'], ['Counts for', '120px'], ['Amount', '110px', 'right'], ['Who pays', '130px'], ['Status', '110px'], ['', '', 'right']]}>
@@ -319,7 +319,7 @@ function PlanEditor({ entityId, rate, onClose, onSaved }: { entityId: string; ra
             <Table cols={[['Date'], ['Counts for', '160px'], ['Amount', '140px', 'right']]}>
               {schedule.map((p) => (
                 <Tr key={p.seq} className={p.due_date < today() ? 'text-zinc-400' : ''}>
-                  <Td className="tabular-nums">{date(p.due_date)}{p.due_date < today() && <span className="ml-2 text-xs">already past</span>}</Td>
+                  <Td className="tabular-nums">{date(p.due_date)}{p.due_date < today() && <span className="ml-2 text-xs">Already past</span>}</Td>
                   <Td>{date(p.installment_deadline)}</Td>
                   <Td right className="font-medium tabular-nums">{money(p.amount)}</Td>
                 </Tr>

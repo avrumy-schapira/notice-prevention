@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Paperclip, RotateCcw, Send, X } from 'lucide-react'
+import { Pencil, Paperclip, RotateCcw, Send, X } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { Button } from './ui'
 import { Field, Modal, inputCls } from './Modal'
@@ -37,6 +37,7 @@ export function EmailModal({ filingId, entityId, stage, openFlags, onClose, onSe
   const [senders, setSenders] = useState<{ email: string; roles: string[] }[] | null>(null)
   const [saved, setSaved] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
+  const [editing, setEditing] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   const [done, setDone] = useState<string | null>(null)
   const timer = useRef<number | undefined>(undefined)
@@ -50,7 +51,7 @@ export function EmailModal({ filingId, entityId, stage, openFlags, onClose, onSe
 
   // load the saved template when the type changes
   useEffect(() => {
-    setTpl(null); setOrig(null); setPreview(null); setErr(null)
+    setTpl(null); setOrig(null); setPreview(null); setErr(null); setEditing(false)
     supabase.from('email_templates').select('subject, body').eq('kind', kind).single().then(({ data }) => { setTpl(data); setOrig(data) })
   }, [kind])
   // live preview of the edited text
@@ -91,7 +92,7 @@ export function EmailModal({ filingId, entityId, stage, openFlags, onClose, onSe
   const edited = tpl && orig && (tpl.subject !== orig.subject || tpl.body !== orig.body)
 
   return (
-    <Modal title="Email client" onClose={onClose} wide="xl">
+    <Modal title="Email client" onClose={onClose} wide={editing ? 'xl' : true}>
       {done ? (
         <div className="space-y-4">
           <p className="text-sm text-emerald-700">{done}.</p>
@@ -138,16 +139,23 @@ export function EmailModal({ filingId, entityId, stage, openFlags, onClose, onSe
             )}
           </div>
 
-          <div className="grid grid-cols-2 gap-4">
-            <div className="space-y-3">
-              <Field label="Subject"><input className={inputCls} value={tpl?.subject ?? ''} onChange={(e) => setTpl({ ...tpl!, subject: e.target.value })} disabled={!tpl} /></Field>
-              <Field label="Email text" hint={<>Changes here are for this email only. Placeholders: {PLACEHOLDERS}</>}>
-                <textarea className={`${inputCls} h-[380px] resize-none py-2 font-mono text-xs leading-relaxed`} value={tpl?.body ?? ''} onChange={(e) => setTpl({ ...tpl!, body: e.target.value })} disabled={!tpl} />
-              </Field>
-              {edited && <button onClick={() => setTpl(orig)} className="inline-flex items-center gap-1 text-xs font-medium text-zinc-600 hover:text-zinc-900"><RotateCcw className="h-3 w-3" />Back to the saved template</button>}
-            </div>
+          <div className={editing ? 'grid grid-cols-2 gap-4' : ''}>
+            {editing && (
+              <div className="space-y-3">
+                <Field label="Subject"><input className={inputCls} value={tpl?.subject ?? ''} onChange={(e) => setTpl({ ...tpl!, subject: e.target.value })} disabled={!tpl} /></Field>
+                <Field label="Email text" hint={<>Changes here are for this email only. Placeholders: {PLACEHOLDERS}</>}>
+                  <textarea className={`${inputCls} h-[380px] resize-none py-2 font-mono text-xs leading-relaxed`} value={tpl?.body ?? ''} onChange={(e) => setTpl({ ...tpl!, body: e.target.value })} disabled={!tpl} />
+                </Field>
+              </div>
+            )}
             <div>
-              <div className="mb-1.5 text-sm font-medium text-zinc-700">Preview</div>
+              <div className="mb-1.5 flex h-6 items-center justify-between">
+                <span className="text-sm font-medium text-zinc-700">Preview{edited ? ' (edited)' : ''}</span>
+                <div className="flex items-center gap-3">
+                  {edited && <button onClick={() => setTpl(orig)} className="inline-flex items-center gap-1 text-xs font-medium text-zinc-600 hover:text-zinc-900"><RotateCcw className="h-3 w-3" />Back to the saved template</button>}
+                  <button onClick={() => setEditing(!editing)} disabled={!tpl} className="inline-flex items-center gap-1 text-xs font-medium text-zinc-600 hover:text-zinc-900"><Pencil className="h-3 w-3" />{editing ? 'Done editing' : 'Edit email'}</button>
+                </div>
+              </div>
               <div className="overflow-hidden rounded-lg border border-zinc-200">
                 <div className="truncate border-b border-zinc-200 bg-zinc-50 px-3 py-2 text-xs"><span className="text-zinc-500">Subject: </span><span className="font-medium">{preview?.subject ?? '…'}</span></div>
                 {preview ? <iframe title="Email preview" srcDoc={preview.html} className="h-[436px] w-full bg-white" sandbox="" />

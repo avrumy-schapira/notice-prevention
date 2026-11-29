@@ -93,7 +93,7 @@ export function EntityBankInfo({ entity }: { entity: Ent }) {
             <Table cols={[['Account'], ['Routing', '230px'], ['Account number', '230px'], ['', '210px'], ['', '64px', 'right']]}>
               {banks.map((b) => (
                 <Tr key={b.id}>
-                  <Td><div className="truncate font-medium">{b.label ?? b.bank_name ?? 'Bank account'}</div><Sub>{[b.label ? b.bank_name : null, b.account_type].filter(Boolean).join(' · ')}</Sub></Td>
+                  <Td><div className="truncate font-medium">{b.label ?? b.bank_name ?? 'Bank account'}</div><Sub>{[b.label ? b.bank_name : null, b.account_type ? b.account_type.charAt(0).toUpperCase() + b.account_type.slice(1) : null].filter(Boolean).join(' · ')}</Sub></Td>
                   <Td><BankReveal kind="bank_account" id={b.id} field="routing" /></Td>
                   <Td><BankReveal kind="bank_account" id={b.id} field="account" last4={b.last4} /></Td>
                   <Td>{lastUsed?.id === b.id ? <Badge tone="blue">Last used {date(b.last_used_at)}</Badge> : <span className="text-xs text-zinc-500">{(b.sources?.length ? b.sources : [b.source]).map((x) => SOURCE[x] ?? x).join(' · ')}</span>}</Td>

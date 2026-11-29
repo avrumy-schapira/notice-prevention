@@ -243,16 +243,8 @@ export function FilingPanel({ filingId }: { filingId: string }) {
           </div>
         )}
         {entryJob && job.status === 'done' && (
-          <div className="border-b border-emerald-100 bg-emerald-50 px-5 py-3 text-sm text-emerald-800">
-            <div className="flex items-center gap-2 font-medium"><Check className="h-4 w-4" />{job.kind === 'set_bank' ? 'New bank entered in UltraTax' : 'Entered in UltraTax'} · {dateTime(job.finished_at)}</div>
-            {(job.result?.changed ?? []).length > 0 && (
-              <ul className="mt-1.5 space-y-0.5 pl-6 text-emerald-900">
-                {job.result!.changed!.map((c, i) => <li key={i}>{c.field}: <span className="font-mono">{c.from || '(blank)'}</span> → <span className="font-mono">{c.to || '(blank)'}</span></li>)}
-              </ul>
-            )}
-            {(job.result?.changed ?? []).length === 0 && <p className="mt-1 pl-6">Nothing needed to change.</p>}
-            {(job.result?.skipped ?? []).length > 0 && <p className="mt-1 pl-6 text-emerald-700">Skipped: {job.result!.skipped!.join(', ')}</p>}
-            {job.kind !== 'set_bank' && finalDue && <p className="mt-1 pl-6">Next: run the final pull, file, then press Mark as filed.</p>}
+          <div className="flex items-center gap-2 border-b border-emerald-100 bg-emerald-50 px-5 py-3 text-sm font-medium text-emerald-800">
+            <Check className="h-4 w-4" />Entered in UltraTax · {dateTime(job.finished_at)}
           </div>
         )}
         <ol className="grid grid-cols-5">

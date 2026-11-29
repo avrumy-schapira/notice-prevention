@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { AlertTriangle, Check, Download, Loader2, Mail, RefreshCw, Upload } from 'lucide-react'
+import { AlertTriangle, Check, Download, Loader2, Mail, RefreshCw, Send, Upload } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../lib/auth'
 import { date, dateTime, method, money } from '../lib/format'
@@ -136,13 +136,13 @@ export function FilingPanel({ filingId }: { filingId: string }) {
     if (error) return alert(error.message.includes('agent_jobs_one_active') ? 'Another UltraTax job for this return is still running.' : error.message)
     setEntry(null); load()
   }
-  // for an entity the agent can't work on: mark filed on the site only
-  const markFiledOnly = async () => {
-    if (!confirm('Mark as filed on the site only? The date filed will not be entered in UltraTax.')) return
+  const markFiled = async () => {
+    if (!confirm('Mark as filed? The client link stops working and nothing can be changed after.')) return
     const now = new Date().toISOString()
     const { error } = await supabase.from('filings').update({ status: 'filed', filed_at: now, filed_by: session?.user.id, client_link_expires_at: now }).eq('id', filingId)
     if (error) return alert(error.message)
-    await logAction('marked_filed', { 'in UltraTax': 'no' }); setEntry(null); load()
+    await supabase.from('client_links').update({ expires_at: now }).eq('filing_id', filingId).is('used_at', null)
+    await logAction('marked_filed', {}); setEntry(null); load()
   }
 
   const toggleAuto = async () => {
@@ -165,7 +165,8 @@ export function FilingPanel({ filingId }: { filingId: string }) {
   const open = flags.filter((x) => x.status === 'open')
   const filed = f.status === 'filed'
   const canAgent = !!f.entities.client_id && !f.entities.client_id.includes(' - ') && AGENT_TYPES.includes(f.entities.return_type ?? '')
-  const finalDue = filed && (!f.final_pull_at || (f.filed_at != null && f.final_pull_at < f.filed_at))
+  // after entering in UltraTax, the next pull is the final pull
+  const finalDue = !!f.ultratax_entered_at && (!f.final_pull_at || f.final_pull_at < f.ultratax_entered_at)
   const entryJob = job && ['set_bank', 'set_date_filed', 'enter_ultratax'].includes(job.kind)
   const stepAt = [f.last_pull_at, f.email_sent_at, f.client_responded_at, f.final_pull_at, f.filed_at]
 
@@ -193,7 +194,7 @@ export function FilingPanel({ filingId }: { filingId: string }) {
                   </label>
                 ))}
               </div>
-              <p className="mt-2 text-xs text-zinc-500">When it’s done, the return is marked as filed and the client link stops working. Then run the final pull.</p>
+              <p className="mt-2 text-xs text-zinc-500">After this: run the final pull, file, then press Mark as filed.</p>
             </div>
           </div>
           {canAgent ? (
@@ -202,7 +203,6 @@ export function FilingPanel({ filingId }: { filingId: string }) {
             <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">The agent can’t work on this entity (no UltraTax client ID, or a {f.entities.return_type ?? 'unknown'} return).</p>
           )}
           <div className="mt-6 flex justify-end gap-2">
-            {!canAgent && <Button onClick={markFiledOnly}>Mark as filed on the site only</Button>}
             <Button onClick={() => setEntry(null)}>Cancel</Button>
             <Button variant="primary" disabled={busy || !canAgent || !entry.picked.length} onClick={proceed}>Proceed</Button>
           </div>
@@ -214,13 +214,12 @@ export function FilingPanel({ filingId }: { filingId: string }) {
           <StatusBadge status={f.status} />
           {isAdmin && (
             <div className="flex gap-2">
-              {filed
-                ? finalDue && <Button disabled={!!active} onClick={() => pull('final_pull')}><Download />Final pull</Button>
-                : f.status === 'client_confirmed'
-                  ? <Button disabled={!!active} onClick={() => pull('final_pull')}><Download />Final pull</Button>
-                  : <Button disabled={!!active} onClick={() => pull('pull')}>{f.last_pull_at ? <RefreshCw /> : <Download />}{f.last_pull_at ? 'Update' : 'Pull'}</Button>}
+              {finalDue
+                ? <Button disabled={!!active} onClick={() => pull('final_pull')}><Download />Final pull</Button>
+                : !filed && <Button disabled={!!active} onClick={() => pull('pull')}>{f.last_pull_at ? <RefreshCw /> : <Download />}{f.last_pull_at ? 'Update' : 'Pull'}</Button>}
               {!filed && <Button disabled={!f.payment_lines.length} title={f.payment_lines.length ? '' : 'Pull from UltraTax first'} onClick={() => setEmailing(true)}><Mail />Email client</Button>}
-              {!filed && <Button variant="primary" disabled={!!active} onClick={openEntry}><Upload />Enter in UltraTax</Button>}
+              {!filed && <Button disabled={!!active} onClick={openEntry}><Upload />Enter in UltraTax</Button>}
+              {!filed && <Button variant="primary" onClick={markFiled}><Send />Mark as filed</Button>}
             </div>
           )}
         </div>
@@ -245,7 +244,7 @@ export function FilingPanel({ filingId }: { filingId: string }) {
         )}
         {entryJob && job.status === 'done' && (
           <div className="border-b border-emerald-100 bg-emerald-50 px-5 py-3 text-sm text-emerald-800">
-            <div className="flex items-center gap-2 font-medium"><Check className="h-4 w-4" />{job.kind === 'set_bank' ? 'New bank entered in UltraTax' : 'Entered in UltraTax, return marked as filed'} · {dateTime(job.finished_at)}</div>
+            <div className="flex items-center gap-2 font-medium"><Check className="h-4 w-4" />{job.kind === 'set_bank' ? 'New bank entered in UltraTax' : 'Entered in UltraTax'} · {dateTime(job.finished_at)}</div>
             {(job.result?.changed ?? []).length > 0 && (
               <ul className="mt-1.5 space-y-0.5 pl-6 text-emerald-900">
                 {job.result!.changed!.map((c, i) => <li key={i}>{c.field}: <span className="font-mono">{c.from || '(blank)'}</span> → <span className="font-mono">{c.to || '(blank)'}</span></li>)}
@@ -253,7 +252,7 @@ export function FilingPanel({ filingId }: { filingId: string }) {
             )}
             {(job.result?.changed ?? []).length === 0 && <p className="mt-1 pl-6">Nothing needed to change.</p>}
             {(job.result?.skipped ?? []).length > 0 && <p className="mt-1 pl-6 text-emerald-700">Skipped: {job.result!.skipped!.join(', ')}</p>}
-            {job.kind !== 'set_bank' && finalDue && <p className="mt-1 pl-6">Next: run the final pull.</p>}
+            {job.kind !== 'set_bank' && finalDue && <p className="mt-1 pl-6">Next: run the final pull, file, then press Mark as filed.</p>}
           </div>
         )}
         <ol className="grid grid-cols-5">
@@ -321,7 +320,7 @@ export function FilingPanel({ filingId }: { filingId: string }) {
         }>Payments</SectionTitle>
         <Card>
           {!payments.length ? <Empty title="No payments yet">They show here after the first pull from UltraTax.</Empty> : (
-            <Table cols={[['Department'], ['Amount', '130px', 'right'], ['Method', '130px'], ['Bank', '270px'], ['Date', '130px'], ['Client', '120px'], ['Payment', '190px']]}>
+            <Table cols={[['Department'], ['Amount', '130px', 'right'], ['Method', '130px'], ['Bank', '270px'], ['Date', '150px'], ['Client', '120px'], ['Payment', '190px']]}>
               {payments.map((l) => (
                 <Tr key={l.id} className="h-16">
                   <Td><div className="truncate font-medium">{l.department}</div><Sub>{l.tax_type}{l.owner ? ` · ${l.owner === 'T' ? 'Taxpayer' : 'Spouse'}` : ''}</Sub></Td>
@@ -331,7 +330,7 @@ export function FilingPanel({ filingId }: { filingId: string }) {
                     {l.bank_last4 ? <><div><BankReveal kind="payment_line" id={l.id} field="routing" label="Routing" /></div><div><BankReveal kind="payment_line" id={l.id} field="account" last4={l.bank_last4} label="Account" /></div></> : '—'}
                     <NewBank l={l} />
                   </Td>
-                  <Td className="tabular-nums">{date(l.payment_date)}</Td>
+                  <Td className="tabular-nums">{date(l.payment_date)}{l.date_from_due && <div className="text-[11px] text-zinc-500">(due date - blank in UltraTax)</div>}</Td>
                   <Td>{clientResponse(l)}</Td>
                   <Td>{paymentStatus(l)}{autoNote(l) && <div className="mt-1 truncate text-[11px] text-zinc-500" title={autoNote(l) ?? ''}>{autoNote(l)}</div>}</Td>
                 </Tr>

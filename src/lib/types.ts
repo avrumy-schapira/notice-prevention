@@ -46,6 +46,7 @@ export type PaymentLine = {
   new_account_type: string | null
   responded_at: string | null
   entered_in_ultratax_at: string | null
+  date_from_due: boolean
   reminder_sent_at: string | null
   confirmation_sent_at: string | null
   client_paid_response: 'paid' | 'not_paid' | null
@@ -65,13 +66,14 @@ export type Filing = {
   final_pull_at: string | null
   filed_at: string | null
   states_filed: string[] | null
+  ultratax_entered_at: string | null
   diagnostics?: string | null
   entities: Entity
   payment_lines: PaymentLine[]
 }
 
 export const FILING_SELECT =
-  'id, tax_year, stage, status, auto_emails, last_pull_at, email_sent_at, client_responded_at, final_pull_at, filed_at, states_filed, ' +
+  'id, tax_year, stage, status, auto_emails, last_pull_at, email_sent_at, client_responded_at, final_pull_at, filed_at, states_filed, ultratax_entered_at, ' +
   'entities(id, name, client_id, return_type, assigned_preparer, karbon_url, client_group_id, client_groups(id, name)), ' +
   'payment_lines(*)'
 

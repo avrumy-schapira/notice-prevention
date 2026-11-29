@@ -6,6 +6,7 @@ import { date, dateTime, method, money } from '../lib/format'
 import { FILING_SELECT, type Filing, type PaymentLine } from '../lib/types'
 import { Badge, Button, Card, Empty, Loading, SectionTitle, StatusBadge, Sub, Table, Td, Tr } from './ui'
 import { BankReveal } from './BankReveal'
+import { EmailModal } from './EmailModal'
 
 type Flag = { id: string; check_code: string; message: string; status: string; preparer_name: string | null; approved_at: string | null }
 type Job = { id: number; kind: string; status: 'waiting' | 'running' | 'done' | 'error'; error: string | null; created_at: string; finished_at: string | null }
@@ -18,6 +19,15 @@ const clientResponse = (l: PaymentLine) =>
   l.response === 'confirmed' ? <Badge tone="green">Confirmed</Badge>
     : l.response === 'modified' ? <Badge tone="amber">{l.new_method === 'efw' ? 'New bank' : `Pays by ${method(l.new_method).toLowerCase()}`}</Badge>
       : <Badge>Waiting</Badge>
+
+// What the client sent back (new bank account), shown under the line
+const NewBank = ({ l }: { l: PaymentLine }) => l.response === 'modified' && l.new_method === 'efw' ? (
+  <div className="mt-1 rounded-md bg-amber-50 px-2 py-1 text-xs text-amber-900">
+    <div className="mb-0.5 font-medium">Client’s new {l.new_account_type ?? 'checking'} account</div>
+    <div><BankReveal kind="payment_line" id={l.id} field="new_routing" label="Routing" /></div>
+    <div><BankReveal kind="payment_line" id={l.id} field="new_account" last4={l.new_last4} label="Account" /></div>
+  </div>
+) : null
 
 const paymentStatus = (l: PaymentLine) =>
   l.payment_status === 'verified' ? <Badge tone="green">Verified</Badge>
@@ -38,6 +48,7 @@ export function FilingPanel({ filingId }: { filingId: string }) {
   const [banks, setBanks] = useState<FBank[]>([])
   const [agentSeen, setAgentSeen] = useState<string | null>(null)
   const [showErr, setShowErr] = useState(false)
+  const [emailing, setEmailing] = useState(false)
 
   const load = useCallback(async () => {
     const [a, b, c] = await Promise.all([
@@ -96,6 +107,7 @@ export function FilingPanel({ filingId }: { filingId: string }) {
 
   return (
     <div className="space-y-8">
+      {emailing && <EmailModal filingId={filingId} entityId={f.entities.id} stage={f.stage} openFlags={open.length} onClose={() => setEmailing(false)} onSent={load} />}
       <Card>
         <div className="flex h-16 items-center justify-between border-b border-zinc-100 px-5">
           <StatusBadge status={f.status} />
@@ -104,7 +116,7 @@ export function FilingPanel({ filingId }: { filingId: string }) {
               {f.status === 'client_confirmed'
                 ? <Button disabled={!!active} onClick={() => pull('final_pull')}><Download />Final pull</Button>
                 : <Button disabled={!!active} onClick={() => pull('pull')}>{f.last_pull_at ? <RefreshCw /> : <Download />}{f.last_pull_at ? 'Update' : 'Pull'}</Button>}
-              <Button disabled={open.length > 0 || !f.last_pull_at} title={open.length ? 'Clear open flags first' : 'Coming next'}><Mail />Email client</Button>
+              <Button disabled={!f.payment_lines.length} title={f.payment_lines.length ? '' : 'Pull from UltraTax first'} onClick={() => setEmailing(true)}><Mail />Email client</Button>
               <Button disabled title="Comes with the client page"><Upload />Enter in UltraTax</Button>
               <Button variant="primary" onClick={markFiled}><Send />Mark as filed</Button>
             </div>
@@ -194,6 +206,7 @@ export function FilingPanel({ filingId }: { filingId: string }) {
                   <Td>{l.method === 'efw' ? method(l.method) : <Badge tone="red">{method(l.method)}</Badge>}</Td>
                   <Td className="text-xs">
                     {l.bank_last4 ? <><div><BankReveal kind="payment_line" id={l.id} field="routing" label="Routing" /></div><div><BankReveal kind="payment_line" id={l.id} field="account" last4={l.bank_last4} label="Account" /></div></> : '—'}
+                    <NewBank l={l} />
                   </Td>
                   <Td className="tabular-nums">{date(l.payment_date)}</Td>
                   <Td>{clientResponse(l)}</Td>
@@ -214,7 +227,7 @@ export function FilingPanel({ filingId }: { filingId: string }) {
                 <Tr key={l.id}>
                   <Td><div className="truncate font-medium">{l.department}</div><Sub>{l.tax_type}</Sub></Td>
                   <Td right className="font-medium tabular-nums text-emerald-700">{money(l.amount)}</Td>
-                  <Td className="text-xs">{l.bank_last4 ? <BankReveal kind="payment_line" id={l.id} field="account" last4={l.bank_last4} /> : '—'}</Td>
+                  <Td className="text-xs">{l.bank_last4 ? <BankReveal kind="payment_line" id={l.id} field="account" last4={l.bank_last4} /> : '—'}<NewBank l={l} /></Td>
                   <Td>{clientResponse(l)}</Td>
                 </Tr>
               ))}

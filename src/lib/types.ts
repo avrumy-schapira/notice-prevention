@@ -43,6 +43,7 @@ export type PaymentLine = {
   response: 'waiting' | 'confirmed' | 'modified'
   new_method: string | null
   new_last4: string | null
+  new_account_type: string | null
   responded_at: string | null
   entered_in_ultratax_at: string | null
   reminder_sent_at: string | null

@@ -14,6 +14,7 @@ import { PendingApprovals } from './pages/PendingApprovals'
 import { PaymentConfirmations } from './pages/PaymentConfirmations'
 import { UpcomingPayments } from './pages/UpcomingPayments'
 import { Settings } from './pages/Settings'
+import { ClientPage } from './pages/ClientPage'
 
 // Old /filing/:id links -> year page
 function FilingRedirect() {
@@ -55,7 +56,10 @@ export default function App() {
   return (
     <AuthProvider>
       <BrowserRouter>
-        <Routed />
+        <Routes>
+          <Route path="/c/:token" element={<ClientPage />} />
+          <Route path="*" element={<Routed />} />
+        </Routes>
       </BrowserRouter>
     </AuthProvider>
   )

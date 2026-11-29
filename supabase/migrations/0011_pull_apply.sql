@@ -116,7 +116,7 @@ insert into pull_rules (return_types, stage, department, tax_type, owner, unit, 
 ('{1065}', 'return', 'NJ', 'NJ-1065 filing fee', null, 1, '{NJ}', 'NJBalanceDue', null, '{NJELF:1}', '{}', '{}', 'NJELF:2', false, null, null, null, null, '{NJBank,Bank}', 3),
 ('{1065}', 'return', 'NJ', 'NJ-CBT-1065 nonresident tax', null, 1, '{NJ}', 'NJCBTBalance', null, '{NJELF:4}', '{}', '{}', 'NJELF:5', false, null, null, null, null, '{NJBank,Bank}', 4),
 -- 1065 extension
-('{1065}', 'extension', 'NYC', 'NYC UBT extension', null, 1, '{NYC,NY}', '*NYCPaidWthExten', null, '{NYCELF:17}', '{}', '{}', 'NYCELF:16', false, null, null, null, null, '{NYBank,Bank}', 1),
+('{1065}', 'extension', 'NYC', 'NYC UBT extension', null, 1, '{NYC,NY}', '*NYCPaidWthExten', null, '{NYCELF:14}', '{}', '{}', 'NYCELF:16', false, null, null, null, null, '{NYBank,Bank}', 1),
 ('{1065}', 'extension', 'NJ', 'PART-200-T filing fee', null, 1, '{NJ}', 'AmountDueExt', null, '{NJELF:1}', '{}', '{}', 'NJELF:3', false, null, null, null, null, '{NJBank,Bank}', 2),
 ('{1065}', 'extension', 'NJ', 'CBT-206 nonresident tax', null, 1, '{NJ}', 'CBTExtPmt', null, '{NJELF:4}', '{}', '{}', 'NJELF:6', false, null, null, null, null, '{NJBank,Bank}', 3),
 -- 1120 / 1120-S return

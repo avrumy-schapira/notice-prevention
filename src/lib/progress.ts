@@ -20,6 +20,10 @@ export function progress(f: Filing): Progress {
     return open ? { status: 'Flags open', next: 'Fix flags', tone: 'amber', list: 'before' } : { status: 'Pulled', next: 'Email client', tone: 'blue', list: 'before' }
   if (f.status === 'emailed_waiting') return { status: 'Waiting on client', next: '—', tone: 'violet', list: 'waiting' }
   // the client answered
+  // the bank the client confirmed / gave is not the bank in UltraTax (e.g. changed in UltraTax after entering)
+  const bankOff = (f.flags ?? []).some((x) => x.status === 'open' && x.check_code === 'bank_mismatch')
+  if (bankOff && f.ultratax_entered_at) return { status: 'Bank differs from client', next: 'Enter in UltraTax again', tone: 'red', list: 'after' }
+  if (bankOff && f.status !== 'client_modified_method') return { status: f.status === 'client_modified_ach' ? 'Client changed bank' : 'Bank differs from client', next: 'Enter in UltraTax', tone: 'amber', list: 'after' }
   if (staleEntry(f)) return { status: `Entered ${date(f.ultratax_entered_at)}`, next: 'Enter again (date filed)', tone: 'red', list: 'after' }
   if (!f.ultratax_entered_at) {
     const label = f.status === 'client_modified_ach' ? 'Client changed bank' : f.status === 'client_modified_method' ? 'Client changed method' : 'Client confirmed'

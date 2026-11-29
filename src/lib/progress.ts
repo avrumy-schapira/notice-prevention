@@ -18,7 +18,7 @@ export function progress(f: Filing): Progress {
   if (!f.last_pull_at) return { status: 'Not started', next: 'Pull', tone: 'zinc', list: 'before' }
   if (['not_started', 'pulled_flags_open', 'ready_to_email'].includes(f.status))
     return open ? { status: 'Flags open', next: 'Fix flags', tone: 'amber', list: 'before' } : { status: 'Pulled', next: 'Email client', tone: 'blue', list: 'before' }
-  if (f.status === 'emailed_waiting') return { status: 'Waiting on client', next: 'Wait for client', tone: 'violet', list: 'waiting' }
+  if (f.status === 'emailed_waiting') return { status: 'Waiting on client', next: '—', tone: 'violet', list: 'waiting' }
   // the client answered
   if (staleEntry(f)) return { status: `Entered ${date(f.ultratax_entered_at)}`, next: 'Enter again (date filed)', tone: 'red', list: 'after' }
   if (!f.ultratax_entered_at) {

@@ -5,7 +5,7 @@ import { supabase } from '../lib/supabase'
 
 // Public page the client opens from the email. No login: the link token is the key.
 type Line = {
-  id: string; department: string; tax_type: string; direction: 'due' | 'refund'; amount: number; method: string | null
+  id: string; department: string; tax_type: string; owner?: string | null; direction: 'due' | 'refund'; amount: number; method: string | null
   last4: string | null; payment_date: string | null; response: string; new_method: string | null; new_last4: string | null; paid: string | null
 }
 type Data = { state: 'open' | 'used' | 'expired' | 'filed' | 'not_found'; purpose: 'review' | 'paid_check'; client: string; return_type: string | null; tax_year: number; stage: string; lines: Line[] }
@@ -72,16 +72,18 @@ export function ClientPage() {
   if (d.state === 'expired') return <Note title="This link has expired">Please call our office or reply to our email.</Note>
 
   const what = d.stage === 'extension' ? `${d.tax_year} tax extension` : `${d.tax_year} tax return`
-  // 1065 / 1120 / 1120-S: New York State and New York City use one bank in UltraTax, so a new bank on one is used for both
+  // payments to the same state use one bank in UltraTax (1065 / 1120 / 1120-S: NY State + NYC together), so a new bank on one is used for all
   const nyOne = ['1065', '1120', '1120-S'].includes(d.return_type ?? '')
-  const isNY = (l: Line) => nyOne && (l.department === 'NYS' || l.department === 'NYC')
-  const nyPair = d.lines.filter(isNY).length > 1
+  const group = (l: Line) => (nyOne && (l.department === 'NYS' || l.department === 'NYC') ? 'NY' : l.department) + (l.owner ? `|${l.owner}` : '')
+  const banked = (l: Line) => l.method === 'efw' || l.direction === 'refund'
+  const groupSize = (l: Line) => d.lines.filter((o) => group(o) === group(l) && banked(o)).length
+  const GROUP_NAME: Record<string, string> = { NY: 'New York State and New York City', NJ: 'New Jersey', NYS: 'New York State', NYC: 'New York City', IRS: 'IRS' }
   const set = (id: string, p: Partial<Answer>) => {
     setCopied(null)
     const next = { ...ans, [id]: { ...(ans[id] ?? blank()), ...p } }
     const a = next[id], line = d.lines.find((x) => x.id === id)
-    if (line && isNY(line) && a.action === 'modify' && a.method === 'efw')
-      for (const o of d.lines) if (o.id !== id && isNY(o) && (o.method === 'efw' || o.direction === 'refund')) next[o.id] = { ...a }
+    if (line && a.action === 'modify' && a.method === 'efw')
+      for (const o of d.lines) if (o.id !== id && group(o) === group(line) && banked(o)) next[o.id] = { ...a }
     setAns(next)
   }
   // same new bank for every other payment / refund, so the client types it once
@@ -177,7 +179,7 @@ export function ClientPage() {
                       <label className="text-sm"><span className="mb-1 block text-zinc-600">Routing number again</span><input className={input} inputMode="numeric" autoComplete="off" maxLength={9} value={a.routing2} onPaste={(e) => e.preventDefault()} onChange={(e) => set(l.id, { routing2: e.target.value.replace(/\D/g, '') })} /></label>
                       <label className="text-sm"><span className="mb-1 block text-zinc-600">Account number</span><input className={input} inputMode="numeric" autoComplete="off" maxLength={17} value={a.account} onChange={(e) => set(l.id, { account: e.target.value.replace(/\D/g, '') })} /></label>
                       <label className="text-sm"><span className="mb-1 block text-zinc-600">Account number again</span><input className={input} inputMode="numeric" autoComplete="off" maxLength={17} value={a.account2} onPaste={(e) => e.preventDefault()} onChange={(e) => set(l.id, { account2: e.target.value.replace(/\D/g, '') })} /></label>
-                      {nyPair && isNY(l) && <p className="sm:col-span-2 text-sm text-zinc-500">New York State and New York City are paid from one bank, so this bank is used for both.</p>}
+                      {groupSize(l) > 1 && <p className="sm:col-span-2 text-sm text-zinc-500">{GROUP_NAME[group(l).split('|')[0]] ?? l.department} payments are paid from one bank, so this bank is used for all of them.</p>}
                       <div className="sm:col-span-2 flex gap-2"><Choice on={a.account_type === 'checking'} onClick={() => set(l.id, { account_type: 'checking' })}>Checking</Choice><Choice on={a.account_type === 'savings'} onClick={() => set(l.id, { account_type: 'savings' })}>Savings</Choice></div>
                       {d.lines.length > 1 && !problem(a) && (
                         copied === l.id

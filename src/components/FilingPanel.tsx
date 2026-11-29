@@ -13,6 +13,7 @@ type Job = { id: number; kind: string; status: 'waiting' | 'running' | 'done' | 
 type FBank = { id: string; department: string; screen: string | null; account_type: string | null; last4: string | null }
 const AGENT_TYPES = ['1040', '1065', '1120', '1120-S', '1041']
 
+type Sched = { line_id: string; pay_date: string; reminder_on: string; check_on: string; reminder_sent_at: string | null; check_sent_at: string | null }
 type Log = { id: number; action: string; details: Record<string, unknown> | null; created_at: string; profiles: { email: string } | null }
 
 const clientResponse = (l: PaymentLine) =>
@@ -49,6 +50,7 @@ export function FilingPanel({ filingId }: { filingId: string }) {
   const [agentSeen, setAgentSeen] = useState<string | null>(null)
   const [showErr, setShowErr] = useState(false)
   const [emailing, setEmailing] = useState(false)
+  const [sched, setSched] = useState<Record<string, Sched>>({})
 
   const load = useCallback(async () => {
     const [a, b, c] = await Promise.all([
@@ -62,6 +64,8 @@ export function FilingPanel({ filingId }: { filingId: string }) {
       supabase.from('filing_banks').select('id, department, screen, account_type, last4').eq('filing_id', filingId).order('department'),
       supabase.rpc('agent_last_seen'),
     ])
+    const sc = await supabase.rpc('auto_email_schedule', { p_filing: filingId })
+    setSched(Object.fromEntries(((sc.data as Sched[]) ?? []).map((x) => [x.line_id, x])))
     setJob(((j.data as Job[]) ?? [])[0] ?? null); setBanks((fb.data as FBank[]) ?? []); setAgentSeen((ag.data as { last_seen: string | null } | null)?.last_seen ?? null)
   }, [filingId])
   useEffect(() => { load() }, [load])
@@ -96,6 +100,20 @@ export function FilingPanel({ filingId }: { filingId: string }) {
     const { error } = await supabase.from('filings').update({ status: 'filed', filed_at: now, filed_by: session?.user.id, client_link_expires_at: now }).eq('id', filingId)
     if (error) return alert(error.message)
     await logAction('marked_filed', {}); load()
+  }
+
+  const toggleAuto = async () => {
+    const v = !f!.auto_emails
+    const { error } = await supabase.from('filings').update({ auto_emails: v }).eq('id', filingId)
+    if (error) return alert(error.message)
+    await logAction(v ? 'automatic_emails_on' : 'automatic_emails_off', {}); load()
+  }
+  const autoNote = (l: PaymentLine) => {
+    const x = sched[l.id]
+    if (!x || l.payment_status !== 'pending') return null
+    const r = x.reminder_sent_at ? `Reminder sent ${date(x.reminder_sent_at)}` : f!.auto_emails ? `Reminder ${date(x.reminder_on)}` : null
+    const c = x.check_sent_at ? `Check sent ${date(x.check_sent_at)}` : f!.auto_emails ? `Check ${date(x.check_on)}` : null
+    return [r, c].filter(Boolean).join(' · ')
   }
 
   if (!f) return <Card><Loading /></Card>
@@ -195,10 +213,18 @@ export function FilingPanel({ filingId }: { filingId: string }) {
       )}
 
       <section>
-        <SectionTitle>Payments</SectionTitle>
+        <SectionTitle right={
+          <button onClick={isAdmin ? toggleAuto : undefined} disabled={!isAdmin} title={isAdmin ? 'Reminder 3 days before, “did it go through” a week after' : ''}
+            className="inline-flex h-9 items-center gap-2 rounded-lg border border-zinc-300 bg-white px-3 text-sm font-medium hover:bg-zinc-50 disabled:cursor-default">
+            <span className={`relative h-5 w-9 rounded-full transition-colors ${f.auto_emails ? 'bg-zinc-900' : 'bg-zinc-300'}`}>
+              <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-all ${f.auto_emails ? 'left-[18px]' : 'left-0.5'}`} />
+            </span>
+            Automatic emails {f.auto_emails ? 'on' : 'off'}
+          </button>
+        }>Payments</SectionTitle>
         <Card>
           {!payments.length ? <Empty title="No payments yet">They show here after the first pull from UltraTax.</Empty> : (
-            <Table cols={[['Department'], ['Amount', '130px', 'right'], ['Method', '130px'], ['Bank', '270px'], ['Date', '130px'], ['Client', '120px'], ['Payment', '120px']]}>
+            <Table cols={[['Department'], ['Amount', '130px', 'right'], ['Method', '130px'], ['Bank', '270px'], ['Date', '130px'], ['Client', '120px'], ['Payment', '190px']]}>
               {payments.map((l) => (
                 <Tr key={l.id} className="h-16">
                   <Td><div className="truncate font-medium">{l.department}</div><Sub>{l.tax_type}{l.owner ? ` · ${l.owner === 'T' ? 'Taxpayer' : 'Spouse'}` : ''}</Sub></Td>
@@ -210,7 +236,7 @@ export function FilingPanel({ filingId }: { filingId: string }) {
                   </Td>
                   <Td className="tabular-nums">{date(l.payment_date)}</Td>
                   <Td>{clientResponse(l)}</Td>
-                  <Td>{paymentStatus(l)}</Td>
+                  <Td>{paymentStatus(l)}{autoNote(l) && <div className="mt-1 truncate text-[11px] text-zinc-500" title={autoNote(l) ?? ''}>{autoNote(l)}</div>}</Td>
                 </Tr>
               ))}
             </Table>
@@ -233,13 +259,6 @@ export function FilingPanel({ filingId }: { filingId: string }) {
               ))}
             </Table>
           </Card>
-        </section>
-      )}
-
-      {f.diagnostics && (
-        <section>
-          <SectionTitle>UltraTax diagnostics</SectionTitle>
-          <Card className="p-5"><pre className="whitespace-pre-wrap font-sans text-sm text-zinc-700">{f.diagnostics}</pre></Card>
         </section>
       )}
 

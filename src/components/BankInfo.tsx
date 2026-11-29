@@ -7,7 +7,7 @@ import { Badge, Button, Card, Empty, SectionTitle, Stat, Sub, Table, Td, Tr } fr
 import { BankReveal } from './BankReveal'
 import { Field, inputCls, Modal } from './Modal'
 
-type Bank = { id: string; label: string | null; bank_name: string | null; account_type: string; last4: string; source: string; last_used_at: string | null }
+type Bank = { id: string; label: string | null; bank_name: string | null; account_type: string; last4: string; source: string; sources: string[] | null; last_used_at: string | null }
 type Ent = { id: string; name: string; client_id: string | null; return_type?: string | null; email: string | null; phone: string | null; assigned_preparer: string | null; karbon_status: string | null }
 type Rec = { id: string; email: string }
 
@@ -53,7 +53,7 @@ export function EntityBankInfo({ entity }: { entity: Ent }) {
 
   const load = useCallback(async () => {
     const [b, r] = await Promise.all([
-      supabase.from('bank_accounts').select('id, label, bank_name, account_type, last4, source, last_used_at').eq('entity_id', entity.id).order('created_at'),
+      supabase.from('bank_accounts').select('id, label, bank_name, account_type, last4, source, sources, last_used_at').eq('entity_id', entity.id).order('created_at'),
       supabase.from('email_recipients').select('id, email').eq('entity_id', entity.id).order('created_at'),
     ])
     setBanks((b.data as Bank[]) ?? []); setRecs((r.data as Rec[]) ?? [])
@@ -96,7 +96,7 @@ export function EntityBankInfo({ entity }: { entity: Ent }) {
                   <Td><div className="truncate font-medium">{b.label ?? b.bank_name ?? 'Bank account'}</div><Sub>{[b.label ? b.bank_name : null, b.account_type].filter(Boolean).join(' · ')}</Sub></Td>
                   <Td><BankReveal kind="bank_account" id={b.id} field="routing" /></Td>
                   <Td><BankReveal kind="bank_account" id={b.id} field="account" last4={b.last4} /></Td>
-                  <Td>{lastUsed?.id === b.id ? <Badge tone="blue">Last used {date(b.last_used_at)}</Badge> : <span className="text-xs text-zinc-500">{SOURCE[b.source] ?? b.source}</span>}</Td>
+                  <Td>{lastUsed?.id === b.id ? <Badge tone="blue">Last used {date(b.last_used_at)}</Badge> : <span className="text-xs text-zinc-500">{(b.sources?.length ? b.sources : [b.source]).map((x) => SOURCE[x] ?? x).join(' · ')}</span>}</Td>
                   <Td right><button onClick={() => remove(b)} className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-zinc-400 hover:bg-red-50 hover:text-red-600" title="Remove"><Trash2 className="h-4 w-4" /></button></Td>
                 </Tr>
               ))}

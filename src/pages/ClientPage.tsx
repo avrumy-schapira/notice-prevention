@@ -60,6 +60,7 @@ export function ClientPage() {
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   const [done, setDone] = useState(false)
+  const [copied, setCopied] = useState<string | null>(null)
 
   useEffect(() => { supabase.rpc('portal_get', { p_token: token }).then(({ data, error }) => setD(error ? { state: 'not_found' } as Data : data as Data)) }, [token])
 
@@ -71,7 +72,14 @@ export function ClientPage() {
   if (d.state === 'expired') return <Note title="This link has expired">Please call our office or reply to our email.</Note>
 
   const what = d.stage === 'extension' ? `${d.tax_year} tax extension` : `${d.tax_year} tax return`
-  const set = (id: string, p: Partial<Answer>) => setAns({ ...ans, [id]: { ...(ans[id] ?? blank()), ...p } })
+  const set = (id: string, p: Partial<Answer>) => { setCopied(null); setAns({ ...ans, [id]: { ...(ans[id] ?? blank()), ...p } }) }
+  // same new bank for every other payment / refund, so the client types it once
+  const applyToOthers = (id: string) => {
+    const a = ans[id]
+    const next = { ...ans }
+    for (const l of d.lines) if (l.id !== id) next[l.id] = { ...blank(), action: 'modify', method: 'efw', routing: a.routing, routing2: a.routing, account: a.account, account2: a.account, account_type: a.account_type }
+    setAns(next); setCopied(id)
+  }
 
   if (d.purpose === 'paid_check') {
     const all = d.lines.every((l) => paid[l.id] !== undefined)
@@ -159,6 +167,11 @@ export function ClientPage() {
                       <label className="text-sm"><span className="mb-1 block text-zinc-600">Account number</span><input className={input} inputMode="numeric" autoComplete="off" maxLength={17} value={a.account} onChange={(e) => set(l.id, { account: e.target.value.replace(/\D/g, '') })} /></label>
                       <label className="text-sm"><span className="mb-1 block text-zinc-600">Account number again</span><input className={input} inputMode="numeric" autoComplete="off" maxLength={17} value={a.account2} onPaste={(e) => e.preventDefault()} onChange={(e) => set(l.id, { account2: e.target.value.replace(/\D/g, '') })} /></label>
                       <div className="sm:col-span-2 flex gap-2"><Choice on={a.account_type === 'checking'} onClick={() => set(l.id, { account_type: 'checking' })}>Checking</Choice><Choice on={a.account_type === 'savings'} onClick={() => set(l.id, { account_type: 'savings' })}>Savings</Choice></div>
+                      {d.lines.length > 1 && !problem(a) && (
+                        copied === l.id
+                          ? <p className="sm:col-span-2 flex items-center gap-1.5 text-sm text-emerald-700"><Check className="h-4 w-4" />Used for the other {d.lines.length - 1 === 1 ? 'payment' : `${d.lines.length - 1} payments`} too</p>
+                          : <button type="button" onClick={() => applyToOthers(l.id)} className="sm:col-span-2 h-11 rounded-lg border border-dashed border-zinc-400 text-sm font-medium text-zinc-800 hover:bg-zinc-50">Use this bank for the other {d.lines.length - 1 === 1 ? 'payment' : `${d.lines.length - 1} payments`} too</button>
+                      )}
                     </div>
                   ) : (
                     <p className="text-sm text-zinc-700">You will pay this yourself{l.payment_date ? <> by <b>{fmt(l.payment_date)}</b></> : ''} at <a className="underline" href={PAY_LINK[l.department]} target="_blank" rel="noreferrer">{PAY_LINK[l.department]}</a>. We won’t take it from your bank.</p>

@@ -1,6 +1,7 @@
-// Client emails, sent from the connected Gmail account.
-// POST { filing_id, kind: 'review' | 'reminder' | 'paid_check', to: string[], preview?: boolean, test?: boolean,
-//        attachments?: [{ name, type, base64 }] }
+// Client emails from the connected Gmail accounts.
+// Admin (signed in): POST { filing_id, kind, to, subject?, body?, preview?, test?, attachments? }. Review goes from the review sender;
+//   reminder / paid_check by hand are tests only, from the automatic sender.
+// Daily job (pg_cron, header x-cron-key): sends due reminders and "did it go through" emails from the automatic sender.
 import { createClient } from 'npm:@supabase/supabase-js@2'
 
 const SITE = 'https://notice-prevention.avrumy.workers.dev'
@@ -40,61 +41,75 @@ function table(head: string[], rows: string[][], align: string[]) {
 const button = (href: string, label: string) =>
   `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:8px 0 24px 0;"><tr><td style="background:#18181b;border-radius:8px;"><a href="${href}" style="display:inline-block;padding:12px 22px;color:#ffffff;text-decoration:none;font-weight:bold;font-size:15px;">${label}</a></td></tr></table>`
 
-function build(kind: string, client: string, year: number, stage: string, lines: Line[], link: string, hasAttachment: boolean) {
-  const due = lines.filter((l) => l.direction === 'due')
-  const refunds = lines.filter((l) => l.direction === 'refund')
-  const what = stage === 'extension' ? `${year} tax extension` : `${year} tax return`
-  const payRow = (l: Line) => [`<b>${DEPT[l.department] ?? l.department}</b><br><span style="color:#71717a;font-size:12px;">${esc(l.tax_type)}</span>`,
-    money(l.amount), METHOD[l.method ?? ''] ?? 'Check', l.method === 'efw' && l.bank_last4 ? `ending ${l.bank_last4}` : '—', l.payment_date ? fmtDate(l.payment_date) : (l.method === 'efw' ? 'When filed' : '—')]
-  const selfPay = due.filter((l) => l.method !== 'efw').map((l) =>
-    `<p style="margin:0 0 10px 0;padding:12px 14px;background:#fffbeb;border:1px solid #fde68a;border-radius:8px;"><b>${DEPT[l.department] ?? l.department}, ${money(l.amount)}:</b> You are responsible for paying this yourself${l.payment_date ? ` by ${fmtDate(l.payment_date)}` : ''}: <a href="${PAY_LINK[l.department] ?? '#'}">${PAY_LINK[l.department] ?? ''}</a></p>`).join('')
+type Tpl = { subject: string; body: string }
+const pName = (l: Line) => DEPT[l.department] ?? l.department
 
-  if (kind === 'review') {
-    const subject = `Your ${what}: please review your payments`
-    let html = `<p style="margin:0 0 16px 0;">Dear ${esc(client)},</p>
-<p style="margin:0 0 20px 0;">Your ${what} is ready to file. Before we file, please review the payments${refunds.length ? ' and refunds' : ''} below, and confirm them or tell us what to change.</p>`
-    if (due.length) html += `<div style="font-weight:bold;margin-top:8px;">Payments</div>` + table(['Department', 'Amount', 'Method', 'Account', 'Date'], due.map(payRow), ['left', 'right', 'left', 'left', 'left'])
-    if (refunds.length) html += `<div style="font-weight:bold;">Refunds</div>` + table(['Department', 'Amount', 'Deposit to'], refunds.map((l) => [`<b>${DEPT[l.department] ?? l.department}</b>`, money(l.amount), l.bank_last4 ? `Account ending ${l.bank_last4}` : 'Paper check']), ['left', 'right', 'left'])
-    html += selfPay
-    html += `<p style="margin:16px 0 8px 0;">Please click below to confirm each payment, or to change the bank account or payment method.</p>` + button(link, 'Review payments')
-    if (hasAttachment && stage === 'return') html += `<p style="margin:0 0 16px 0;">Your tax return is attached for your records.</p>`
-    html += `<p style="margin:0 0 16px 0;">If you have any questions, just reply to this email.</p><p style="margin:0;">Thank you,<br>Schapira CPA, P.C.</p>`
-    const text = [`Dear ${client},`, '', `Your ${what} is ready to file. Before we file, please review the payments${refunds.length ? ' and refunds' : ''} below, and confirm them or tell us what to change.`, '',
-      ...due.map((l) => `${DEPT[l.department] ?? l.department} (${l.tax_type}): ${money(l.amount)}, ${METHOD[l.method ?? ''] ?? 'Check'}${l.method === 'efw' && l.bank_last4 ? `, account ending ${l.bank_last4}` : ''}${l.payment_date ? `, ${fmtDate(l.payment_date)}` : ''}`),
-      ...refunds.map((l) => `Refund - ${DEPT[l.department] ?? l.department}: ${money(l.amount)}${l.bank_last4 ? `, deposited to account ending ${l.bank_last4}` : ''}`), '',
-      ...due.filter((l) => l.method !== 'efw').map((l) => `${DEPT[l.department] ?? l.department}, ${money(l.amount)}: You are responsible for paying this yourself${l.payment_date ? ` by ${fmtDate(l.payment_date)}` : ''}: ${PAY_LINK[l.department] ?? ''}`),
-      '', `Review payments: ${link}`, ...(hasAttachment && stage === 'return' ? ['', 'Your tax return is attached for your records.'] : []), '', 'If you have any questions, just reply to this email.', '', 'Thank you,', 'Schapira CPA, P.C.'].join('\n')
-    return { subject, html: shell(html), text }
-  }
-
+// Fills a template. Block placeholders ({payments}, {pay_yourself}, {reminder_notes}, {button}, {attachment}) must be on their own line.
+function build(kind: string, tpl: Tpl, client: string, year: number, stage: string, lines: Line[], link: string, hasAttachment: boolean, onlyDate?: string | null) {
+  const due0 = lines.filter((l) => l.direction === 'due')
+  const refunds = kind === 'review' ? lines.filter((l) => l.direction === 'refund') : []
+  const filing = stage === 'extension' ? `${year} tax extension` : `${year} tax return`
+  let due = due0
+  let day: string | null = onlyDate ?? null
   if (kind === 'reminder') {
-    const dates = [...new Set(due.map((l) => l.payment_date).filter(Boolean))].sort() as string[]
-    const day = dates.find((d) => d >= new Date().toISOString().slice(0, 10)) ?? dates[0] ?? null
-    const list = day ? due.filter((l) => l.payment_date === day) : due
-    const subject = `Reminder: tax payment${list.length > 1 ? 's' : ''} on ${day ? fmtDate(day) : 'the due date'}`
-    let html = `<p style="margin:0 0 16px 0;">Dear ${esc(client)},</p><p style="margin:0 0 12px 0;">This is a reminder about your tax payment${list.length > 1 ? 's' : ''} on <b>${day ? fmtDate(day) : 'the due date'}</b>:</p>`
-    html += table(['Department', 'Amount', 'Method', 'Account'], list.map((l) => payRow(l).slice(0, 4)), ['left', 'right', 'left', 'left'])
-    const banks = [...new Set(list.filter((l) => l.method === 'efw' && l.bank_last4).map((l) => l.bank_last4))]
-    for (const b of banks) html += `<p style="margin:0 0 10px 0;">Please make sure the funds are available in the account ending <b>${b}</b>.</p>`
-    for (const l of list.filter((x) => x.method !== 'efw')) html += `<p style="margin:0 0 10px 0;">${DEPT[l.department] ?? l.department}, ${money(l.amount)}: Please make sure to pay this by ${day ? fmtDate(day) : 'the due date'}: <a href="${PAY_LINK[l.department] ?? '#'}">${PAY_LINK[l.department] ?? ''}</a></p>`
-    html += `<p style="margin:16px 0 0 0;">Thank you,<br>Schapira CPA, P.C.</p>`
-    const text = [`Dear ${client},`, '', `This is a reminder about your tax payment${list.length > 1 ? 's' : ''} on ${day ? fmtDate(day) : 'the due date'}:`, '',
-      ...list.map((l) => `${DEPT[l.department] ?? l.department}: ${money(l.amount)}, ${METHOD[l.method ?? ''] ?? 'Check'}${l.method === 'efw' && l.bank_last4 ? `, account ending ${l.bank_last4}` : ''}`), '',
-      ...banks.map((b) => `Please make sure the funds are available in the account ending ${b}.`),
-      ...list.filter((x) => x.method !== 'efw').map((l) => `${DEPT[l.department] ?? l.department}: Please make sure to pay this by ${day ? fmtDate(day) : 'the due date'}: ${PAY_LINK[l.department] ?? ''}`),
-      '', 'Thank you,', 'Schapira CPA, P.C.'].join('\n')
-    return { subject, html: shell(html), text }
+    if (!day) {
+      const dates = [...new Set(due0.map((l) => l.payment_date).filter(Boolean))].sort() as string[]
+      day = dates.find((d) => d >= new Date().toISOString().slice(0, 10)) ?? dates[0] ?? null
+    }
+    if (day) due = due0.filter((l) => (l.payment_date ?? day) === day)
   }
+  if (kind === 'paid_check') due = due0.filter((l) => l.payment_status === 'pending')
+  const dateTxt = day ? fmtDate(day) : (due[0]?.payment_date ? fmtDate(due[0].payment_date) : 'the due date')
 
-  // paid_check
-  const list = due.filter((l) => l.payment_status === 'pending')
-  const subject = 'Please confirm your tax payments went through'
-  let html = `<p style="margin:0 0 16px 0;">Dear ${esc(client)},</p><p style="margin:0 0 12px 0;">The tax payments below were due recently. Please let us know whether each one went through, so we can fix anything that didn't before more penalties are added.</p>`
-  html += table(['Department', 'Amount', 'Date'], list.map((l) => [payRow(l)[0], money(l.amount), l.payment_date ? fmtDate(l.payment_date) : '—']), ['left', 'right', 'left'])
-  html += button(link, 'Confirm payments') + `<p style="margin:0;">Thank you,<br>Schapira CPA, P.C.</p>`
-  const text = [`Dear ${client},`, '', 'The tax payments below were due recently. Please let us know whether each one went through, so we can fix anything that didn\'t before more penalties are added.', '',
-    ...list.map((l) => `${DEPT[l.department] ?? l.department}: ${money(l.amount)}${l.payment_date ? `, ${fmtDate(l.payment_date)}` : ''}`), '', `Confirm payments: ${link}`, '', 'Thank you,', 'Schapira CPA, P.C.'].join('\n')
-  return { subject, html: shell(html), text }
+  const payRow = (l: Line) => [`<b>${pName(l)}</b><br><span style="color:#71717a;font-size:12px;">${esc(l.tax_type)}</span>`,
+    money(l.amount), METHOD[l.method ?? ''] ?? 'Check', l.method === 'efw' && l.bank_last4 ? `ending ${l.bank_last4}` : '—', l.payment_date ? fmtDate(l.payment_date) : (l.method === 'efw' ? 'When filed' : '—')]
+  const blocks: Record<string, { html: string; text: string }> = {}
+  // {payments}
+  let ph = '', pt: string[] = []
+  if (kind === 'paid_check') {
+    ph = table(['Department', 'Amount', 'Date'], due.map((l) => [payRow(l)[0], money(l.amount), l.payment_date ? fmtDate(l.payment_date) : '—']), ['left', 'right', 'left'])
+    pt = due.map((l) => `${pName(l)}: ${money(l.amount)}${l.payment_date ? `, ${fmtDate(l.payment_date)}` : ''}`)
+  } else if (kind === 'reminder') {
+    ph = table(['Department', 'Amount', 'Method', 'Account'], due.map((l) => payRow(l).slice(0, 4)), ['left', 'right', 'left', 'left'])
+    pt = due.map((l) => `${pName(l)}: ${money(l.amount)}, ${METHOD[l.method ?? ''] ?? 'Check'}${l.method === 'efw' && l.bank_last4 ? `, account ending ${l.bank_last4}` : ''}`)
+  } else {
+    if (due.length) ph += `<div style="font-weight:bold;margin-top:8px;">Payments</div>` + table(['Department', 'Amount', 'Method', 'Account', 'Date'], due.map(payRow), ['left', 'right', 'left', 'left', 'left'])
+    if (refunds.length) ph += `<div style="font-weight:bold;">Refunds</div>` + table(['Department', 'Amount', 'Deposit to'], refunds.map((l) => [`<b>${pName(l)}</b>`, money(l.amount), l.bank_last4 ? `Account ending ${l.bank_last4}` : 'Paper check']), ['left', 'right', 'left'])
+    pt = [...due.map((l) => `${pName(l)} (${l.tax_type}): ${money(l.amount)}, ${METHOD[l.method ?? ''] ?? 'Check'}${l.method === 'efw' && l.bank_last4 ? `, account ending ${l.bank_last4}` : ''}${l.payment_date ? `, ${fmtDate(l.payment_date)}` : ''}`),
+      ...refunds.map((l) => `Refund - ${pName(l)}: ${money(l.amount)}${l.bank_last4 ? `, deposited to account ending ${l.bank_last4}` : ''}`)]
+  }
+  blocks.payments = { html: ph, text: pt.join('\n') }
+  const self = due.filter((l) => l.method !== 'efw')
+  blocks.pay_yourself = {
+    html: self.map((l) => `<p style="margin:0 0 10px 0;padding:12px 14px;background:#fffbeb;border:1px solid #fde68a;border-radius:8px;"><b>${pName(l)}, ${money(l.amount)}:</b> You are responsible for paying this yourself${l.payment_date ? ` by ${fmtDate(l.payment_date)}` : ''}: <a href="${PAY_LINK[l.department] ?? '#'}">${PAY_LINK[l.department] ?? ''}</a></p>`).join(''),
+    text: self.map((l) => `${pName(l)}, ${money(l.amount)}: You are responsible for paying this yourself${l.payment_date ? ` by ${fmtDate(l.payment_date)}` : ''}: ${PAY_LINK[l.department] ?? ''}`).join('\n'),
+  }
+  const banks = [...new Set(due.filter((l) => l.method === 'efw' && l.bank_last4).map((l) => l.bank_last4))]
+  blocks.reminder_notes = {
+    html: banks.map((b) => `<p style="margin:0 0 10px 0;">Please make sure the funds are available in the account ending <b>${b}</b>.</p>`).join('') +
+      self.map((l) => `<p style="margin:0 0 10px 0;">${pName(l)}, ${money(l.amount)}: Please make sure to pay this by ${dateTxt}: <a href="${PAY_LINK[l.department] ?? '#'}">${PAY_LINK[l.department] ?? ''}</a></p>`).join(''),
+    text: [...banks.map((b) => `Please make sure the funds are available in the account ending ${b}.`),
+      ...self.map((l) => `${pName(l)}, ${money(l.amount)}: Please make sure to pay this by ${dateTxt}: ${PAY_LINK[l.department] ?? ''}`)].join('\n'),
+  }
+  const label = kind === 'paid_check' ? 'Confirm payments' : 'Review payments'
+  blocks.button = kind === 'reminder' ? { html: '', text: '' } : { html: button(link, label), text: `${label}: ${link}` }
+  blocks.attachment = hasAttachment ? { html: '<p style="margin:0 0 16px 0;">Your tax return is attached for your records.</p>', text: 'Your tax return is attached for your records.' } : { html: '', text: '' }
+
+  const inline = (t: string) => t.replace(/\{client\}/g, client).replace(/\{year\}/g, String(year)).replace(/\{filing\}/g, filing).replace(/\{date\}/g, dateTxt)
+  const htmlParts: string[] = [], textParts: string[] = []
+  for (const para of tpl.body.replace(/\r/g, '').split(/\n\s*\n/)) {
+    const p = para.trim()
+    const m = p.match(/^\{(\w+)\}$/)
+    if (m && blocks[m[1]]) {
+      if (blocks[m[1]].html) htmlParts.push(blocks[m[1]].html)
+      if (blocks[m[1]].text) textParts.push(blocks[m[1]].text)
+      continue
+    }
+    if (!p) continue
+    htmlParts.push(`<p style="margin:0 0 16px 0;">${esc(inline(p)).replace(/\n/g, '<br>')}</p>`)
+    textParts.push(inline(p))
+  }
+  return { subject: inline(tpl.subject), html: shell(htmlParts.join('\n')), text: textParts.join('\n\n'), lines: due }
 }
 
 const b64 = (s: string) => btoa(unescape(encodeURIComponent(s)))
@@ -115,73 +130,130 @@ function mime(from: string, to: string[], subject: string, html: string, text: s
   return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
 }
 
+
+type DB = ReturnType<typeof createClient>
+const LINE_COLS = 'id, department, tax_type, direction, amount, method, bank_last4, payment_date, payment_status'
+
+async function gmailSend(db: DB, role: 'review' | 'auto', to: string[], subject: string, html: string, text: string, atts: { name: string; type: string; base64: string }[]) {
+  const { data: snd } = await db.rpc('mail_sender_token', { p_role: role })
+  const sender = (snd as { email: string; refresh_token: string }[] | null)?.[0]
+  if (!sender) throw new Error('No Gmail account is connected. Connect one in Settings.')
+  const tr = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ client_id: Deno.env.get('GOOGLE_CLIENT_ID') ?? '', client_secret: Deno.env.get('GOOGLE_CLIENT_SECRET') ?? '', refresh_token: sender.refresh_token, grant_type: 'refresh_token' }),
+  })
+  const at = await tr.json()
+  if (!tr.ok) throw new Error(`Gmail sign-in for ${sender.email} expired. Connect it again in Settings.`)
+  const sr = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
+    method: 'POST', headers: { Authorization: `Bearer ${at.access_token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ raw: mime(sender.email, to, subject, html, text, atts) }),
+  })
+  const sent = await sr.json()
+  if (!sr.ok) throw new Error('Gmail refused the email: ' + (sent?.error?.message ?? sr.status))
+  return { sender: sender.email, gmailId: sent.id as string }
+}
+async function newLink(db: DB, filingId: string, purpose: 'review' | 'paid_check', test: boolean) {
+  await db.from('client_links').update({ expires_at: new Date().toISOString() }).eq('filing_id', filingId).eq('purpose', purpose).is('used_at', null)
+  const { data: l, error } = await db.from('client_links').insert({ filing_id: filingId, purpose, test }).select('token').single()
+  if (error) throw error
+  return l.token as string
+}
+async function getTpl(db: DB, kind: string): Promise<Tpl> {
+  const { data } = await db.from('email_templates').select('subject, body').eq('kind', kind).single()
+  return data as Tpl
+}
+
+// Daily run (pg_cron): reminders ~3 days before, "did it go through" ~7 days after, from the automatic sender
+async function runAuto(db: DB) {
+  const { data: on } = await db.from('app_settings').select('value').eq('key', 'auto_emails').maybeSingle()
+  if ((on?.value ?? 'off').toLowerCase() !== 'on') return { skipped: 'Automatic emails are off in Settings.' }
+  const { data: due } = await db.rpc('auto_emails_due')
+  const out: unknown[] = []
+  for (const d of (due ?? []) as { filing_id: string; kind: 'reminder' | 'paid_check'; pay_date: string; line_ids: string[] }[]) {
+    const key = `${d.kind}:${d.pay_date}`
+    try {
+      const { data: f } = await db.from('filings').select('id, tax_year, stage, entity_id, entities(name)').eq('id', d.filing_id).single()
+      const { data: recs } = await db.from('email_recipients').select('email').eq('entity_id', f!.entity_id)
+      const to = (recs ?? []).map((r) => r.email)
+      if (!to.length) {
+        const { data: prev } = await db.from('activity_log').select('id').eq('filing_id', f!.id).eq('action', 'auto_email_skipped').eq('details->>key', key).limit(1)
+        if (!prev?.length) await db.from('activity_log').insert({ filing_id: f!.id, entity_id: f!.entity_id, action: 'auto_email_skipped', details: { key, reason: 'no client email saved' } })
+        out.push({ filing: f!.id, key, skipped: 'no email' }); continue
+      }
+      const { data: lines } = await db.from('payment_lines').select(LINE_COLS).in('id', d.line_ids)
+      // lines without a payment date use the due date
+      const ls = ((lines ?? []) as Line[]).map((l) => ({ ...l, payment_date: l.payment_date ?? d.pay_date }))
+      const token = d.kind === 'paid_check' ? await newLink(db, f!.id, 'paid_check', false) : null
+      const m = build(d.kind, await getTpl(db, d.kind), (f!.entities as unknown as { name: string }).name, f!.tax_year, f!.stage, ls, `${SITE}/c/${token}`, false, d.pay_date)
+      const s = await gmailSend(db, 'auto', to, m.subject, m.html, m.text, [])
+      const now = new Date().toISOString()
+      await db.from('email_log').insert({ filing_id: f!.id, kind: d.kind, sent_to: to, subject: m.subject, sender: s.sender, gmail_id: s.gmailId, link_token: token, test: false })
+      await db.from('activity_log').insert({ filing_id: f!.id, entity_id: f!.entity_id, action: d.kind === 'reminder' ? 'reminder_sent' : 'payment_check_sent', details: { automatic: true, to: to.join(', '), date: d.pay_date } })
+      await db.from('payment_lines').update(d.kind === 'reminder' ? { reminder_sent_at: now } : { confirmation_sent_at: now }).in('id', d.line_ids)
+      out.push({ filing: f!.id, key, sent: to.length })
+    } catch (e) {
+      await db.from('activity_log').insert({ filing_id: d.filing_id, action: 'auto_email_failed', details: { key, error: String((e as Error)?.message ?? e).slice(0, 300) } })
+      out.push({ filing: d.filing_id, key, error: String(e) })
+    }
+  }
+  return { done: out }
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors })
+  const db = createClient(URL_, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!)
+
+  const cronKey = req.headers.get('x-cron-key')
+  if (cronKey) {
+    const { data: ok } = await db.rpc('cron_key_ok', { p: cronKey })
+    if (!ok) return json({ error: 'bad key' }, 403)
+    return json(await runAuto(db))
+  }
+
   const auth = req.headers.get('Authorization') ?? ''
   const asUser = createClient(URL_, Deno.env.get('SUPABASE_ANON_KEY')!, { global: { headers: { Authorization: auth } } })
   const { data: role } = await asUser.rpc('my_role')
   const { data: u } = await asUser.auth.getUser()
   if (role !== 'admin' || !u?.user) return json({ error: 'Only the admin can send client emails.' }, 403)
-  const db = createClient(URL_, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!)
 
   try {
     const body = await req.json()
     const kind = body.kind as 'review' | 'reminder' | 'paid_check'
+    // Reminder and "did it go through" go out automatically; by hand only as a test
+    const test = kind === 'review' ? !!body.test : true
     const to = ((body.to ?? []) as string[]).map((s) => s.trim().toLowerCase()).filter((s) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(s))
     const { data: f } = await db.from('filings').select('id, tax_year, stage, status, entity_id, entities(name)').eq('id', body.filing_id).single()
     if (!f) return json({ error: 'Filing not found' }, 404)
-    const { data: lines } = await db.from('payment_lines').select('id, department, tax_type, direction, amount, method, bank_last4, payment_date, payment_status').eq('filing_id', f.id).order('department')
-    if (!lines?.length) return json({ error: 'There are no payments on this filing yet. Pull from UltraTax first.' }, 400)
+    const { data: lines0 } = await db.from('payment_lines').select(LINE_COLS).eq('filing_id', f.id).order('department')
+    if (!lines0?.length) return json({ error: 'There are no payments on this filing yet. Pull from UltraTax first.' }, 400)
+    // payments with no date use the return / extension due date
+    const { data: dueDate } = await db.rpc('filing_due_date', { p_filing: f.id })
+    const lines = kind === 'review' ? lines0 as Line[] : (lines0 as Line[]).map((l) => ({ ...l, payment_date: l.payment_date ?? (dueDate as string) }))
     const client = (f.entities as unknown as { name: string }).name
     const atts = (body.attachments ?? []) as { name: string; type: string; base64: string }[]
+    const saved = await getTpl(db, kind)
+    const tpl: Tpl = { subject: typeof body.subject === 'string' ? body.subject : saved.subject, body: typeof body.body === 'string' ? body.body : saved.body }
 
     if (body.preview) {
-      const m = build(kind, client, f.tax_year, f.stage, lines as Line[], `${SITE}/c/preview`, atts.length > 0)
-      return json({ subject: (body.test ? '[TEST] ' : '') + m.subject, html: m.html })
+      const m = build(kind, tpl, client, f.tax_year, f.stage, lines, `${SITE}/c/preview`, atts.length > 0)
+      return json({ subject: (test ? '[TEST] ' : '') + m.subject, html: m.html, template: saved })
     }
     if (!to.length) return json({ error: 'Add at least one recipient.' }, 400)
 
-    const { data: snd } = await db.rpc('mail_sender_token')
-    const sender = (snd as { email: string; refresh_token: string }[] | null)?.[0]
-    if (!sender) return json({ error: 'No Gmail account is connected. Connect one in Settings.' }, 400)
-
-    let token: string | null = null
-    if (kind === 'review' || kind === 'paid_check') {
-      const purpose = kind === 'review' ? 'review' : 'paid_check'
-      await db.from('client_links').update({ expires_at: new Date().toISOString() }).eq('filing_id', f.id).eq('purpose', purpose).is('used_at', null)
-      const { data: l, error } = await db.from('client_links').insert({ filing_id: f.id, purpose, test: !!body.test }).select('token').single()
-      if (error) throw error
-      token = l.token
-    }
-    const m = build(kind, client, f.tax_year, f.stage, lines as Line[], `${SITE}/c/${token}`, atts.length > 0)
-    const subject = (body.test ? '[TEST] ' : '') + m.subject
-
-    const tr = await fetch('https://oauth2.googleapis.com/token', {
-      method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({ client_id: Deno.env.get('GOOGLE_CLIENT_ID') ?? '', client_secret: Deno.env.get('GOOGLE_CLIENT_SECRET') ?? '', refresh_token: sender.refresh_token, grant_type: 'refresh_token' }),
-    })
-    const at = await tr.json()
-    if (!tr.ok) return json({ error: 'Gmail sign-in expired. Connect the account again in Settings.' }, 400)
-    const sr = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
-      method: 'POST', headers: { Authorization: `Bearer ${at.access_token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ raw: mime(sender.email, to, subject, m.html, m.text, atts) }),
-    })
-    const sent = await sr.json()
-    if (!sr.ok) return json({ error: 'Gmail refused the email: ' + (sent?.error?.message ?? sr.status) }, 400)
+    const token = kind === 'reminder' ? null : await newLink(db, f.id, kind === 'review' ? 'review' : 'paid_check', test)
+    const m = build(kind, tpl, client, f.tax_year, f.stage, lines, `${SITE}/c/${token}`, atts.length > 0)
+    const subject = (test ? '[TEST] ' : '') + m.subject
+    const s = await gmailSend(db, kind === 'review' ? 'review' : 'auto', to, subject, m.html, m.text, atts)
 
     const now = new Date().toISOString()
-    await db.from('email_log').insert({ filing_id: f.id, kind, sent_to: to, subject, sender: sender.email, sent_by: u.user.id, gmail_id: sent.id, link_token: token, test: !!body.test })
-    await db.from('activity_log').insert({ filing_id: f.id, entity_id: f.entity_id, actor: u.user.id, action: kind === 'review' ? 'email_sent' : kind === 'reminder' ? 'reminder_sent' : 'payment_check_sent', details: { to: to.join(', '), test: !!body.test } })
+    await db.from('email_log').insert({ filing_id: f.id, kind, sent_to: to, subject, sender: s.sender, sent_by: u.user.id, gmail_id: s.gmailId, link_token: token, test })
+    await db.from('activity_log').insert({ filing_id: f.id, entity_id: f.entity_id, actor: u.user.id, action: kind === 'review' ? 'email_sent' : kind === 'reminder' ? 'reminder_sent' : 'payment_check_sent', details: { to: to.join(', '), from: s.sender, test } })
     if (kind === 'review') {
-      for (const l of lines as Line[]) await db.from('payment_lines').update({ sent_amount: l.amount, sent_method: l.method, sent_bank_last4: l.bank_last4, sent_payment_date: l.payment_date, response: 'waiting', responded_at: null, new_method: null, new_routing_enc: null, new_account_enc: null, new_account_type: null, new_last4: null }).eq('id', l.id)
+      for (const l of lines) await db.from('payment_lines').update({ sent_amount: l.amount, sent_method: l.method, sent_bank_last4: l.bank_last4, sent_payment_date: l.payment_date, response: 'waiting', responded_at: null, new_method: null, new_bank_id: null, new_routing_enc: null, new_account_enc: null, new_account_type: null, new_last4: null }).eq('id', l.id)
       await db.from('filings').update({ email_sent_at: now, email_sent_by: u.user.id, client_responded_at: null, status: ['not_started', 'pulled_flags_open', 'ready_to_email', 'emailed_waiting', 'client_confirmed', 'client_modified_ach', 'client_modified_method'].includes(f.status) ? 'emailed_waiting' : f.status }).eq('id', f.id)
-      if (!body.test) for (const e of to) await db.from('email_recipients').upsert({ entity_id: f.entity_id, email: e }, { onConflict: 'entity_id,email', ignoreDuplicates: true })
-    } else if (kind === 'reminder') {
-      await db.from('payment_lines').update({ reminder_sent_at: now }).eq('filing_id', f.id).eq('direction', 'due')
-    } else {
-      await db.from('payment_lines').update({ confirmation_sent_at: now }).eq('filing_id', f.id).eq('direction', 'due')
+      if (!test) for (const e of to) await db.from('email_recipients').upsert({ entity_id: f.entity_id, email: e }, { onConflict: 'entity_id,email', ignoreDuplicates: true })
     }
-    return json({ ok: true, to, subject, link: token ? `${SITE}/c/${token}` : null })
+    return json({ ok: true, to, subject, from: s.sender, link: token ? `${SITE}/c/${token}` : null })
   } catch (e) {
     return json({ error: String((e as Error)?.message ?? e) }, 500)
   }

@@ -61,6 +61,7 @@ export type Filing = {
   last_pull_at: string | null
   email_sent_at: string | null
   client_responded_at: string | null
+  auto_emails: boolean
   final_pull_at: string | null
   filed_at: string | null
   diagnostics?: string | null
@@ -69,7 +70,7 @@ export type Filing = {
 }
 
 export const FILING_SELECT =
-  'id, tax_year, stage, status, last_pull_at, email_sent_at, client_responded_at, final_pull_at, filed_at, diagnostics, ' +
+  'id, tax_year, stage, status, auto_emails, last_pull_at, email_sent_at, client_responded_at, final_pull_at, filed_at, diagnostics, ' +
   'entities(id, name, client_id, return_type, assigned_preparer, karbon_url, client_group_id, client_groups(id, name)), ' +
   'payment_lines(*)'
 

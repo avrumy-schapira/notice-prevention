@@ -1,18 +1,19 @@
-import { useEffect, useState } from 'react'
-import { Paperclip, Send, X } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { Paperclip, RotateCcw, Send, X } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { Button } from './ui'
 import { Field, Modal, inputCls } from './Modal'
 
 type Kind = 'review' | 'reminder' | 'paid_check'
 const KINDS: [Kind, string, string][] = [
-  ['review', 'Review payments', 'Before filing. The client confirms each payment or changes the bank / method.'],
-  ['reminder', 'Payment reminder', '3 days before a payment date.'],
-  ['paid_check', 'Did it go through?', 'About a week after the payment date. The client answers Paid / Not paid.'],
+  ['review', 'Review payments', 'Before filing. Sent by the admin. The client confirms each payment or changes the bank / method.'],
+  ['reminder', 'Payment reminder', 'Goes out automatically 3 days before the payment date. Here: test only.'],
+  ['paid_check', 'Did it go through?', 'Goes out automatically a week after the payment date. Here: test only.'],
 ]
+export const PLACEHOLDERS = '{client} {filing} {year} {date} · on their own line: {payments} {pay_yourself} {reminder_notes} {button} {attachment}'
 const isEmail = (s: string) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(s)
 
-async function call(body: object) {
+export async function callSendEmail(body: object) {
   const { data, error } = await supabase.functions.invoke('send-email', { body })
   if (error) {
     let msg = error.message
@@ -30,29 +31,42 @@ export function EmailModal({ filingId, entityId, stage, openFlags, onClose, onSe
   const [typed, setTyped] = useState('')
   const [test, setTest] = useState(true)
   const [file, setFile] = useState<{ name: string; type: string; base64: string } | null>(null)
+  const [tpl, setTpl] = useState<{ subject: string; body: string } | null>(null)
+  const [orig, setOrig] = useState<{ subject: string; body: string } | null>(null)
   const [preview, setPreview] = useState<{ subject: string; html: string } | null>(null)
-  const [sender, setSender] = useState<string | null | undefined>(undefined)
+  const [senders, setSenders] = useState<{ email: string; roles: string[] }[] | null>(null)
   const [saved, setSaved] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   const [done, setDone] = useState<string | null>(null)
+  const timer = useRef<number | undefined>(undefined)
+  const isTest = kind === 'review' ? test : true
 
   useEffect(() => {
-    supabase.from('mail_senders').select('email').eq('is_active', true).limit(1).then(({ data }) => setSender(data?.[0]?.email ?? null))
+    supabase.from('mail_senders').select('email, roles').eq('is_active', true).then(({ data }) => setSenders((data as { email: string; roles: string[] }[]) ?? []))
     supabase.from('email_recipients').select('email').eq('entity_id', entityId).then(({ data }) => setSaved((data ?? []).map((r) => r.email)))
   }, [entityId])
-  useEffect(() => { if (!test && saved.length) setTo((t) => (t.length ? t : saved)) }, [test, saved])
+  useEffect(() => { if (!isTest && saved.length) setTo((t) => (t.length ? t : saved)) }, [isTest, saved])
 
+  // load the saved template when the type changes
   useEffect(() => {
-    setPreview(null); setErr(null)
-    const atts = kind === 'review' && file ? [{ name: file.name, type: file.type, base64: '' }] : []
-    call({ filing_id: filingId, kind, preview: true, test, attachments: atts }).then(setPreview).catch((e) => setErr(e.message))
-  }, [filingId, kind, test, file])
+    setTpl(null); setOrig(null); setPreview(null); setErr(null)
+    supabase.from('email_templates').select('subject, body').eq('kind', kind).single().then(({ data }) => { setTpl(data); setOrig(data) })
+  }, [kind])
+  // live preview of the edited text
+  useEffect(() => {
+    if (!tpl) return
+    window.clearTimeout(timer.current)
+    timer.current = window.setTimeout(() => {
+      const atts = kind === 'review' && file ? [{ name: file.name, type: file.type, base64: '' }] : []
+      callSendEmail({ filing_id: filingId, kind, preview: true, test: isTest, subject: tpl.subject, body: tpl.body, attachments: atts })
+        .then((p) => { setPreview(p); setErr(null) }).catch((e) => setErr(e.message))
+    }, 400)
+  }, [filingId, kind, isTest, file, tpl])
 
   const add = () => {
     const parts = typed.split(/[,;\s]+/).map((s) => s.trim().toLowerCase()).filter(Boolean)
-    const bad = parts.filter((p) => !isEmail(p))
-    setTo([...new Set([...to, ...parts.filter(isEmail)])]); setTyped(bad.join(' '))
+    setTo([...new Set([...to, ...parts.filter(isEmail)])]); setTyped(parts.filter((p) => !isEmail(p)).join(' '))
   }
   const pick = (f: File | undefined) => {
     if (!f) return setFile(null)
@@ -62,28 +76,31 @@ export function EmailModal({ filingId, entityId, stage, openFlags, onClose, onSe
     r.readAsDataURL(f)
   }
   const send = async () => {
-    const list = [...to, ...typed.split(/[,;\s]+/).map((s) => s.trim().toLowerCase()).filter(isEmail)]
+    const list = [...new Set([...to, ...typed.split(/[,;\s]+/).map((s) => s.trim().toLowerCase()).filter(isEmail)])]
     if (!list.length) return setErr('Add at least one email address.')
     setBusy(true); setErr(null)
     try {
-      const r = await call({ filing_id: filingId, kind, to: list, test, attachments: kind === 'review' && file ? [file] : [] })
-      setDone(`Sent to ${r.to.join(', ')}`); onSent()
+      const r = await callSendEmail({ filing_id: filingId, kind, to: list, test: isTest, subject: tpl?.subject, body: tpl?.body, attachments: kind === 'review' && file ? [file] : [] })
+      setDone(`Sent from ${r.from} to ${r.to.join(', ')}`); onSent()
     } catch (e) { setErr((e as Error).message) } finally { setBusy(false) }
   }
 
-  const blocked = !test && kind === 'review' && openFlags > 0
+  const role = kind === 'review' ? 'review' : 'auto'
+  const from = senders?.find((s) => s.roles?.includes(role))?.email ?? senders?.[0]?.email ?? null
+  const blocked = !isTest && openFlags > 0
+  const edited = tpl && orig && (tpl.subject !== orig.subject || tpl.body !== orig.body)
 
   return (
-    <Modal title="Email client" onClose={onClose} wide>
+    <Modal title="Email client" onClose={onClose} wide="xl">
       {done ? (
         <div className="space-y-4">
           <p className="text-sm text-emerald-700">{done}.</p>
-          <p className="text-sm text-zinc-600">The client’s answers will show on this page under Payments, and in Client approvals.</p>
+          <p className="text-sm text-zinc-600">The client’s answers show on this page under Payments, and in Client approvals.</p>
           <div className="flex justify-end"><Button variant="primary" onClick={onClose}>Done</Button></div>
         </div>
       ) : (
         <div className="space-y-5">
-          {sender === null && <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">No Gmail account is connected yet. Connect one in Settings first.</p>}
+          {senders && !senders.length && <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">No Gmail account is connected yet. Connect one in Settings first.</p>}
           <div className="grid grid-cols-3 gap-2">
             {KINDS.map(([k, label, hint]) => (
               <button key={k} onClick={() => setKind(k)}
@@ -94,20 +111,25 @@ export function EmailModal({ filingId, entityId, stage, openFlags, onClose, onSe
             ))}
           </div>
 
-          <Field label="To" hint={test ? 'Test: type any address. Nothing is saved to the client.' : 'Saved as this client’s email for next time.'}>
-            <div className={`${inputCls} flex h-auto min-h-9 flex-wrap items-center gap-1.5 py-1.5`}>
-              {to.map((e) => (
-                <span key={e} className="inline-flex h-6 items-center gap-1 rounded-md bg-zinc-100 pl-2 pr-1 text-xs">
-                  {e}<button onClick={() => setTo(to.filter((x) => x !== e))} className="text-zinc-400 hover:text-zinc-900"><X className="h-3 w-3" /></button>
-                </span>
-              ))}
-              <input className="min-w-40 flex-1 bg-transparent text-sm outline-none" value={typed} placeholder={to.length ? '' : 'name@example.com'}
-                onChange={(e) => setTyped(e.target.value)} onBlur={add} onKeyDown={(e) => { if (['Enter', ',', ';', ' '].includes(e.key)) { e.preventDefault(); add() } }} />
-            </div>
-          </Field>
+          <div className="grid grid-cols-[1fr_auto] items-end gap-4">
+            <Field label="To" hint={isTest ? 'Test: type any address. Nothing is saved to the client.' : 'Saved as this client’s email for the automatic emails.'}>
+              <div className={`${inputCls} flex h-auto min-h-9 flex-wrap items-center gap-1.5 py-1.5`}>
+                {to.map((e) => (
+                  <span key={e} className="inline-flex h-6 items-center gap-1 rounded-md bg-zinc-100 pl-2 pr-1 text-xs">
+                    {e}<button onClick={() => setTo(to.filter((x) => x !== e))} className="text-zinc-400 hover:text-zinc-900"><X className="h-3 w-3" /></button>
+                  </span>
+                ))}
+                <input className="min-w-40 flex-1 bg-transparent text-sm outline-none" value={typed} placeholder={to.length ? '' : 'name@example.com'}
+                  onChange={(e) => setTyped(e.target.value)} onBlur={add} onKeyDown={(e) => { if (['Enter', ',', ';', ' '].includes(e.key)) { e.preventDefault(); add() } }} />
+              </div>
+            </Field>
+            <div className="pb-5 text-sm text-zinc-500">From <span className="font-medium text-zinc-800">{from ?? '—'}</span></div>
+          </div>
 
           <div className="flex items-center justify-between gap-4">
-            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={test} onChange={(e) => setTest(e.target.checked)} className="h-4 w-4 accent-zinc-900" />Test email (subject starts with [TEST])</label>
+            {kind === 'review'
+              ? <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={test} onChange={(e) => setTest(e.target.checked)} className="h-4 w-4 accent-zinc-900" />Test email (subject starts with [TEST])</label>
+              : <span className="text-sm text-zinc-500">Test email (subject starts with [TEST]). It doesn’t count as the automatic email.</span>}
             {kind === 'review' && stage === 'return' && (
               <label className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-zinc-300 px-3 text-sm font-medium hover:bg-zinc-50">
                 <Paperclip className="h-4 w-4" />{file ? file.name : 'Attach return PDF'}
@@ -116,17 +138,29 @@ export function EmailModal({ filingId, entityId, stage, openFlags, onClose, onSe
             )}
           </div>
 
-          <div className="overflow-hidden rounded-lg border border-zinc-200">
-            <div className="border-b border-zinc-200 bg-zinc-50 px-4 py-2.5 text-sm"><span className="text-zinc-500">Subject: </span><span className="font-medium">{preview?.subject ?? '…'}</span></div>
-            {preview ? <iframe title="Email preview" srcDoc={preview.html} className="h-[460px] w-full bg-white" sandbox="" />
-              : <div className="flex h-[460px] items-center justify-center text-sm text-zinc-400">{err ? '' : 'Loading preview…'}</div>}
+          <div className="grid grid-cols-2 gap-4">
+            <div className="space-y-3">
+              <Field label="Subject"><input className={inputCls} value={tpl?.subject ?? ''} onChange={(e) => setTpl({ ...tpl!, subject: e.target.value })} disabled={!tpl} /></Field>
+              <Field label="Email text" hint={<>Changes here are for this email only. Placeholders: {PLACEHOLDERS}</>}>
+                <textarea className={`${inputCls} h-[380px] resize-none py-2 font-mono text-xs leading-relaxed`} value={tpl?.body ?? ''} onChange={(e) => setTpl({ ...tpl!, body: e.target.value })} disabled={!tpl} />
+              </Field>
+              {edited && <button onClick={() => setTpl(orig)} className="inline-flex items-center gap-1 text-xs font-medium text-zinc-600 hover:text-zinc-900"><RotateCcw className="h-3 w-3" />Back to the saved template</button>}
+            </div>
+            <div>
+              <div className="mb-1.5 text-sm font-medium text-zinc-700">Preview</div>
+              <div className="overflow-hidden rounded-lg border border-zinc-200">
+                <div className="truncate border-b border-zinc-200 bg-zinc-50 px-3 py-2 text-xs"><span className="text-zinc-500">Subject: </span><span className="font-medium">{preview?.subject ?? '…'}</span></div>
+                {preview ? <iframe title="Email preview" srcDoc={preview.html} className="h-[436px] w-full bg-white" sandbox="" />
+                  : <div className="flex h-[436px] items-center justify-center text-sm text-zinc-400">Loading preview…</div>}
+              </div>
+            </div>
           </div>
 
           {blocked && <p className="text-sm text-amber-700">Clear the {openFlags} open check{openFlags > 1 ? 's' : ''} before emailing the client for real.</p>}
           {err && <p className="text-sm text-red-600">{err}</p>}
           <div className="flex justify-end gap-2">
             <Button onClick={onClose}>Cancel</Button>
-            <Button variant="primary" disabled={busy || !sender || blocked} onClick={send}><Send />{busy ? 'Sending…' : test ? 'Send test' : 'Send'}</Button>
+            <Button variant="primary" disabled={busy || !senders?.length || blocked || !tpl} onClick={send}><Send />{busy ? 'Sending…' : isTest ? 'Send test' : 'Send'}</Button>
           </div>
         </div>
       )}

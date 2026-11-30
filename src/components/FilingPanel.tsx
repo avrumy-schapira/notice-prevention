@@ -66,9 +66,15 @@ const actionLabel = (a: string) => ACTION[a] ?? cap(a.replaceAll('_', ' '))
 // "Job 12 · Payment lines 3 · Test" instead of raw keys
 const detailText = (d: Record<string, unknown> | null) => {
   if (!d) return ''
-  return Object.entries(d).filter(([k, v]) => v !== false && v != null && v !== '' && k !== 'key')
+  return Object.entries(d).filter(([k, v]) => v !== false && v != null && v !== '' && !['key', 'job', 'job_id', 'payment_lines', 'lines'].includes(k))
     .map(([k, v]) => (v === true ? cap(k) : `${cap(k.replaceAll('_', ' '))}: ${typeof v === 'string' && !v.includes('@') ? cap(v) : v}`)).join(' · ')
 }
+
+// one row per pull / entry: the "requested" row is hidden once its result is logged
+const family = (a: string) => a.startsWith('final_pull') ? 'final' : a.startsWith('pull') ? 'pull' : /ultratax|entered/.test(a) ? 'entry' : null
+const mergeLog = <T extends { action: string }>(rows: T[]) =>
+  rows.filter((x, i) => !(x.action.endsWith('_requested') && family(x.action) && rows.slice(0, i).some((y) => family(y.action) === family(x.action) && !y.action.endsWith('_requested'))))
+const who = (email?: string | null) => { const n = email?.split('@')[0]; return n ? n.charAt(0).toUpperCase() + n.slice(1) : 'System' }
 
 const STEPS = ['Pulled', 'Emailed', 'Client answered', 'Final pull', 'Filed'] as const
 
@@ -425,11 +431,11 @@ export function FilingPanel({ filingId }: { filingId: string }) {
         <Card>
           {!log.length ? <Empty title="No activity yet" /> : (
             <Table cols={[['When', '170px'], ['What'], ['Who', '160px']]}>
-              {log.map((x) => (
+              {mergeLog(log).map((x) => (
                 <Tr key={x.id}>
                   <Td className="text-zinc-500">{dateTime(x.created_at)}</Td>
                   <Td><span>{actionLabel(x.action)}</span>{detailText(x.details) && <span className="ml-2 text-zinc-400">{detailText(x.details)}</span>}</Td>
-                  <Td className="text-zinc-500">{x.profiles?.email?.split('@')[0] ?? 'system'}</Td>
+                  <Td className="text-zinc-500">{who(x.profiles?.email)}</Td>
                 </Tr>
               ))}
             </Table>

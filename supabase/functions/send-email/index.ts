@@ -93,7 +93,7 @@ function build(kind: string, tpl: Tpl, client: string, year: number, stage: stri
   const short = (l: Line) => [
     l.direction === 'refund' ? `${pName(l)} refund` : pName(l), money(l.amount),
     l.direction === 'refund' ? '' : sd(l.payment_date) || (l.method === 'efw' ? 'When filed' : ''),
-    l.direction === 'refund' ? (l.bank_last4 ? `Deposit to ending ${l.bank_last4}` : 'Paper check') : l.method === 'efw' ? `Ending ${l.bank_last4 ?? '—'}` : 'You pay directly',
+    l.direction === 'refund' ? (l.bank_last4 ? `Deposit to ending ${l.bank_last4}` : 'Paper check') : l.method === 'efw' ? `Ending ${l.bank_last4 ?? '—'}` : l.method === 'credit_card' ? 'Credit card' : l.method === 'check' ? 'Check' : 'Not scheduled',
   ]
   const TH = 'padding:4px 18px 4px 0;border-bottom:1px solid #999999;font-weight:bold;'
   const TC = 'padding:4px 18px 4px 0;'
@@ -113,8 +113,9 @@ function build(kind: string, tpl: Tpl, client: string, year: number, stage: stri
     html: !plain ? cardHtml : [
       [due, 'Payments', ['Paid to', 'Amount', 'Date', 'Account'], (l: Line) => { const c = short(l); return [esc(c[0]), c[1], c[2], c[3]] }],
       [refunds, 'Refunds', ['From', 'Amount', 'Deposit to'], (l: Line) => [esc(pName(l)), money(l.amount), l.bank_last4 ? `Account ending ${l.bank_last4}` : 'Paper check']],
-    ].filter(([ls]) => (ls as Line[]).length).map(([ls, title, head, row]) =>
-      `<p style="margin:0 0 4px 0;"><b>${title}</b></p><table cellpadding="0" cellspacing="0" style="border-collapse:collapse;margin:0 0 14px 0;font-size:14px;">`
+    ].filter(([ls]) => (ls as Line[]).length).map(([ls, title, head, row], _i, all) =>
+      // a title only when there are both payments and refunds
+      (all.length > 1 ? `<p style="margin:0 0 4px 0;"><b>${title}</b></p>` : '') + `<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;margin:0 0 14px 0;font-size:14px;">`
       + `<tr>${(head as string[]).map((h) => `<td style="${TH}${h === 'Amount' ? 'text-align:right;' : ''}">${h}</td>`).join('')}</tr>`
       + (ls as Line[]).map((l) => `<tr>${(row as (l: Line) => string[])(l).map((c, i) => `<td style="${TC}${i === 1 ? 'text-align:right;' : ''}">${c}</td>`).join('')}</tr>`).join('')
       + '</table>').join(''),

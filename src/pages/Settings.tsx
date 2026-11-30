@@ -2,8 +2,10 @@ import { useEffect, useState } from 'react'
 import { Mail } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { dateTime } from '../lib/format'
-import { Button, Card, PageHeader, SectionTitle } from '../components/ui'
-import { Field, inputCls } from '../components/Modal'
+import { Button, Card, PageHeader, SectionTitle, Sub, Table, Td, Tr, control } from '../components/ui'
+import { Field, Modal, inputCls } from '../components/Modal'
+import { Tabs, useTab } from '../components/Tabs'
+import { useAuth } from '../lib/auth'
 import { PLACEHOLDERS } from '../components/EmailModal'
 
 type S = { key: string; value: string; note: string | null }
@@ -84,7 +86,7 @@ function AutoSwitch() {
     <Card className="flex items-center gap-4 p-5">
       <div className="min-w-0 flex-1">
         <div className="text-sm font-medium">Automatic emails are {on === null ? '…' : on ? <span className="text-emerald-700">on</span> : <span className="text-zinc-900">off</span>}</div>
-        <div className="text-xs text-zinc-500">Every morning: a reminder 3 days before each payment date, and “did it go through” a week after. Payments with no date use the return / extension due date. Each return also has its own switch.</div>
+        <div className="text-xs text-zinc-500">Every morning: a reminder before each payment date, and “did it go through” after (days set in General). Payments with no date use the return / extension due date. Each return also has its own switch.</div>
       </div>
       <Button variant={on ? 'secondary' : 'primary'} disabled={on === null} onClick={flip}>{on ? 'Turn off' : 'Turn on'}</Button>
     </Card>
@@ -133,32 +135,189 @@ function Templates() {
   )
 }
 
-export function Settings() {
+type User = { id: string; email: string; full_name: string | null; role: string; is_owner: boolean; created_at: string }
+const userRole = (u: User) => (u.is_owner ? 'owner' : u.role === 'admin' ? 'admin' : 'viewer')
+const ROLE_HINT: Record<string, string> = { owner: 'Everything, including Settings', admin: 'All work and client emails, no Settings', viewer: 'Clients and payments, no Work, no Settings' }
+
+function Users() {
+  const { session } = useAuth()
+  const [rows, setRows] = useState<User[] | null>(null)
+  const load = () => supabase.from('profiles').select('id, email, full_name, role, is_owner, created_at').order('email').then(({ data }) => setRows((data as User[]) ?? []))
+  useEffect(() => { load() }, [])
+  const set = async (u: User, role: string) => {
+    const { error } = await supabase.rpc('set_user_role', { p_user: u.id, p_role: role })
+    if (error) alert(error.message)
+    load()
+  }
+  return (
+    <>
+      <Card>
+        <Table cols={[['User'], ['Access', '200px'], ['', '320px']]}>
+          {(rows ?? []).map((u) => (
+            <Tr key={u.id}>
+              <Td><div className="font-medium">{u.full_name ?? u.email.split('@')[0]}</div><Sub>{u.email}</Sub></Td>
+              <Td>
+                <select className={`${control} w-40`} value={userRole(u)} disabled={u.id === session?.user.id} onChange={(e) => set(u, e.target.value)}>
+                  <option value="owner">Owner</option><option value="admin">Admin</option><option value="viewer">Viewer</option>
+                </select>
+              </Td>
+              <Td className="text-xs text-zinc-500">{ROLE_HINT[userRole(u)]}</Td>
+            </Tr>
+          ))}
+        </Table>
+      </Card>
+      <p className="mt-3 text-xs text-zinc-500">Anyone with a @schapiracpa.com Google account shows here after their first sign-in, as Viewer.</p>
+    </>
+  )
+}
+
+type Rule = {
+  id?: number; return_types: string[]; stage: string; department: string; tax_type: string; owner: string | null; unit: number
+  calc_depts: string[]; amount_calc: string; refund_calc: string | null; efile_suppress: string[]; required: string[]; pay_suppress: string[]
+  date_field: string | null; blank_date_ok: boolean; method_field: string | null; method_efw: string[] | null; card_field: string | null
+  superseded_field: string | null; bank_screens: string[]; sort: number
+}
+// [column, label, hint, kind]
+const RULE_FIELDS: [keyof Rule, string, string, 'text' | 'list' | 'num' | 'bool'][] = [
+  ['return_types', 'Return types', 'e.g. 1040, 1065', 'list'],
+  ['stage', 'Stage', 'extension or return', 'text'],
+  ['department', 'Department', 'IRS, NYS, NYC or NJ', 'text'],
+  ['tax_type', 'Payment name', 'e.g. Form 1040, IT-201/203', 'text'],
+  ['owner', 'Owner', 'T or S (taxpayer / spouse), blank if one', 'text'],
+  ['unit', 'Unit', 'UltraTax unit, usually 1', 'num'],
+  ['calc_depts', 'UltraTax departments to read', 'e.g. US or NY, NYC', 'list'],
+  ['amount_calc', 'Amount due field', 'UltraTax calc field', 'text'],
+  ['refund_calc', 'Refund field', 'blank if none', 'text'],
+  ['efile_suppress', 'E-file suppressed if marked', 'screen:field, e.g. ELF:1', 'list'],
+  ['required', 'Must be marked', 'screen:field', 'list'],
+  ['pay_suppress', 'Payment suppressed if marked', 'screen:field', 'list'],
+  ['date_field', 'Withdrawal date field', 'screen:field', 'text'],
+  ['blank_date_ok', 'Blank date means due date', '', 'bool'],
+  ['method_field', 'Payment method field', 'screen:field', 'text'],
+  ['method_efw', 'Method codes that mean direct debit', 'e.g. blank, 1', 'list'],
+  ['card_field', 'Credit card field', 'screen:field', 'text'],
+  ['superseded_field', 'Superseded field', 'screen:field', 'text'],
+  ['bank_screens', 'Bank screens (first with a bank wins)', 'e.g. NYBank, Bank', 'list'],
+  ['sort', 'Order', '', 'num'],
+]
+const BLANK_RULE: Rule = { return_types: [], stage: 'return', department: 'IRS', tax_type: '', owner: null, unit: 1, calc_depts: [], amount_calc: '', refund_calc: null,
+  efile_suppress: [], required: [], pay_suppress: [], date_field: null, blank_date_ok: false, method_field: null, method_efw: null, card_field: null,
+  superseded_field: null, bank_screens: [], sort: 0 }
+
+function RuleForm({ rule, onClose, onSaved }: { rule: Rule; onClose: () => void; onSaved: () => void }) {
+  const [r, setR] = useState<Record<string, string | boolean>>(() => Object.fromEntries(RULE_FIELDS.map(([k, , , t]) => {
+    const v = rule[k]
+    return [k, t === 'bool' ? !!v : t === 'list' ? ((v as string[] | null) ?? []).join(', ') : v == null ? '' : String(v)]
+  })))
+  const [err, setErr] = useState<string | null>(null)
+  const save = async () => {
+    const row: Record<string, unknown> = {}
+    for (const [k, , , t] of RULE_FIELDS) {
+      const v = r[k]
+      row[k] = t === 'bool' ? v : t === 'num' ? Number(v) || 0 : t === 'list' ? (String(v).trim() === '' ? (k === 'method_efw' ? null : []) : String(v).split(',').map((x) => x.trim())) : String(v).trim() || null
+    }
+    if (!row.tax_type || !row.amount_calc) return setErr('Payment name and Amount due field are required.')
+    const q = rule.id ? supabase.from('pull_rules').update(row).eq('id', rule.id) : supabase.from('pull_rules').insert(row)
+    const { error } = await q
+    if (error) return setErr(error.message)
+    onSaved(); onClose()
+  }
+  const del = async () => {
+    if (!rule.id || !confirm('Delete this rule? Pulls stop reading this payment.')) return
+    const { error } = await supabase.from('pull_rules').delete().eq('id', rule.id)
+    if (error) return setErr(error.message)
+    onSaved(); onClose()
+  }
+  return (
+    <Modal title={rule.id ? `${rule.department} ${rule.tax_type}` : 'New rule'} onClose={onClose} wide>
+      <div className="grid grid-cols-2 gap-x-5 gap-y-4">
+        {RULE_FIELDS.map(([k, label, hint, t]) => t === 'bool' ? (
+          <label key={k} className="flex items-center gap-2 self-end pb-2 text-sm"><input type="checkbox" className="h-4 w-4 accent-zinc-900" checked={!!r[k]} onChange={(e) => setR({ ...r, [k]: e.target.checked })} />{label}</label>
+        ) : (
+          <Field key={k} label={label} hint={hint}><input className={inputCls} value={String(r[k])} onChange={(e) => setR({ ...r, [k]: e.target.value })} /></Field>
+        ))}
+      </div>
+      {err && <p className="mt-4 text-sm text-red-600">{err}</p>}
+      <div className="mt-6 flex items-center gap-2">
+        {rule.id && <Button variant="danger" onClick={del}>Delete</Button>}
+        <div className="ml-auto flex gap-2"><Button onClick={onClose}>Cancel</Button><Button variant="primary" onClick={save}>Save</Button></div>
+      </div>
+    </Modal>
+  )
+}
+
+function Rules() {
+  const [rows, setRows] = useState<Rule[] | null>(null)
+  const [type, setType] = useState('1040')
+  const [open, setOpen] = useState<Rule | null>(null)
+  const load = () => supabase.from('pull_rules').select('*').order('sort').order('id').then(({ data }) => setRows((data as Rule[]) ?? []))
+  useEffect(() => { load() }, [])
+  const types = [...new Set((rows ?? []).flatMap((r) => r.return_types))].sort()
+  const shown = (rows ?? []).filter((r) => r.return_types.includes(type)).sort((a, b) => a.stage.localeCompare(b.stage) || a.sort - b.sort)
+  return (
+    <>
+      {open && <RuleForm rule={open} onClose={() => setOpen(null)} onSaved={load} />}
+      <div className="mb-3 flex items-center gap-3">
+        <select className={`${control} w-40`} value={type} onChange={(e) => setType(e.target.value)}>{(types.length ? types : ['1040']).map((t) => <option key={t}>{t}</option>)}</select>
+        <span className="text-sm text-zinc-500">What a pull reads from UltraTax for each payment.</span>
+        <div className="ml-auto"><Button onClick={() => setOpen({ ...BLANK_RULE, return_types: [type] })}>New rule</Button></div>
+      </div>
+      <Card>
+        <Table cols={[['Stage', '110px'], ['Payment'], ['Amount field', '200px'], ['Date field', '140px'], ['Bank screens', '160px']]}>
+          {shown.map((r) => (
+            <Tr key={r.id} onClick={() => setOpen(r)}>
+              <Td className="capitalize">{r.stage}</Td>
+              <Td><div className="font-medium">{r.department} {r.tax_type}</div>{r.owner && <Sub>{r.owner === 'T' ? 'Taxpayer' : 'Spouse'}</Sub>}</Td>
+              <Td className="font-mono text-xs">{r.amount_calc}</Td>
+              <Td className="font-mono text-xs">{r.date_field ?? '—'}</Td>
+              <Td className="text-xs">{r.bank_screens.join(', ')}</Td>
+            </Tr>
+          ))}
+        </Table>
+      </Card>
+    </>
+  )
+}
+
+function General() {
   const [rows, setRows] = useState<S[]>([])
   const [saved, setSaved] = useState(false)
   useEffect(() => { supabase.from('app_settings').select('*').neq('key', 'auto_emails').order('key').then(({ data }) => setRows((data as S[]) ?? [])) }, [])
   const save = async () => {
-    for (const r of rows) await supabase.from('app_settings').update({ value: r.value }).eq('key', r.key)
+    for (const r of rows) {
+      const { error } = await supabase.from('app_settings').update({ value: r.value }).eq('key', r.key)
+      if (error) return alert(error.message)
+    }
     setSaved(true); setTimeout(() => setSaved(false), 2000)
   }
   return (
+    <Card className="max-w-xl space-y-5 p-6">
+      {rows.map((r, i) => (
+        <Field key={r.key} label={r.key.charAt(0).toUpperCase() + r.key.slice(1).replaceAll('_', ' ')} hint={r.note}>
+          <input className={inputCls} value={r.value} onChange={(e) => setRows(rows.map((x, j) => j === i ? { ...x, value: e.target.value } : x))} />
+        </Field>
+      ))}
+      <div className="flex items-center gap-3"><Button variant="primary" onClick={save}>Save</Button>{saved && <span className="text-sm text-emerald-600">Saved</span>}</div>
+    </Card>
+  )
+}
+
+const TABS = ['users', 'emails', 'rules', 'general'] as const
+export function Settings() {
+  const [tab, setTab] = useTab(TABS)
+  return (
     <>
       <PageHeader title="Settings" />
-      <div className="max-w-4xl space-y-10">
-        <section><SectionTitle>Email senders</SectionTitle><Senders /></section>
-        <section><SectionTitle>Automatic emails</SectionTitle><AutoSwitch /></section>
-        <section><SectionTitle>Email templates</SectionTitle><Templates /></section>
-        <section>
-          <SectionTitle>Rates</SectionTitle>
-          <Card className="max-w-xl space-y-5 p-6">
-            {rows.map((r, i) => (
-              <Field key={r.key} label={r.key.charAt(0).toUpperCase() + r.key.slice(1).replaceAll('_', ' ')} hint={r.note}>
-                <input className={inputCls} value={r.value} onChange={(e) => setRows(rows.map((x, j) => j === i ? { ...x, value: e.target.value } : x))} />
-              </Field>
-            ))}
-            <div className="flex items-center gap-3"><Button variant="primary" onClick={save}>Save</Button>{saved && <span className="text-sm text-emerald-600">Saved</span>}</div>
-          </Card>
-        </section>
+      <Tabs tabs={[{ id: 'users', label: 'Users' }, { id: 'emails', label: 'Emails' }, { id: 'rules', label: 'UltraTax rules' }, { id: 'general', label: 'General' }]} value={tab} onChange={setTab} />
+      <div className="max-w-5xl space-y-10">
+        {tab === 'users' && <Users />}
+        {tab === 'emails' && <>
+          <section><SectionTitle>Senders</SectionTitle><Senders /></section>
+          <section><SectionTitle>Automatic emails</SectionTitle><AutoSwitch /></section>
+          <section><SectionTitle>Templates</SectionTitle><Templates /></section>
+        </>}
+        {tab === 'rules' && <Rules />}
+        {tab === 'general' && <General />}
       </div>
     </>
   )

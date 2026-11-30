@@ -1,5 +1,5 @@
 export type Role = 'admin' | 'manager' | 'staff'
-export type Profile = { id: string; email: string; full_name: string | null; role: Role }
+export type Profile = { id: string; email: string; full_name: string | null; role: Role; is_owner?: boolean }
 
 export type FilingStatus =
   | 'not_started' | 'pulled_flags_open' | 'ready_to_email' | 'emailed_waiting'

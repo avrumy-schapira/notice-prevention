@@ -40,10 +40,10 @@ function Routed() {
         <Route path="/entity/:id" element={<EntityPage />} />
         <Route path="/entity/:id/:year" element={<YearPage />} />
         <Route path="/filing/:id" element={<FilingRedirect />} />
-        {profile.role !== 'staff' && <Route path="/work" element={<Workload />} />}
+        {profile.role === 'admin' && <Route path="/work" element={<Workload />} />}
         <Route path="/workload" element={<Navigate to="/work" replace />} />
         <Route path="/upcoming" element={<UpcomingPayments />} />
-        {profile.role === 'admin' && <Route path="/settings" element={<Settings />} />}
+        {profile.is_owner && <Route path="/settings" element={<Settings />} />}
         <Route path="/approvals" element={<PendingApprovals />} />
         <Route path="/payments" element={<PaymentConfirmations />} />
         <Route path="*" element={<Navigate to="/clients" replace />} />

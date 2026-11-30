@@ -4,7 +4,9 @@ import { signOut, useAuth } from '../lib/auth'
 
 export function Layout() {
   const { profile } = useAuth()
-  const manager = profile?.role === 'admin' || profile?.role === 'manager'
+  // Owner: everything. Admin: work + emails. Everyone else: no Work, no Settings
+  const admin = profile?.role === 'admin'
+  const roleName = profile?.is_owner ? 'Owner' : admin ? 'Admin' : 'Viewer'
   const item = ({ isActive }: { isActive: boolean }) =>
     `flex h-10 items-center gap-3 rounded-lg px-3 text-[14px] font-medium transition-colors [&>svg]:h-[18px] [&>svg]:w-[18px] ${isActive ? 'bg-zinc-100 text-zinc-900' : 'text-zinc-600 hover:bg-zinc-50 hover:text-zinc-900'}`
 
@@ -26,19 +28,19 @@ export function Layout() {
           </NavLink>
 
           <div className="mt-5 space-y-1">
-            {manager && <NavLink to="/work" className={item}><ClipboardList /> Work</NavLink>}
+            {admin && <NavLink to="/work" className={item}><ClipboardList /> Work</NavLink>}
             <NavLink to="/approvals" className={item}><Hourglass /> Client approvals</NavLink>
             <NavLink to="/payments" className={item}><BadgeCheck /> Payment confirmations</NavLink>
             <NavLink to="/upcoming" className={item}><CalendarClock /> Upcoming payments</NavLink>
           </div>
 
           <div className="mt-auto space-y-1 border-t border-zinc-100 pt-3">
-            {profile?.role === 'admin' && <NavLink to="/settings" className={item}><Settings /> Settings</NavLink>}
+            {profile?.is_owner && <NavLink to="/settings" className={item}><Settings /> Settings</NavLink>}
             <div className="flex h-12 items-center gap-3 px-3">
               <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-zinc-100 text-xs font-semibold uppercase text-zinc-700">{profile?.email?.[0]}</div>
               <div className="min-w-0 flex-1 leading-tight">
                 <div className="truncate text-sm font-medium">{profile?.full_name ?? profile?.email?.split('@')[0]}</div>
-                <div className="text-xs capitalize text-zinc-500">{profile?.role}</div>
+                <div className="text-xs text-zinc-500">{roleName}</div>
               </div>
               <button onClick={signOut} title="Sign out" className="flex h-8 w-8 items-center justify-center rounded-lg text-zinc-400 hover:bg-zinc-100 hover:text-zinc-900"><LogOut className="h-4 w-4" /></button>
             </div>

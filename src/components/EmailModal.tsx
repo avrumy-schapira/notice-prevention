@@ -4,7 +4,7 @@ import { supabase } from '../lib/supabase'
 import { Button } from './ui'
 import { Field, Modal, inputCls } from './Modal'
 
-type Kind = 'review' | 'reminder' | 'paid_check'
+type Kind = 'review' | 'reminder' | 'paid_check' | 'update'
 const KINDS: [Kind, string, string][] = [
   ['review', 'Review payments', 'Before filing. Sent by the admin. The client confirms each payment or changes the bank / method.'],
   ['reminder', 'Payment reminder', 'Goes out automatically 3 days before the payment date. Here: test only.'],
@@ -23,17 +23,17 @@ export async function callSendEmail(body: object) {
   return data
 }
 
-export function EmailModal({ filingId, entityId, stage, openFlags, onClose, onSent }: {
-  filingId: string; entityId: string; stage: string; openFlags: number; onClose: () => void; onSent: () => void
+export function EmailModal({ filingId, entityId, stage, openFlags, update = false, onClose, onSent }: {
+  filingId: string; entityId: string; stage: string; openFlags: number; update?: boolean; onClose: () => void; onSent: () => void
 }) {
-  const [kind, setKind] = useState<Kind>('review')
+  const [kind, setKind] = useState<Kind>(update ? 'update' : 'review')
   const [to, setTo] = useState<string[]>([])
   const [typed, setTyped] = useState('')
   const [test, setTest] = useState(true)
   const [file, setFile] = useState<{ name: string; type: string; base64: string } | null>(null)
   const [tpl, setTpl] = useState<{ subject: string; body: string } | null>(null)
   const [orig, setOrig] = useState<{ subject: string; body: string } | null>(null)
-  const [preview, setPreview] = useState<{ subject: string; html: string } | null>(null)
+  const [preview, setPreview] = useState<{ subject: string; html: string; to?: string[] | null; threaded?: boolean } | null>(null)
   const [senders, setSenders] = useState<{ email: string; roles: string[] }[] | null>(null)
   const [saved, setSaved] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
@@ -41,13 +41,22 @@ export function EmailModal({ filingId, entityId, stage, openFlags, onClose, onSe
   const [err, setErr] = useState<string | null>(null)
   const [done, setDone] = useState<string | null>(null)
   const timer = useRef<number | undefined>(undefined)
-  const isTest = kind === 'review' ? test : true
+  const clientMail = kind === 'review' || kind === 'update'
+  const isTest = clientMail ? test : true
 
   useEffect(() => {
     supabase.from('mail_senders').select('email, roles').eq('is_active', true).then(({ data }) => setSenders((data as { email: string; roles: string[] }[]) ?? []))
     supabase.from('email_recipients').select('email').eq('entity_id', entityId).then(({ data }) => setSaved((data ?? []).map((r) => r.email)))
   }, [entityId])
   useEffect(() => { if (!isTest && saved.length) setTo((t) => (t.length ? t : saved)) }, [isTest, saved])
+  // update: same test / real setting as the email it replies to
+  useEffect(() => {
+    if (!update) return
+    supabase.from('email_log').select('test').eq('filing_id', filingId).in('kind', ['review', 'update']).order('sent_at', { ascending: false }).limit(1)
+      .then(({ data }) => { if (data?.[0]) setTest(!!data[0].test) })
+  }, [update, filingId])
+  // update: send to the people on the email it replies to
+  useEffect(() => { if (update && preview?.to?.length) setTo((t) => (t.length ? t : preview.to!)) }, [update, preview])
 
   // load the saved template when the type changes
   useEffect(() => {
@@ -86,13 +95,13 @@ export function EmailModal({ filingId, entityId, stage, openFlags, onClose, onSe
     } catch (e) { setErr((e as Error).message) } finally { setBusy(false) }
   }
 
-  const role = kind === 'review' ? 'review' : 'auto'
+  const role = clientMail ? 'review' : 'auto'
   const from = senders?.find((s) => s.roles?.includes(role))?.email ?? senders?.[0]?.email ?? null
-  const blocked = !isTest && openFlags > 0
+  const blocked = !isTest && openFlags > 0 && !update
   const edited = tpl && orig && (tpl.subject !== orig.subject || tpl.body !== orig.body)
 
   return (
-    <Modal title="Email client" onClose={onClose} wide={editing ? 'xl' : true}>
+    <Modal title={update ? 'Send update' : 'Email client'} onClose={onClose} wide={editing ? 'xl' : true}>
       {done ? (
         <div className="space-y-4">
           <p className="text-sm text-emerald-700">{done}.</p>
@@ -102,7 +111,12 @@ export function EmailModal({ filingId, entityId, stage, openFlags, onClose, onSe
       ) : (
         <div className="space-y-5">
           {senders && !senders.length && <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">No Gmail account is connected yet. Connect one in Settings first.</p>}
-          <div className="grid grid-cols-3 gap-2">
+          {update && (
+            <p className="text-sm text-zinc-600">
+              Only the payments added or changed since the email. {preview?.threaded === false ? 'No earlier email was found for this, so it goes as a new email.' : 'Sent as a reply in the same email thread.'} The client’s link opens just these payments.
+            </p>
+          )}
+          {!update && <div className="grid grid-cols-3 gap-2">
             {KINDS.map(([k, label, hint]) => (
               <button key={k} onClick={() => setKind(k)}
                 className={`rounded-lg border px-3 py-2.5 text-left ${kind === k ? 'border-zinc-900 ring-1 ring-zinc-900' : 'border-zinc-200 hover:border-zinc-400'}`}>
@@ -110,7 +124,7 @@ export function EmailModal({ filingId, entityId, stage, openFlags, onClose, onSe
                 <div className="mt-0.5 text-xs leading-snug text-zinc-500">{hint}</div>
               </button>
             ))}
-          </div>
+          </div>}
 
           <div className="grid grid-cols-[1fr_auto] items-end gap-4">
             <Field label="To" hint={isTest ? 'Test: type any address. Nothing is saved to the client.' : 'Saved as this client’s email for the automatic emails.'}>
@@ -128,7 +142,7 @@ export function EmailModal({ filingId, entityId, stage, openFlags, onClose, onSe
           </div>
 
           <div className="flex items-center justify-between gap-4">
-            {kind === 'review'
+            {clientMail
               ? <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={test} onChange={(e) => setTest(e.target.checked)} className="h-4 w-4 accent-zinc-900" />Test email (subject starts with [TEST])</label>
               : <span className="text-sm text-zinc-500">Test email (subject starts with [TEST]). It doesn’t count as the automatic email.</span>}
             {kind === 'review' && stage === 'return' && (

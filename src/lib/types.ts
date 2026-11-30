@@ -45,6 +45,8 @@ export type PaymentLine = {
   new_last4: string | null
   new_account_type: string | null
   responded_at: string | null
+  sent_amount: number | null
+  sent_payment_date: string | null
   entered_in_ultratax_at: string | null
   date_from_due: boolean
   reminder_sent_at: string | null

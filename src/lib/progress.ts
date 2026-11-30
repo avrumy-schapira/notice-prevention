@@ -11,6 +11,11 @@ const dayNY = (d: string) => new Date(d).toLocaleDateString('en-CA', { timeZone:
 export const staleEntry = (f: Pick<Filing, 'ultratax_entered_at' | 'status'>) =>
   !!f.ultratax_entered_at && f.status !== 'filed' && dayNY(f.ultratax_entered_at) < todayNY()
 
+// payments added or changed after the review email (same rule as line_changed() in the database)
+export const changedLines = (f: Pick<Filing, 'email_sent_at' | 'payment_lines'>) =>
+  !f.email_sent_at ? [] : f.payment_lines.filter((l) => l.sent_amount == null || Number(l.amount) !== Number(l.sent_amount)
+    || (l.direction === 'due' && l.method === 'efw' && (l.payment_date ?? null) !== (l.sent_payment_date ?? null)))
+
 // Status of a return and the next step, in a few words
 export function progress(f: Filing): Progress {
   const open = (f.flags ?? []).filter((x) => x.status === 'open').length
@@ -18,6 +23,8 @@ export function progress(f: Filing): Progress {
   if (!f.last_pull_at) return { status: 'Not started', next: 'Pull', tone: 'zinc', list: 'before' }
   if (['not_started', 'pulled_flags_open', 'ready_to_email'].includes(f.status))
     return open ? { status: 'Flags open', next: 'Fix flags', tone: 'amber', list: 'before' } : { status: 'Pulled', next: 'Email client', tone: 'blue', list: 'before' }
+  const ch = changedLines(f)
+  if (ch.length) return { status: ch.some((l) => l.sent_amount == null) ? 'New payment since email' : 'Payment changed since email', next: 'Send update', tone: 'amber', list: f.client_responded_at ? 'after' : 'before' }
   if (f.status === 'emailed_waiting') return { status: 'Waiting on client', next: '—', tone: 'violet', list: 'waiting' }
   // the client answered
   // the bank the client confirmed / gave is not the bank in UltraTax (e.g. changed in UltraTax after entering)

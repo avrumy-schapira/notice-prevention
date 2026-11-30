@@ -21,7 +21,7 @@ const ROLES: [string, string, string][] = [
   ['review', 'Review emails', 'Sent by the admin before filing. Will be Mendel’s Gmail.'],
   ['auto', 'Automatic emails', 'Reminders and “did it go through”. Will be payments@schapiracpa.com.'],
 ]
-const TPL_NAME: Record<string, string> = { review: 'Review payments', reminder: 'Payment reminder', paid_check: 'Did it go through?' }
+const TPL_NAME: Record<string, string> = { review: 'Review payments', reminder: 'Payment reminder', paid_check: 'Did it go through?', update: 'Update (reply in the same thread)' }
 
 function Senders() {
   const [senders, setSenders] = useState<Sender[] | null>(null)
@@ -97,7 +97,7 @@ function Templates() {
   const [orig, setOrig] = useState<Tpl[]>([])
   useEffect(() => {
     supabase.from('email_templates').select('*').then(({ data }) => {
-      const order = ['review', 'reminder', 'paid_check']
+      const order = ['review', 'update', 'reminder', 'paid_check']
       const r = ((data as Tpl[]) ?? []).sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind))
       setRows(r); setOrig(r)
     })

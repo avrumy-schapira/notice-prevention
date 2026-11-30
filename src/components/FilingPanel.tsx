@@ -6,7 +6,7 @@ import { date, dateTime, method, money } from '../lib/format'
 import { FILING_SELECT, type Filing, type PaymentLine } from '../lib/types'
 import { Badge, Button, Card, Empty, Loading, SectionTitle, Sub, Table, Td, Tr } from './ui'
 import { ProgressLabel } from './Progress'
-import { progress, staleEntry } from '../lib/progress'
+import { changedLines, progress, staleEntry } from '../lib/progress'
 import { BankReveal } from './BankReveal'
 import { EmailModal } from './EmailModal'
 import { Modal } from './Modal'
@@ -20,6 +20,11 @@ const UT_DEPT: Record<string, string> = { IRS: 'US', NYS: 'NY', NYC: 'NYC', NJ: 
 const DEPTS = ['US', 'NY', 'NYC', 'NJ']
 // checks the agent fixes with Enter in UltraTax (bank, electronic withdrawal off, date filed); the rest are fixed in UltraTax by hand
 const AGENT_FIX = ['bank_mismatch', 'final_bank', 'final_still_efw']
+const fixHint = (code: string) =>
+  AGENT_FIX.includes(code) ? 'Fix: press Enter in UltraTax'
+    : code === 'final_new' ? 'Fix: send update to client'
+      : code === 'final_amount' || code === 'final_date' ? 'Fix: send update to client, or change it back in UltraTax'
+        : 'Fix in UltraTax by hand'
 const DEPT_NAME: Record<string, string> = { US: 'Federal (US)', NY: 'New York State', NYC: 'New York City', NJ: 'New Jersey' }
 const WARNING = 'UltraTax will come to the front for about 10–15 seconds to enter this. Please don’t touch the mouse or keyboard until it’s done.'
 const JOB_NAME: Record<string, string> = { pull: 'Pull', final_pull: 'Final pull', set_bank: 'Entering the new bank in UltraTax', set_date_filed: 'Setting the date filed in UltraTax', enter_ultratax: 'Entering in UltraTax' }
@@ -27,8 +32,9 @@ const JOB_NAME: Record<string, string> = { pull: 'Pull', final_pull: 'Final pull
 type Sched = { line_id: string; pay_date: string; reminder_on: string; check_on: string; reminder_sent_at: string | null; check_sent_at: string | null }
 type Log = { id: number; action: string; details: Record<string, unknown> | null; created_at: string; profiles: { email: string } | null }
 
-const clientResponse = (l: PaymentLine) =>
-  l.response === 'confirmed' ? <Badge tone="green">Confirmed</Badge>
+const clientResponse = (l: PaymentLine, changed = false) =>
+  changed ? <Badge tone="amber">{l.sent_amount == null ? 'New since email' : 'Changed since email'}</Badge>
+  : l.response === 'confirmed' ? <Badge tone="green">Confirmed</Badge>
     : l.response === 'modified' ? <Badge tone="amber">{l.new_method === 'efw' ? 'New bank' : `Pays by ${method(l.new_method).toLowerCase()}`}</Badge>
       : <Badge>Waiting</Badge>
 
@@ -50,7 +56,7 @@ const paymentStatus = (l: PaymentLine) =>
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
 const ACTION: Record<string, string> = {
-  email_sent: 'Review email sent', reminder_sent: 'Reminder sent', payment_check_sent: '“Did it go through” email sent',
+  email_sent: 'Review email sent', update_sent: 'Update sent to client', reminder_sent: 'Reminder sent', payment_check_sent: '“Did it go through” email sent',
   client_answered: 'Client answered', client_paid_answer: 'Client answered: paid or not', auto_email_skipped: 'Automatic email skipped',
   auto_email_failed: 'Automatic email failed', pull_done: 'Pull done', final_pull_done: 'Final pull done', pull_failed: 'Pull failed',
   pull_requested: 'Pull requested', final_pull_requested: 'Final pull requested', marked_filed: 'Marked as filed',
@@ -76,7 +82,7 @@ export function FilingPanel({ filingId }: { filingId: string }) {
   const [banks, setBanks] = useState<FBank[]>([])
   const [agentSeen, setAgentSeen] = useState<string | null>(null)
   const [showErr, setShowErr] = useState(false)
-  const [emailing, setEmailing] = useState(false)
+  const [emailing, setEmailing] = useState<false | 'email' | 'update'>(false)
   const [entry, setEntry] = useState<null | { banks: Record<string, string>; noEfw: string[]; picked: string[] }>(null)
   const [busy, setBusy] = useState(false)
   const [sched, setSched] = useState<Record<string, Sched>>({})
@@ -173,6 +179,8 @@ export function FilingPanel({ filingId }: { filingId: string }) {
   const finalDue = !!f.ultratax_entered_at && (!f.final_pull_at || f.final_pull_at < f.ultratax_entered_at)
   const entryJob = job && ['set_bank', 'set_date_filed', 'enter_ultratax'].includes(job.kind)
   const stale = staleEntry(f)
+  const ch = changedLines(f)
+  const isCh = (l: PaymentLine) => ch.some((x) => x.id === l.id)
   const stepAt = [f.last_pull_at, f.email_sent_at, f.client_responded_at, f.final_pull_at, f.filed_at]
 
   return (
@@ -188,6 +196,13 @@ export function FilingPanel({ filingId }: { filingId: string }) {
                 </ul>
               ) : <p className="text-sm text-zinc-500">None. The client didn’t give a new bank, so the bank in UltraTax stays as it is.</p>}
             </div>
+            {ch.length > 0 && (
+              <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+                <div className="font-medium">Not confirmed by the client yet</div>
+                <ul className="mt-1">{ch.map((l) => <li key={l.id}>{l.department} {l.tax_type} {money(l.amount)} · {l.sent_amount == null ? 'new' : 'changed'} since the email</li>)}</ul>
+                <div className="mt-1 text-xs">Press Send update first, unless the preparer says it’s fine.</div>
+              </div>
+            )}
             {entry.noEfw.length > 0 && (
               <div>
                 <div className="mb-1.5 text-sm font-medium text-zinc-700">Turn off direct debit</div>
@@ -221,7 +236,7 @@ export function FilingPanel({ filingId }: { filingId: string }) {
           </div>
         </Modal>
       )}
-      {emailing && <EmailModal filingId={filingId} entityId={f.entities.id} stage={f.stage} openFlags={open.length} onClose={() => setEmailing(false)} onSent={load} />}
+      {emailing && <EmailModal filingId={filingId} entityId={f.entities.id} stage={f.stage} openFlags={open.length} update={emailing === 'update'} onClose={() => setEmailing(false)} onSent={load} />}
       <Card>
         <div className="flex h-16 items-center justify-between border-b border-zinc-100 px-5">
           <ProgressLabel p={progress(f)} wide />
@@ -230,7 +245,9 @@ export function FilingPanel({ filingId }: { filingId: string }) {
               {finalDue
                 ? <Button disabled={!!active} onClick={() => pull('final_pull')}><Download />Final pull</Button>
                 : !filed && <Button disabled={!!active} onClick={() => pull('pull')}>{f.last_pull_at ? <RefreshCw /> : <Download />}{f.last_pull_at ? 'Update' : 'Pull'}</Button>}
-              {!filed && <Button disabled={!f.payment_lines.length} title={f.payment_lines.length ? '' : 'Pull from UltraTax first'} onClick={() => setEmailing(true)}><Mail />Email client</Button>}
+              {!filed && (ch.length
+                ? <Button onClick={() => setEmailing('update')}><Mail />Send update</Button>
+                : <Button disabled={!f.payment_lines.length} title={f.payment_lines.length ? '' : 'Pull from UltraTax first'} onClick={() => setEmailing('email')}><Mail />Email client</Button>)}
               {!filed && <Button disabled={!!active} onClick={openEntry}><Upload />Enter in UltraTax</Button>}
               {!filed && <Button variant="primary" onClick={markFiled}><Send />Mark as filed</Button>}
             </div>
@@ -284,7 +301,7 @@ export function FilingPanel({ filingId }: { filingId: string }) {
               {flags.map((x) => (
                 <li key={x.id} className="flex min-h-14 items-center gap-3 px-5 py-2">
                   {x.status === 'open' ? <AlertTriangle className="h-4 w-4 shrink-0 text-amber-500" /> : <Check className="h-4 w-4 shrink-0 text-emerald-600" />}
-                  <div className="flex-1 text-sm">{x.message}{x.status === 'open' && <div className="mt-0.5 text-xs text-zinc-500">{AGENT_FIX.includes(x.check_code) ? 'Fix: press Enter in UltraTax' : 'Fix in UltraTax by hand'}</div>}</div>
+                  <div className="flex-1 text-sm">{x.message}{x.status === 'open' && <div className="mt-0.5 text-xs text-zinc-500">{fixHint(x.check_code)}</div>}</div>
                   {x.status === 'open'
                     ? isAdmin && <Button onClick={() => approveFlag(x)}>Preparer approved in Karbon</Button>
                     : <span className="text-sm text-zinc-500">Approved by {x.preparer_name} · {date(x.approved_at)}</span>}
@@ -337,7 +354,7 @@ export function FilingPanel({ filingId }: { filingId: string }) {
                     <NewBank l={l} />
                   </Td>
                   <Td className="tabular-nums">{date(l.payment_date)}{l.date_from_due && <div className="text-[11px] text-zinc-500">(due date - blank in UltraTax)</div>}</Td>
-                  <Td>{clientResponse(l)}</Td>
+                  <Td>{clientResponse(l, isCh(l))}</Td>
                   <Td>{paymentStatus(l)}{autoNote(l) && <div className="mt-1 truncate text-[11px] text-zinc-500" title={autoNote(l) ?? ''}>{autoNote(l)}</div>}</Td>
                 </Tr>
               ))}
@@ -356,7 +373,7 @@ export function FilingPanel({ filingId }: { filingId: string }) {
                   <Td><div className="truncate font-medium">{l.department}</div><Sub>{l.tax_type}</Sub></Td>
                   <Td right className="font-medium tabular-nums text-emerald-700">{money(l.amount)}</Td>
                   <Td className="text-xs">{l.bank_last4 ? <BankReveal kind="payment_line" id={l.id} field="account" last4={l.bank_last4} /> : '—'}<NewBank l={l} /></Td>
-                  <Td>{clientResponse(l)}</Td>
+                  <Td>{clientResponse(l, isCh(l))}</Td>
                 </Tr>
               ))}
             </Table>

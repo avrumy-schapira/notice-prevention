@@ -6,9 +6,9 @@ import { supabase } from '../lib/supabase'
 // Public page the client opens from the email. No login: the link token is the key.
 type Line = {
   id: string; department: string; tax_type: string; owner?: string | null; direction: 'due' | 'refund'; amount: number; method: string | null
-  last4: string | null; payment_date: string | null; response: string; new_method: string | null; new_last4: string | null; paid: string | null
+  last4: string | null; payment_date: string | null; response: string; new_method: string | null; new_last4: string | null; paid: string | null; locked?: boolean
 }
-type Data = { state: 'open' | 'used' | 'expired' | 'filed' | 'not_found'; purpose: 'review' | 'paid_check'; client: string; return_type: string | null; tax_year: number; stage: string; lines: Line[] }
+type Data = { state: 'open' | 'used' | 'expired' | 'filed' | 'not_found'; purpose: 'review' | 'paid_check'; client: string; return_type: string | null; tax_year: number; stage: string; update?: boolean; lines: Line[] }
 type Answer = { action?: 'confirm' | 'modify'; method: 'efw' | 'credit_card' | 'check'; routing: string; routing2: string; account: string; account2: string; account_type: 'checking' | 'savings' }
 
 const DEPT: Record<string, string> = { IRS: 'IRS (federal)', NYS: 'New York State', NYC: 'New York City', NJ: 'New Jersey' }
@@ -71,26 +71,29 @@ export function ClientPage() {
   if (d.state === 'filed') return <Note title="This return was already filed">If something is wrong, please call our office.</Note>
   if (d.state === 'expired') return <Note title="This link has expired">Please call our office or reply to our email.</Note>
 
+  // update link: only the new / changed payments are open; the ones already answered are shown, not asked again
+  const lines = d.lines.filter((l) => !l.locked)
+  const answered = d.lines.filter((l) => l.locked)
   const what = d.stage === 'extension' ? `${d.tax_year} tax extension` : `${d.tax_year} tax return`
   // payments to the same state use one bank in UltraTax (1065 / 1120 / 1120-S: NY State + NYC together), so a new bank on one is used for all
   const nyOne = ['1065', '1120', '1120-S'].includes(d.return_type ?? '')
   const group = (l: Line) => (nyOne && (l.department === 'NYS' || l.department === 'NYC') ? 'NY' : l.department) + (l.owner ? `|${l.owner}` : '')
   const banked = (l: Line) => l.method === 'efw' || l.direction === 'refund'
-  const groupSize = (l: Line) => d.lines.filter((o) => group(o) === group(l) && banked(o)).length
+  const groupSize = (l: Line) => lines.filter((o) => group(o) === group(l) && banked(o)).length
   const GROUP_NAME: Record<string, string> = { NY: 'New York State and New York City', NJ: 'New Jersey', NYS: 'New York State', NYC: 'New York City', IRS: 'IRS' }
   const set = (id: string, p: Partial<Answer>) => {
     setCopied(null)
     const next = { ...ans, [id]: { ...(ans[id] ?? blank()), ...p } }
     const a = next[id], line = d.lines.find((x) => x.id === id)
     if (line && a.action === 'modify' && a.method === 'efw')
-      for (const o of d.lines) if (o.id !== id && group(o) === group(line) && banked(o)) next[o.id] = { ...a }
+      for (const o of lines) if (o.id !== id && group(o) === group(line) && banked(o)) next[o.id] = { ...a }
     setAns(next)
   }
   // same new bank for every other payment / refund, so the client types it once
   const applyToOthers = (id: string) => {
     const a = ans[id]
     const next = { ...ans }
-    for (const l of d.lines) if (l.id !== id) next[l.id] = { ...blank(), action: 'modify', method: 'efw', routing: a.routing, routing2: a.routing, account: a.account, account2: a.account, account_type: a.account_type }
+    for (const l of lines) if (l.id !== id) next[l.id] = { ...blank(), action: 'modify', method: 'efw', routing: a.routing, routing2: a.routing, account: a.account, account2: a.account, account_type: a.account_type }
     setAns(next); setCopied(id)
   }
 
@@ -125,9 +128,9 @@ export function ClientPage() {
 
   const submit = async () => {
     setTried(true)
-    if (d.lines.some((l) => problem(ans[l.id]))) return
+    if (lines.some((l) => problem(ans[l.id]))) return
     setBusy(true); setErr(null)
-    const answers = d.lines.map((l) => {
+    const answers = lines.map((l) => {
       const a = ans[l.id]
       return a.action === 'confirm' ? { id: l.id, action: 'confirm' }
         : { id: l.id, action: 'modify', method: a.method, ...(a.method === 'efw' ? { routing: a.routing, account: a.account, account_type: a.account_type } : {}) }
@@ -135,15 +138,15 @@ export function ClientPage() {
     const { error } = await supabase.rpc('portal_submit', { p_token: token, p_answers: answers })
     setBusy(false); if (error) setErr(error.message); else setDone(true)
   }
-  const bad = d.lines.filter((l) => problem(ans[l.id])).length
+  const bad = lines.filter((l) => problem(ans[l.id])).length
 
   return (
     <Shell>
-      <h1 className="text-2xl font-semibold">Please review your tax payments</h1>
+      <h1 className="text-2xl font-semibold">{d.update ? 'Please review this update' : 'Please review your tax payments'}</h1>
       <p className="mt-2 text-zinc-600">{d.client} · {what}</p>
-      <p className="mt-4 text-zinc-700">For each one, confirm it, or tell us what to change. We file only after you answer.</p>
+      <p className="mt-4 text-zinc-700">{d.update ? `This ${lines.length === 1 ? 'payment was' : 'payments were'} added or changed since our email. Please confirm, or tell us what to change.` : 'For each one, confirm it, or tell us what to change. We file only after you answer.'}</p>
       <div className="mt-6 space-y-4">
-        {d.lines.map((l) => {
+        {lines.map((l) => {
           const a = ans[l.id]; const p = tried ? problem(a) : null; const refund = l.direction === 'refund'
           return (
             <div key={l.id} className={`rounded-xl border bg-white p-5 ${p ? 'border-red-300' : 'border-zinc-200'}`}>
@@ -181,10 +184,10 @@ export function ClientPage() {
                       <label className="text-sm"><span className="mb-1 block text-zinc-600">Account number again</span><input className={input} inputMode="numeric" autoComplete="off" maxLength={17} value={a.account2} onPaste={(e) => e.preventDefault()} onChange={(e) => set(l.id, { account2: e.target.value.replace(/\D/g, '') })} /></label>
                       {groupSize(l) > 1 && <p className="sm:col-span-2 text-sm text-zinc-500">{GROUP_NAME[group(l).split('|')[0]] ?? l.department} payments are paid from one bank, so this bank is used for all of them.</p>}
                       <div className="sm:col-span-2 flex gap-2"><Choice on={a.account_type === 'checking'} onClick={() => set(l.id, { account_type: 'checking' })}>Checking</Choice><Choice on={a.account_type === 'savings'} onClick={() => set(l.id, { account_type: 'savings' })}>Savings</Choice></div>
-                      {d.lines.length > 1 && !problem(a) && (
+                      {lines.length > 1 && !problem(a) && (
                         copied === l.id
-                          ? <p className="sm:col-span-2 flex items-center gap-1.5 text-sm text-emerald-700"><Check className="h-4 w-4" />Used for the other {d.lines.length - 1 === 1 ? 'payment' : `${d.lines.length - 1} payments`} too</p>
-                          : <button type="button" onClick={() => applyToOthers(l.id)} className="sm:col-span-2 h-11 rounded-lg border border-dashed border-zinc-400 text-sm font-medium text-zinc-800 hover:bg-zinc-50">Use this bank for the other {d.lines.length - 1 === 1 ? 'payment' : `${d.lines.length - 1} payments`} too</button>
+                          ? <p className="sm:col-span-2 flex items-center gap-1.5 text-sm text-emerald-700"><Check className="h-4 w-4" />Used for the other {lines.length - 1 === 1 ? 'payment' : `${lines.length - 1} payments`} too</p>
+                          : <button type="button" onClick={() => applyToOthers(l.id)} className="sm:col-span-2 h-11 rounded-lg border border-dashed border-zinc-400 text-sm font-medium text-zinc-800 hover:bg-zinc-50">Use this bank for the other {lines.length - 1 === 1 ? 'payment' : `${lines.length - 1} payments`} too</button>
                       )}
                     </div>
                   ) : (
@@ -197,6 +200,19 @@ export function ClientPage() {
           )
         })}
       </div>
+      {answered.length > 0 && (
+        <div className="mt-8">
+          <div className="mb-2 text-sm font-medium text-zinc-500">Already answered</div>
+          <div className="divide-y divide-zinc-100 rounded-xl border border-zinc-200 bg-white">
+            {answered.map((l) => (
+              <div key={l.id} className="flex items-center justify-between gap-4 px-5 py-3 text-sm">
+                <div><span className="font-medium">{DEPT[l.department] ?? l.department}</span> <span className="text-zinc-500">{l.tax_type}</span></div>
+                <div className="flex items-center gap-3"><span className="tabular-nums">{money(l.amount)}</span><span className="inline-flex items-center gap-1 text-emerald-700"><Check className="h-4 w-4" />{l.response === 'modified' ? 'Changed' : 'Confirmed'}</span></div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
       {err && <p className="mt-4 text-sm text-red-600">{err}</p>}
       {tried && bad > 0 && <p className="mt-4 text-sm text-red-600">Please finish the {bad === 1 ? 'item' : `${bad} items`} marked in red.</p>}
       <button onClick={submit} disabled={busy} className="mt-6 h-12 w-full rounded-lg bg-zinc-900 text-base font-semibold text-white hover:bg-zinc-800 disabled:opacity-50">{busy ? 'Sending…' : 'Send answers'}</button>

@@ -175,8 +175,9 @@ export function FilingPanel({ filingId }: { filingId: string }) {
   const open = flags.filter((x) => x.status === 'open')
   const filed = f.status === 'filed'
   const canAgent = !!f.entities.client_id && !f.entities.client_id.includes(' - ') && AGENT_TYPES.includes(f.entities.return_type ?? '')
-  // after entering in UltraTax, the next pull is the final pull
-  const finalDue = !!f.ultratax_entered_at && (!f.final_pull_at || f.final_pull_at < f.ultratax_entered_at)
+  // after entering in UltraTax, the next pull is the final pull, but only once the client confirmed everything
+  const answered = !!f.client_responded_at && !['not_started', 'pulled_flags_open', 'ready_to_email', 'emailed_waiting'].includes(f.status) && !changedLines(f).length
+  const finalDue = answered && !!f.ultratax_entered_at && (!f.final_pull_at || f.final_pull_at < f.ultratax_entered_at)
   const entryJob = job && ['set_bank', 'set_date_filed', 'enter_ultratax'].includes(job.kind)
   const stale = staleEntry(f)
   const ch = changedLines(f)

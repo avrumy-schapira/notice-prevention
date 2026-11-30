@@ -26,22 +26,10 @@ type Line = { id: string; department: string; tax_type: string; direction: strin
 const changed = (l: Line) => l.sent_amount == null || Number(l.amount) !== Number(l.sent_amount) || (l.direction === 'due' && l.method === 'efw' && (l.payment_date ?? null) !== (l.sent_payment_date ?? null)) || (!!l.efw_on_requested_at && l.sent_method !== 'efw')
 
 function shell(inner: string) {
-  return `<!doctype html><html><body style="margin:0;padding:0;background:#f4f4f5;">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f4f5;padding:32px 12px;"><tr><td align="center">
-<table role="presentation" width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%;background:#ffffff;border:1px solid #e4e4e7;border-radius:12px;font-family:Arial,Helvetica,sans-serif;color:#18181b;">
-<tr><td style="padding:24px 32px;border-bottom:1px solid #f4f4f5;font-size:15px;font-weight:bold;">Schapira CPA, P.C.</td></tr>
-<tr><td style="padding:28px 32px 32px 32px;font-size:15px;line-height:1.6;">${inner}</td></tr>
-</table>
-<div style="font-family:Arial,Helvetica,sans-serif;font-size:12px;color:#a1a1aa;padding-top:16px;">Schapira CPA, P.C.</div>
-</td></tr></table></body></html>`
+  return `<!doctype html><html><body style="margin:0;padding:0;"><div style="font-family:Georgia,'Times New Roman',serif;font-size:14px;line-height:1.55;color:#222222;">${inner}</div></body></html>`
 }
-function table(head: string[], rows: string[][], align: string[]) {
-  const th = head.map((h, i) => `<th align="${align[i]}" style="padding:8px 10px;font-size:12px;color:#71717a;font-weight:normal;border-bottom:1px solid #e4e4e7;">${h}</th>`).join('')
-  const tr = rows.map((r) => '<tr>' + r.map((c, i) => `<td align="${align[i]}" style="padding:10px;font-size:14px;border-bottom:1px solid #f4f4f5;">${c}</td>`).join('') + '</tr>').join('')
-  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;margin:8px 0 20px 0;">${'<tr>' + th + '</tr>'}${tr}</table>`
-}
-const button = (href: string, label: string) =>
-  `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:8px 0 24px 0;"><tr><td style="background:#18181b;border-radius:8px;"><a href="${href}" style="display:inline-block;padding:12px 22px;color:#ffffff;text-decoration:none;font-weight:bold;font-size:15px;">${label}</a></td></tr></table>`
+const P = (inner: string) => `<p style="margin:0 0 12px 0;">${inner}</p>`
+const link_ = (href: string, label: string) => `<a href="${href}" style="color:#1155cc;">${label}</a>`
 
 type Tpl = { subject: string; body: string }
 const pName = (l: Line) => DEPT[l.department] ?? l.department
@@ -51,6 +39,7 @@ function build(kind: string, tpl: Tpl, client: string, year: number, stage: stri
   const due0 = lines.filter((l) => l.direction === 'due')
   const refunds = kind === 'review' || kind === 'update' ? lines.filter((l) => l.direction === 'refund') : []
   const filing = stage === 'extension' ? `${year} tax extension` : `${year} tax return`
+  const Filing = stage === 'extension' ? `${year} Tax Extension` : `${year} Tax Return`
   let due = due0
   let day: string | null = onlyDate ?? null
   if (kind === 'reminder') {
@@ -63,42 +52,43 @@ function build(kind: string, tpl: Tpl, client: string, year: number, stage: stri
   if (kind === 'paid_check') due = due0.filter((l) => l.payment_status === 'pending')
   const dateTxt = day ? fmtDate(day) : (due[0]?.payment_date ? fmtDate(due[0].payment_date) : 'the due date')
 
-  const tag = (l: Line) => kind === 'update' ? ` <span style="color:#b45309;font-size:12px;">(${l.sent_amount == null ? 'new' : 'updated'})</span>` : ''
-  const payRow = (l: Line) => [`<b>${pName(l)}</b>${tag(l)}<br><span style="color:#71717a;font-size:12px;">${esc(l.tax_type)}</span>`,
-    money(l.amount), METHOD[l.method ?? ''] ?? 'Check', l.method === 'efw' && l.bank_last4 ? `ending ${l.bank_last4}` : '—', l.payment_date ? fmtDate(l.payment_date) : (l.method === 'efw' ? 'When filed' : '—')]
-  const blocks: Record<string, { html: string; text: string }> = {}
-  // {payments}
-  let ph = '', pt: string[] = []
-  if (kind === 'paid_check') {
-    ph = table(['Department', 'Amount', 'Date'], due.map((l) => [payRow(l)[0], money(l.amount), l.payment_date ? fmtDate(l.payment_date) : '—']), ['left', 'right', 'left'])
-    pt = due.map((l) => `${pName(l)}: ${money(l.amount)}${l.payment_date ? `, ${fmtDate(l.payment_date)}` : ''}`)
-  } else if (kind === 'reminder') {
-    ph = table(['Department', 'Amount', 'Method', 'Account'], due.map((l) => payRow(l).slice(0, 4)), ['left', 'right', 'left', 'left'])
-    pt = due.map((l) => `${pName(l)}: ${money(l.amount)}, ${METHOD[l.method ?? ''] ?? 'Check'}${l.method === 'efw' && l.bank_last4 ? `, account ending ${l.bank_last4}` : ''}`)
-  } else {
-    if (due.length) ph += `<div style="font-weight:bold;margin-top:8px;">Payments</div>` + table(['Department', 'Amount', 'Method', 'Account', 'Date'], due.map(payRow), ['left', 'right', 'left', 'left', 'left'])
-    if (refunds.length) ph += `<div style="font-weight:bold;">Refunds</div>` + table(['Department', 'Amount', 'Deposit to'], refunds.map((l) => [`<b>${pName(l)}</b>${tag(l)}`, money(l.amount), l.bank_last4 ? `Account ending ${l.bank_last4}` : 'Paper check']), ['left', 'right', 'left'])
-    pt = [...due.map((l) => `${pName(l)} (${l.tax_type}): ${money(l.amount)}, ${METHOD[l.method ?? ''] ?? 'Check'}${l.method === 'efw' && l.bank_last4 ? `, account ending ${l.bank_last4}` : ''}${l.payment_date ? `, ${fmtDate(l.payment_date)}` : ''}`),
-      ...refunds.map((l) => `Refund - ${pName(l)}: ${money(l.amount)}${l.bank_last4 ? `, deposited to account ending ${l.bank_last4}` : ''}`)]
+  // one line per payment: [before the amount, amount, after]
+  const tag = (l: Line) => kind === 'update' ? ` (${l.sent_amount == null ? 'new' : 'updated'})` : ''
+  const parts = (l: Line): [string, string, string] => {
+    if (l.direction === 'refund') return [`Refund from ${pName(l)}${tag(l)}: `, money(l.amount), l.bank_last4 ? `, deposited to your account ending ${l.bank_last4}` : ', mailed to you as a paper check']
+    if (kind === 'paid_check') return [`${pName(l)}: `, money(l.amount), l.payment_date ? ` on ${fmtDate(l.payment_date)}` : '']
+    const how = l.method === 'efw'
+      ? ` by direct debit from your account ending ${l.bank_last4 ?? '—'}${kind === 'reminder' ? '' : l.payment_date ? ` on ${fmtDate(l.payment_date)}` : ' when the return is filed'}`
+      : `, which you pay yourself${kind !== 'reminder' && l.payment_date ? ` by ${fmtDate(l.payment_date)}` : ''}`
+    return [`${pName(l)}${kind === 'reminder' ? '' : ` (${l.tax_type})`}${tag(l)}: `, money(l.amount), how]
   }
-  blocks.payments = { html: ph, text: pt.join('\n') }
+  // self-pay lines end with where to pay
+  const where = (l: Line, html: boolean) => l.direction === 'due' && l.method !== 'efw' && kind !== 'paid_check' && PAY_LINK[l.department]
+    ? (html ? ` at ${link_(PAY_LINK[l.department], PAY_LINK[l.department].replace('https://', ''))}` : ` at ${PAY_LINK[l.department]}`) : ''
+  const rows = [...due, ...refunds]
+  const blocks: Record<string, { html: string; text: string }> = {}
+  blocks.payments = {
+    html: rows.length ? P(rows.map((l) => { const [a, m, b] = parts(l); return `&bull;&nbsp; ${esc(a)}<b>${m}</b>${esc(b)}${where(l, true)}` }).join('<br>')) : '',
+    text: rows.map((l) => { const [a, m, b] = parts(l); return `- ${a}${m}${b}${where(l, false)}` }).join('\n'),
+  }
   const self = due.filter((l) => l.method !== 'efw')
+  const payAt = (l: Line) => PAY_LINK[l.department] ?? ''
   blocks.pay_yourself = {
-    html: self.map((l) => `<p style="margin:0 0 10px 0;padding:12px 14px;background:#fffbeb;border:1px solid #fde68a;border-radius:8px;"><b>${pName(l)}, ${money(l.amount)}:</b> You are responsible for paying this yourself${l.payment_date ? ` by ${fmtDate(l.payment_date)}` : ''}: <a href="${PAY_LINK[l.department] ?? '#'}">${PAY_LINK[l.department] ?? ''}</a></p>`).join(''),
-    text: self.map((l) => `${pName(l)}, ${money(l.amount)}: You are responsible for paying this yourself${l.payment_date ? ` by ${fmtDate(l.payment_date)}` : ''}: ${PAY_LINK[l.department] ?? ''}`).join('\n'),
+    html: self.map((l) => P(`For the ${esc(pName(l))} payment of <b>${money(l.amount)}</b>, please pay it yourself${l.payment_date ? ` by ${fmtDate(l.payment_date)}` : ''} at ${link_(payAt(l), payAt(l).replace('https://', ''))}.`)).join(''),
+    text: self.map((l) => `For the ${pName(l)} payment of ${money(l.amount)}, please pay it yourself${l.payment_date ? ` by ${fmtDate(l.payment_date)}` : ''} at ${payAt(l)}.`).join('\n'),
   }
   const banks = [...new Set(due.filter((l) => l.method === 'efw' && l.bank_last4).map((l) => l.bank_last4))]
   blocks.reminder_notes = {
-    html: banks.map((b) => `<p style="margin:0 0 10px 0;">Please make sure the funds are available in the account ending <b>${b}</b>.</p>`).join('') +
-      self.map((l) => `<p style="margin:0 0 10px 0;">${pName(l)}, ${money(l.amount)}: Please make sure to pay this by ${dateTxt}: <a href="${PAY_LINK[l.department] ?? '#'}">${PAY_LINK[l.department] ?? ''}</a></p>`).join(''),
-    text: [...banks.map((b) => `Please make sure the funds are available in the account ending ${b}.`),
-      ...self.map((l) => `${pName(l)}, ${money(l.amount)}: Please make sure to pay this by ${dateTxt}: ${PAY_LINK[l.department] ?? ''}`)].join('\n'),
+    html: banks.map((b) => P(`Please make sure the funds are available in your account ending ${b}.`)).join('') +
+      self.map((l) => P(`${esc(pName(l))}, <b>${money(l.amount)}</b>: please make sure to pay this by ${dateTxt} at ${link_(payAt(l), payAt(l).replace('https://', ''))}.`)).join(''),
+    text: [...banks.map((b) => `Please make sure the funds are available in your account ending ${b}.`),
+      ...self.map((l) => `${pName(l)}, ${money(l.amount)}: please make sure to pay this by ${dateTxt} at ${payAt(l)}.`)].join('\n'),
   }
-  const label = kind === 'paid_check' ? 'Confirm payments' : kind === 'update' ? 'Review update' : 'Review payments'
-  blocks.button = kind === 'reminder' ? { html: '', text: '' } : { html: button(link, label), text: `${label}: ${link}` }
-  blocks.attachment = hasAttachment ? { html: '<p style="margin:0 0 16px 0;">Your tax return is attached for your records.</p>', text: 'Your tax return is attached for your records.' } : { html: '', text: '' }
+  const label = kind === 'paid_check' ? 'Let us know if these payments went through' : kind === 'update' ? 'Review and confirm the update' : 'Review and confirm your payment information'
+  blocks.button = kind === 'reminder' ? { html: '', text: '' } : { html: P(link_(link, label)), text: `${label}: ${link}` }
+  blocks.attachment = hasAttachment ? { html: P('A copy of your return is attached for your records.'), text: 'A copy of your return is attached for your records.' } : { html: '', text: '' }
 
-  const inline = (t: string) => t.replace(/\{client\}/g, client).replace(/\{year\}/g, String(year)).replace(/\{filing\}/g, filing).replace(/\{date\}/g, dateTxt)
+  const inline = (t: string) => t.replace(/\{Filing\}/g, Filing).replace(/\{client\}/g, client).replace(/\{year\}/g, String(year)).replace(/\{filing\}/g, filing).replace(/\{date\}/g, dateTxt)
   const htmlParts: string[] = [], textParts: string[] = []
   for (const para of tpl.body.replace(/\r/g, '').split(/\n\s*\n/)) {
     const p = para.trim()
@@ -109,7 +99,7 @@ function build(kind: string, tpl: Tpl, client: string, year: number, stage: stri
       continue
     }
     if (!p) continue
-    htmlParts.push(`<p style="margin:0 0 16px 0;">${esc(inline(p)).replace(/\n/g, '<br>')}</p>`)
+    htmlParts.push(P(esc(inline(p)).replace(/\n/g, '<br>')))
     textParts.push(inline(p))
   }
   return { subject: inline(tpl.subject), html: shell(htmlParts.join('\n')), text: textParts.join('\n\n'), lines: due }

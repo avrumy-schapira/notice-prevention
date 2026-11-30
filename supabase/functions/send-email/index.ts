@@ -29,8 +29,26 @@ function shell(inner: string) {
   return `<!doctype html><html><body style="margin:0;padding:0;"><div style="font-family:Georgia,'Times New Roman',serif;font-size:14px;line-height:1.55;color:#222222;">${inner}</div></body></html>`
 }
 const P = (inner: string) => `<p style="margin:0 0 12px 0;">${inner}</p>`
+// every other email (update, reminder, did it go through): the card layout
+function shellCard(inner: string) {
+  return `<!doctype html><html><body style="margin:0;padding:0;background:#f4f4f5;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f4f5;padding:32px 12px;"><tr><td align="center">
+<table role="presentation" width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%;background:#ffffff;border:1px solid #e4e4e7;border-radius:12px;font-family:Arial,Helvetica,sans-serif;color:#18181b;">
+<tr><td style="padding:24px 32px;border-bottom:1px solid #f4f4f5;font-size:15px;font-weight:bold;">Schapira CPA, P.C.</td></tr>
+<tr><td style="padding:28px 32px 32px 32px;font-size:15px;line-height:1.6;">${inner}</td></tr>
+</table>
+<div style="font-family:Arial,Helvetica,sans-serif;font-size:12px;color:#a1a1aa;padding-top:16px;">Schapira CPA, P.C.</div>
+</td></tr></table></body></html>`
+}
+function tableCard(head: string[], rows: string[][], align: string[]) {
+  const th = head.map((h, i) => `<th align="${align[i]}" style="padding:8px 10px;font-size:12px;color:#71717a;font-weight:normal;border-bottom:1px solid #e4e4e7;">${h}</th>`).join('')
+  const tr = rows.map((r) => '<tr>' + r.map((c, i) => `<td align="${align[i]}" style="padding:10px;font-size:14px;border-bottom:1px solid #f4f4f5;">${c}</td>`).join('') + '</tr>').join('')
+  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;margin:8px 0 20px 0;">${'<tr>' + th + '</tr>'}${tr}</table>`
+}
+const buttonCard = (href: string, label: string) =>
+  `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:8px 0 24px 0;"><tr><td style="background:#18181b;border-radius:8px;"><a href="${href}" style="display:inline-block;padding:12px 22px;color:#ffffff;text-decoration:none;font-weight:bold;font-size:15px;">${label}</a></td></tr></table>`
 const link_ = (href: string, label: string) => `<a href="${href}" style="color:#1155cc;">${label}</a>`
-const btn = (href: string, label: string) => `<p style="margin:4px 0 16px 0;"><a href="${href}" style="display:inline-block;background:#1f3a5f;color:#ffffff;padding:10px 20px;border-radius:4px;text-decoration:none;font-family:Arial,Helvetica,sans-serif;font-size:14px;">${label}</a></p>`
+const btn = (href: string, label: string) => `<p style="margin:14px 0 14px 0;"><a href="${href}" style="display:inline-block;background:#1f3a5f;color:#ffffff;padding:10px 20px;border-radius:4px;text-decoration:none;font-family:Arial,Helvetica,sans-serif;font-size:14px;">${label}</a></p>`
 const TD = 'padding:6px 14px 6px 0;border-bottom:1px solid #e5e5e5;vertical-align:top;'
 
 type Tpl = { subject: string; body: string }
@@ -69,24 +87,38 @@ function build(kind: string, tpl: Tpl, client: string, year: number, stage: stri
     ? (html ? ` at ${link_(PAY_LINK[l.department], PAY_LINK[l.department].replace('https://', ''))}` : ` at ${PAY_LINK[l.department]}`) : ''
   const rows = [...due, ...refunds]
   const blocks: Record<string, { html: string; text: string }> = {}
+  // the review email (from Mendel): a short table — payment, amount, date, account
+  const plain = kind === 'review'
+  const sd = (d: string | null) => d ? new Date(d + 'T12:00:00Z').toLocaleDateString('en-US', { timeZone: 'UTC' }) : ''
+  const short = (l: Line) => [
+    l.direction === 'refund' ? `${pName(l)} refund` : pName(l), money(l.amount),
+    l.direction === 'refund' ? '' : sd(l.payment_date) || (l.method === 'efw' ? 'When filed' : ''),
+    l.direction === 'refund' ? (l.bank_last4 ? `Deposit to ending ${l.bank_last4}` : 'Paper check') : l.method === 'efw' ? `Ending ${l.bank_last4 ?? '—'}` : 'You pay directly',
+  ]
+  const TH = 'padding:4px 18px 4px 0;border-bottom:1px solid #999999;font-weight:bold;'
+  const TC = 'padding:4px 18px 4px 0;'
+  // the card emails: the earlier tables
+  const tag2 = (l: Line) => kind === 'update' ? ` <span style="color:#b45309;font-size:12px;">(${l.sent_amount == null ? 'new' : 'updated'})</span>` : ''
+  const payRow = (l: Line) => [`<b>${pName(l)}</b>${tag2(l)}<br><span style="color:#71717a;font-size:12px;">${esc(l.tax_type)}</span>`,
+    money(l.amount), METHOD[l.method ?? ''] ?? 'Check', l.method === 'efw' && l.bank_last4 ? `ending ${l.bank_last4}` : '—', l.payment_date ? fmtDate(l.payment_date) : (l.method === 'efw' ? 'When filed' : '—')]
+  let cardHtml = ''
+  if (kind === 'paid_check') cardHtml = tableCard(['Department', 'Amount', 'Date'], due.map((l) => [payRow(l)[0], money(l.amount), l.payment_date ? fmtDate(l.payment_date) : '—']), ['left', 'right', 'left'])
+  else if (kind === 'reminder') cardHtml = tableCard(['Department', 'Amount', 'Method', 'Account'], due.map((l) => payRow(l).slice(0, 4)), ['left', 'right', 'left', 'left'])
+  else {
+    if (due.length) cardHtml += `<div style="font-weight:bold;margin-top:8px;">Payments</div>` + tableCard(['Department', 'Amount', 'Method', 'Account', 'Date'], due.map(payRow), ['left', 'right', 'left', 'left', 'left'])
+    if (refunds.length) cardHtml += `<div style="font-weight:bold;">Refunds</div>` + tableCard(['Department', 'Amount', 'Deposit to'], refunds.map((l) => [`<b>${pName(l)}</b>${tag2(l)}`, money(l.amount), l.bank_last4 ? `Account ending ${l.bank_last4}` : 'Paper check']), ['left', 'right', 'left'])
+  }
   blocks.payments = {
-    // a simple table: what, amount, how, date
-    html: rows.length ? `<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;margin:0 0 14px 0;font-size:14px;">`
-      + `<tr>${['Payment', 'Amount', 'How', 'Date'].map((h) => `<td style="${TD}font-weight:bold;${h === 'Amount' ? 'text-align:right;' : ''}">${h}</td>`).join('')}</tr>`
-      + rows.map((l) => {
-        const what = l.direction === 'refund' ? `Refund from ${esc(pName(l))}` : `${esc(pName(l))}${kind === 'reminder' ? '' : ` <span style="color:#666666;">(${esc(l.tax_type)})</span>`}`
-        const how = l.direction === 'refund' ? (l.bank_last4 ? `Deposit to account ending ${l.bank_last4}` : 'Paper check')
-          : l.method === 'efw' ? `Direct debit from account ending ${l.bank_last4 ?? '—'}`
-            : `You pay${PAY_LINK[l.department] ? ` at ${link_(PAY_LINK[l.department], PAY_LINK[l.department].replace('https://', '').replace(/\/$/, ''))}` : ''}`
-        const when = l.direction === 'refund' ? '' : l.payment_date ? fmtDate(l.payment_date) : l.method === 'efw' ? 'When filed' : ''
-        return `<tr><td style="${TD}">${what}${tag(l)}</td><td style="${TD}text-align:right;">${money(l.amount)}</td><td style="${TD}">${how}</td><td style="${TD}">${when}</td></tr>`
-      }).join('') + '</table>' : '',
+    html: !plain ? cardHtml : rows.length ? `<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;margin:0 0 4px 0;font-size:14px;">`
+      + `<tr>${['Payment', 'Amount', 'Date', 'Account'].map((h) => `<td style="${TH}${h === 'Amount' ? 'text-align:right;' : ''}">${h}</td>`).join('')}</tr>`
+      + rows.map((l) => { const c = short(l); return `<tr><td style="${TC}">${esc(c[0])}</td><td style="${TC}text-align:right;">${c[1]}</td><td style="${TC}">${c[2]}</td><td style="${TC}">${c[3]}</td></tr>` }).join('')
+      + '</table>' : '',
     text: rows.map((l) => { const [a, m, b] = parts(l); return `- ${a}${m}${b}${where(l, false)}` }).join('\n'),
   }
   const self = due.filter((l) => l.method !== 'efw')
   const payAt = (l: Line) => PAY_LINK[l.department] ?? ''
   blocks.pay_yourself = {
-    html: self.map((l) => P(`For the ${esc(pName(l))} payment of <b>${money(l.amount)}</b>, please pay it yourself${l.payment_date ? ` by ${fmtDate(l.payment_date)}` : ''} at ${link_(payAt(l), payAt(l).replace('https://', ''))}.`)).join(''),
+    html: !plain ? self.map((l) => `<p style="margin:0 0 10px 0;padding:12px 14px;background:#fffbeb;border:1px solid #fde68a;border-radius:8px;"><b>${pName(l)}, ${money(l.amount)}:</b> You are responsible for paying this yourself${l.payment_date ? ` by ${fmtDate(l.payment_date)}` : ''}: <a href="${payAt(l) || '#'}">${payAt(l)}</a></p>`).join('') : self.map((l) => P(`For the ${esc(pName(l))} payment of <b>${money(l.amount)}</b>, please pay it yourself${l.payment_date ? ` by ${fmtDate(l.payment_date)}` : ''} at ${link_(payAt(l), payAt(l).replace('https://', ''))}.`)).join(''),
     text: self.map((l) => `For the ${pName(l)} payment of ${money(l.amount)}, please pay it yourself${l.payment_date ? ` by ${fmtDate(l.payment_date)}` : ''} at ${payAt(l)}.`).join('\n'),
   }
   const banks = [...new Set(due.filter((l) => l.method === 'efw' && l.bank_last4).map((l) => l.bank_last4))]
@@ -97,7 +129,7 @@ function build(kind: string, tpl: Tpl, client: string, year: number, stage: stri
       ...self.map((l) => `${pName(l)}, ${money(l.amount)}: please make sure to pay this by ${dateTxt} at ${payAt(l)}.`)].join('\n'),
   }
   const label = kind === 'paid_check' ? 'Let us know if these payments went through' : kind === 'update' ? 'Review the update' : 'Review your payment information'
-  blocks.button = kind === 'reminder' ? { html: '', text: '' } : { html: btn(link, label), text: `${label}: ${link}` }
+  blocks.button = kind === 'reminder' ? { html: '', text: '' } : { html: plain ? btn(link, label) : buttonCard(link, kind === 'paid_check' ? 'Confirm payments' : 'Review update'), text: `${label}: ${link}` }
   // return only: e-file authorization by DocuSign, copy on the portal
   blocks.docusign = stage === 'return' && kind === 'review'
     ? { html: P('<b>You will receive a DocuSign shortly for your e-file authorization. Please make sure to complete it within the next 2 days so we can file your return.</b>') + P('A copy of the return will be available on our portal for your records.'),
@@ -116,10 +148,10 @@ function build(kind: string, tpl: Tpl, client: string, year: number, stage: stri
       continue
     }
     if (!p) continue
-    htmlParts.push(P(esc(inline(p)).replace(/\n/g, '<br>')))
+    htmlParts.push(plain ? P(esc(inline(p)).replace(/\n/g, '<br>')) : `<p style="margin:0 0 16px 0;">${esc(inline(p)).replace(/\n/g, '<br>')}</p>`)
     textParts.push(inline(p))
   }
-  return { subject: inline(tpl.subject), html: shell(htmlParts.join('\n')), text: textParts.join('\n\n'), lines: due }
+  return { subject: inline(tpl.subject), html: (plain ? shell : shellCard)(htmlParts.join('\n')), text: textParts.join('\n\n'), lines: due }
 }
 
 const b64 = (s: string) => btoa(unescape(encodeURIComponent(s)))

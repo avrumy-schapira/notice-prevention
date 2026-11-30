@@ -148,7 +148,7 @@ export function EmailModal({ filingId, entityId, stage, openFlags, update = fals
           {tab === 'preview' ? (
             <>
               <div className="truncate border-b border-zinc-100 px-3 py-2 text-sm font-medium">{preview?.subject ?? '…'}</div>
-              {preview ? <iframe title="Email preview" srcDoc={preview.html} className="h-[420px] w-full bg-white" sandbox="" />
+              {preview ? <iframe title="Email preview" srcDoc={preview.html.replace('<body style="margin:0;padding:0;">', '<body style="margin:0 auto;padding:20px 24px;max-width:640px;">')} className="h-[420px] w-full bg-white" sandbox="" />
                 : <div className="flex h-[420px] items-center justify-center text-sm text-zinc-400">Loading…</div>}
             </>
           ) : (

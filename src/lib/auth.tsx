@@ -30,4 +30,8 @@ export const useAuth = () => useContext(AuthContext)
 export const signIn = (email: string) =>
   supabase.auth.signInWithOtp({ email, options: { emailRedirectTo: window.location.origin } })
 
+// Google sign-in, @schapiracpa.com accounts only (the database also refuses other domains)
+export const signInWithGoogle = () =>
+  supabase.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: window.location.origin, queryParams: { hd: 'schapiracpa.com', prompt: 'select_account' } } })
+
 export const signOut = () => supabase.auth.signOut()

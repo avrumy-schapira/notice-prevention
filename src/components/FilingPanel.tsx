@@ -18,6 +18,8 @@ type FBank = { id: string; department: string; screen: string | null; account_ty
 const AGENT_TYPES = ['1040', '1065', '1120', '1120-S', '1041']
 const UT_DEPT: Record<string, string> = { IRS: 'US', NYS: 'NY', NYC: 'NYC', NJ: 'NJ' }
 const DEPTS = ['US', 'NY', 'NYC', 'NJ']
+// checks the agent fixes with Enter in UltraTax (bank, electronic withdrawal off, date filed); the rest are fixed in UltraTax by hand
+const AGENT_FIX = ['bank_mismatch', 'final_bank', 'final_still_efw']
 const DEPT_NAME: Record<string, string> = { US: 'Federal (US)', NY: 'New York State', NYC: 'New York City', NJ: 'New Jersey' }
 const WARNING = 'UltraTax will come to the front for about 10–15 seconds to enter this. Please don’t touch the mouse or keyboard until it’s done.'
 const JOB_NAME: Record<string, string> = { pull: 'Pull', final_pull: 'Final pull', set_bank: 'Entering the new bank in UltraTax', set_date_filed: 'Setting the date filed in UltraTax', enter_ultratax: 'Entering in UltraTax' }
@@ -276,13 +278,13 @@ export function FilingPanel({ filingId }: { filingId: string }) {
               {stale && (
                 <li className="flex min-h-14 items-center gap-3 px-5 py-2">
                   <AlertTriangle className="h-4 w-4 shrink-0 text-amber-500" />
-                  <div className="flex-1 text-sm">Entered in UltraTax on {date(f.ultratax_entered_at)} and not filed yet, so the date filed in UltraTax is old. Press Enter in UltraTax again.</div>
+                  <div className="flex-1 text-sm">Entered in UltraTax on {date(f.ultratax_entered_at)} and not filed yet, so the date filed in UltraTax is old.<div className="mt-0.5 text-xs text-zinc-500">Fix: press Enter in UltraTax</div></div>
                 </li>
               )}
               {flags.map((x) => (
                 <li key={x.id} className="flex min-h-14 items-center gap-3 px-5 py-2">
                   {x.status === 'open' ? <AlertTriangle className="h-4 w-4 shrink-0 text-amber-500" /> : <Check className="h-4 w-4 shrink-0 text-emerald-600" />}
-                  <div className="flex-1 text-sm">{x.message}</div>
+                  <div className="flex-1 text-sm">{x.message}{x.status === 'open' && <div className="mt-0.5 text-xs text-zinc-500">{AGENT_FIX.includes(x.check_code) ? 'Fix: press Enter in UltraTax' : 'Fix in UltraTax by hand'}</div>}</div>
                   {x.status === 'open'
                     ? isAdmin && <Button onClick={() => approveFlag(x)}>Preparer approved in Karbon</Button>
                     : <span className="text-sm text-zinc-500">Approved by {x.preparer_name} · {date(x.approved_at)}</span>}

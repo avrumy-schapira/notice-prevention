@@ -63,7 +63,7 @@ const ACTION: Record<string, string> = {
   email_sent: 'Review email sent', turn_on_requested: 'Fix in UT requested', turn_on_cancelled: 'Fix in UT undone', update_sent: 'Update sent to client', reminder_sent: 'Reminder sent', payment_check_sent: '“Did it go through” email sent',
   client_answered: 'Client answered', client_paid_answer: 'Client answered: paid or not', auto_email_skipped: 'Automatic email skipped',
   auto_email_failed: 'Automatic email failed', pull_done: 'Pull done', final_pull_done: 'Final pull done', pull_failed: 'Pull failed',
-  pull_requested: 'Pull requested', final_pull_requested: 'Final pull requested', marked_filed: 'Marked as filed',
+  pull_requested: 'Pull requested', checks_failed: 'Checks could not run', final_pull_requested: 'Final pull requested', marked_filed: 'Marked as filed',
   preparer_approved_in_karbon: 'Preparer approved in Karbon', automatic_emails_on: 'Automatic emails turned on', automatic_emails_off: 'Automatic emails turned off',
 }
 const actionLabel = (a: string) => ACTION[a] ?? cap(a.replaceAll('_', ' '))
@@ -303,7 +303,7 @@ export function FilingPanel({ filingId }: { filingId: string }) {
               {job.status === 'running' && (entryJob ? `${JOB_NAME[job.kind]}… Please don’t touch the mouse or keyboard on the admin computer.` : 'Pulling from UltraTax… this takes a few seconds.')}
               {job.status === 'error' && (
                 <>
-                  <p className={`whitespace-pre-wrap break-words ${showErr ? '' : 'line-clamp-2'}`}>{entryJob ? job.error : `Pull failed: ${job.error}`}</p>
+                  <p className={`whitespace-pre-wrap break-words ${showErr ? '' : 'line-clamp-2'}`}>{entryJob || job.error?.startsWith('The pull worked') ? job.error : `Pull failed: ${job.error}`}</p>
                   {(job.error?.length ?? 0) > 160 && (
                     <button onClick={() => setShowErr(!showErr)} className="mt-1 text-xs font-medium underline">{showErr ? 'Hide details' : 'Show details'}</button>
                   )}

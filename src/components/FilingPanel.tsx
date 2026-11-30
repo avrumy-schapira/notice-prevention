@@ -6,12 +6,12 @@ import { date, dateTime, method, money } from '../lib/format'
 import { FILING_SELECT, type Filing, type PaymentLine } from '../lib/types'
 import { Badge, Button, Card, Empty, Loading, SectionTitle, Sub, Table, Td, Tr } from './ui'
 import { ProgressLabel } from './Progress'
-import { changedLines, progress, staleEntry } from '../lib/progress'
+import { changedLines, progress, staleEntry, turnOnPending } from '../lib/progress'
 import { BankReveal } from './BankReveal'
 import { EmailModal } from './EmailModal'
 import { Modal } from './Modal'
 
-type Flag = { id: string; check_code: string; message: string; status: string; preparer_name: string | null; approved_at: string | null }
+type Flag = { id: string; payment_line_id: string | null; check_code: string; message: string; status: string; preparer_name: string | null; approved_at: string | null }
 type Change = { field: string; from?: string | null; to?: string | null }
 type Job = { id: number; kind: string; status: 'waiting' | 'running' | 'done' | 'error'; error: string | null; created_at: string; finished_at: string | null; result: { changed?: Change[]; skipped?: string[] } | null }
 type FBank = { id: string; department: string; screen: string | null; account_type: string | null; last4: string | null }
@@ -56,7 +56,7 @@ const paymentStatus = (l: PaymentLine) =>
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
 const ACTION: Record<string, string> = {
-  email_sent: 'Review email sent', update_sent: 'Update sent to client', reminder_sent: 'Reminder sent', payment_check_sent: '“Did it go through” email sent',
+  email_sent: 'Review email sent', turn_on_requested: 'Turn on in UltraTax requested', turn_on_cancelled: 'Turn on in UltraTax cancelled', update_sent: 'Update sent to client', reminder_sent: 'Reminder sent', payment_check_sent: '“Did it go through” email sent',
   client_answered: 'Client answered', client_paid_answer: 'Client answered: paid or not', auto_email_skipped: 'Automatic email skipped',
   auto_email_failed: 'Automatic email failed', pull_done: 'Pull done', final_pull_done: 'Final pull done', pull_failed: 'Pull failed',
   pull_requested: 'Pull requested', final_pull_requested: 'Final pull requested', marked_filed: 'Marked as filed',
@@ -83,7 +83,7 @@ export function FilingPanel({ filingId }: { filingId: string }) {
   const [agentSeen, setAgentSeen] = useState<string | null>(null)
   const [showErr, setShowErr] = useState(false)
   const [emailing, setEmailing] = useState<false | 'email' | 'update'>(false)
-  const [entry, setEntry] = useState<null | { banks: Record<string, string>; noEfw: string[]; picked: string[] }>(null)
+  const [entry, setEntry] = useState<null | { banks: Record<string, string>; noEfw: string[]; efwOn: string[]; picked: string[] }>(null)
   const [busy, setBusy] = useState(false)
   const [sched, setSched] = useState<Record<string, Sched>>({})
 
@@ -119,6 +119,12 @@ export function FilingPanel({ filingId }: { filingId: string }) {
     if (error) return alert(error.message)
     await logAction('preparer_approved_in_karbon', { check: flag.check_code, preparer }); load()
   }
+  // not intentional: the next Enter in UltraTax turns withdrawal on (nothing runs now)
+  const turnOn = async (flag: Flag, on: boolean) => {
+    const { error } = await supabase.rpc('request_efw_on', { p_flag: flag.id, p_on: on })
+    if (error) return alert(error.message)
+    load()
+  }
   const pull = async (kind: 'pull' | 'final_pull') => {
     const e = f!.entities
     if (!e.client_id || e.client_id.includes(' - ')) return alert('This entity has no UltraTax client ID.')
@@ -136,7 +142,7 @@ export function FilingPanel({ filingId }: { filingId: string }) {
     const d = new Set<string>(['US'])
     for (const l of f!.payment_lines) d.add(UT_DEPT[l.department] ?? l.department)
     for (const st of f!.states_filed ?? []) if (['NY', 'NYC', 'NJ'].includes(st)) d.add(st)
-    setEntry({ banks: (data as { banks: Record<string, string> }).banks ?? {}, noEfw: (data as { no_efw?: string[] }).no_efw ?? [], picked: DEPTS.filter((x) => d.has(x)) })
+    setEntry({ banks: (data as { banks: Record<string, string> }).banks ?? {}, noEfw: (data as { no_efw?: string[] }).no_efw ?? [], efwOn: (data as { efw_on?: string[] }).efw_on ?? [], picked: DEPTS.filter((x) => d.has(x)) })
   }
   const proceed = async () => {
     if (!entry) return
@@ -173,6 +179,9 @@ export function FilingPanel({ filingId }: { filingId: string }) {
   const payments = f.payment_lines.filter((l) => l.direction !== 'refund')
   const refunds = f.payment_lines.filter((l) => l.direction === 'refund')
   const open = flags.filter((x) => x.status === 'open')
+  // open checks still waiting on someone (a payment marked "Turn on in UltraTax" is handled)
+  const openBlocking = open.filter((x) => !turnOnPending(f, x))
+  const lineOf = (x: Flag) => f.payment_lines.find((l) => l.id === x.payment_line_id)
   const filed = f.status === 'filed'
   const canAgent = !!f.entities.client_id && !f.entities.client_id.includes(' - ') && AGENT_TYPES.includes(f.entities.return_type ?? '')
   // after entering in UltraTax, the next pull is the final pull, but only once the client confirmed everything
@@ -202,6 +211,14 @@ export function FilingPanel({ filingId }: { filingId: string }) {
                 <div className="font-medium">Not confirmed by the client yet</div>
                 <ul className="mt-1">{ch.map((l) => <li key={l.id}>{l.department} {l.tax_type} {money(l.amount)} · {l.sent_amount == null ? 'new' : 'changed'} since the email</li>)}</ul>
                 <div className="mt-1 text-xs">Press Send update first, unless the preparer says it’s fine.</div>
+              </div>
+            )}
+            {entry.efwOn.length > 0 && (
+              <div>
+                <div className="mb-1.5 text-sm font-medium text-zinc-700">Turn on direct debit</div>
+                <ul className="divide-y divide-zinc-100 rounded-lg border border-zinc-200 text-sm">
+                  {entry.efwOn.map((x) => <li key={x} className="px-3 py-2 text-zinc-700">{x}</li>)}
+                </ul>
               </div>
             )}
             {entry.noEfw.length > 0 && (
@@ -237,7 +254,7 @@ export function FilingPanel({ filingId }: { filingId: string }) {
           </div>
         </Modal>
       )}
-      {emailing && <EmailModal filingId={filingId} entityId={f.entities.id} stage={f.stage} openFlags={open.length} update={emailing === 'update'} onClose={() => setEmailing(false)} onSent={load} />}
+      {emailing && <EmailModal filingId={filingId} entityId={f.entities.id} stage={f.stage} openFlags={openBlocking.length} update={emailing === 'update'} onClose={() => setEmailing(false)} onSent={load} />}
       <Card>
         <div className="flex h-16 items-center justify-between border-b border-zinc-100 px-5">
           <ProgressLabel p={progress(f)} wide />
@@ -290,7 +307,7 @@ export function FilingPanel({ filingId }: { filingId: string }) {
 
       {(flags.length > 0 || stale) && (
         <section>
-          <SectionTitle>Checks {open.length + (stale ? 1 : 0) > 0 && <Badge tone="amber">{open.length + (stale ? 1 : 0)} open</Badge>}</SectionTitle>
+          <SectionTitle>Checks {openBlocking.length + (stale ? 1 : 0) > 0 && <Badge tone="amber">{openBlocking.length + (stale ? 1 : 0)} open</Badge>}</SectionTitle>
           <Card>
             <ul className="divide-y divide-zinc-100">
               {stale && (
@@ -299,15 +316,34 @@ export function FilingPanel({ filingId }: { filingId: string }) {
                   <div className="flex-1 text-sm">Entered in UltraTax on {date(f.ultratax_entered_at)} and not filed yet, so the date filed in UltraTax is old.<div className="mt-0.5 text-xs text-zinc-500">Fix: press Enter in UltraTax</div></div>
                 </li>
               )}
-              {flags.map((x) => (
-                <li key={x.id} className="flex min-h-14 items-center gap-3 px-5 py-2">
-                  {x.status === 'open' ? <AlertTriangle className="h-4 w-4 shrink-0 text-amber-500" /> : <Check className="h-4 w-4 shrink-0 text-emerald-600" />}
-                  <div className="flex-1 text-sm">{x.message}{x.status === 'open' && <div className="mt-0.5 text-xs text-zinc-500">{fixHint(x.check_code)}</div>}</div>
-                  {x.status === 'open'
-                    ? isAdmin && <Button onClick={() => approveFlag(x)}>Preparer approved in Karbon</Button>
-                    : <span className="text-sm text-zinc-500">Approved by {x.preparer_name} · {date(x.approved_at)}</span>}
-                </li>
-              ))}
+              {flags.map((x) => {
+                // suppressed in UltraTax: e-file (agent can't turn it on yet) or the payment (agent turns it on with Enter in UltraTax)
+                const l = lineOf(x)
+                const sup = x.check_code === 'not_efw' ? (l?.efile_suppressed ? 'efile' : 'payment') : null
+                const pending = sup === 'payment' && !!l?.efw_on_requested_at
+                const hint = pending ? 'Will be turned on at the next Enter in UltraTax'
+                  : sup === 'payment' ? 'Ask the preparer: approved in Karbon, or turn it on in UltraTax'
+                    : sup === 'efile' ? 'Preparer approved in Karbon, or fix in UltraTax by hand'
+                      : fixHint(x.check_code)
+                return (
+                  <li key={x.id} className="flex min-h-14 items-center gap-3 px-5 py-2">
+                    {x.status !== 'open' || pending ? <Check className={`h-4 w-4 shrink-0 ${pending ? 'text-blue-600' : 'text-emerald-600'}`} /> : <AlertTriangle className="h-4 w-4 shrink-0 text-amber-500" />}
+                    <div className="flex-1 text-sm">{x.message}{x.status === 'open' && <div className="mt-0.5 text-xs text-zinc-500">{hint}</div>}</div>
+                    {x.status === 'open'
+                      ? isAdmin && (
+                        <div className="flex shrink-0 gap-2">
+                          {pending
+                            ? <Button onClick={() => turnOn(x, false)}>Undo</Button>
+                            : <>
+                              {sup && <Button onClick={() => approveFlag(x)}>Preparer approved in Karbon</Button>}
+                              {sup === 'payment' && <Button onClick={() => turnOn(x, true)}>Turn on in UltraTax</Button>}
+                            </>}
+                        </div>
+                      )
+                      : <span className="text-sm text-zinc-500">Approved by {x.preparer_name} · {date(x.approved_at)}</span>}
+                  </li>
+                )
+              })}
             </ul>
           </Card>
         </section>

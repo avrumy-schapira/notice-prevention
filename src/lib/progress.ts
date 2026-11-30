@@ -14,11 +14,16 @@ export const staleEntry = (f: Pick<Filing, 'ultratax_entered_at' | 'status'>) =>
 // payments added or changed after the review email (same rule as line_changed() in the database)
 export const changedLines = (f: Pick<Filing, 'email_sent_at' | 'payment_lines'>) =>
   !f.email_sent_at ? [] : f.payment_lines.filter((l) => l.sent_amount == null || Number(l.amount) !== Number(l.sent_amount)
-    || (l.direction === 'due' && l.method === 'efw' && (l.payment_date ?? null) !== (l.sent_payment_date ?? null)))
+    || (l.direction === 'due' && l.method === 'efw' && (l.payment_date ?? null) !== (l.sent_payment_date ?? null))
+    || (!!l.efw_on_requested_at && l.sent_method !== 'efw'))
+
+// a suppressed payment the admin marked "Turn on in UltraTax": its check is handled (the next Enter in UltraTax turns it on)
+export const turnOnPending = (f: Pick<Filing, 'payment_lines'>, x: { check_code: string; payment_line_id: string | null }) =>
+  x.check_code === 'not_efw' && !!f.payment_lines.find((l) => l.id === x.payment_line_id)?.efw_on_requested_at
 
 // Status of a return and the next step, in a few words
 export function progress(f: Filing): Progress {
-  const open = (f.flags ?? []).filter((x) => x.status === 'open').length
+  const open = (f.flags ?? []).filter((x) => x.status === 'open' && !turnOnPending(f, x)).length
   if (f.status === 'filed') return { status: 'Filed', next: '—', tone: 'zinc', list: 'filed' }
   if (!f.last_pull_at) return { status: 'Not started', next: 'Pull', tone: 'zinc', list: 'before' }
   if (['not_started', 'pulled_flags_open', 'ready_to_email'].includes(f.status))

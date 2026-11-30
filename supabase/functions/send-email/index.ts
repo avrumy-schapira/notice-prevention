@@ -21,9 +21,9 @@ const fmtDate = (d: string | null) => d ? new Date(d + 'T12:00:00Z').toLocaleDat
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 const METHOD: Record<string, string> = { efw: 'Direct debit', credit_card: 'Credit card', check: 'Check', voucher: 'Check' }
 
-type Line = { id: string; department: string; tax_type: string; direction: string; amount: number; method: string | null; bank_last4: string | null; payment_date: string | null; payment_status: string; sent_amount?: number | null; sent_payment_date?: string | null; response?: string }
+type Line = { id: string; department: string; tax_type: string; direction: string; amount: number; method: string | null; bank_last4: string | null; payment_date: string | null; payment_status: string; sent_amount?: number | null; sent_payment_date?: string | null; response?: string; sent_method?: string | null; efw_on_requested_at?: string | null }
 // a payment the client hasn't seen as it is now (same rule as line_changed() in the database)
-const changed = (l: Line) => l.sent_amount == null || Number(l.amount) !== Number(l.sent_amount) || (l.direction === 'due' && l.method === 'efw' && (l.payment_date ?? null) !== (l.sent_payment_date ?? null))
+const changed = (l: Line) => l.sent_amount == null || Number(l.amount) !== Number(l.sent_amount) || (l.direction === 'due' && l.method === 'efw' && (l.payment_date ?? null) !== (l.sent_payment_date ?? null)) || (!!l.efw_on_requested_at && l.sent_method !== 'efw')
 
 function shell(inner: string) {
   return `<!doctype html><html><body style="margin:0;padding:0;background:#f4f4f5;">
@@ -135,7 +135,7 @@ function mime(from: string, to: string[], subject: string, html: string, text: s
 
 
 type DB = ReturnType<typeof createClient>
-const LINE_COLS = 'id, department, tax_type, direction, amount, method, bank_last4, payment_date, payment_status, sent_amount, sent_payment_date, response'
+const LINE_COLS = 'id, department, tax_type, direction, amount, method, bank_last4, payment_date, payment_status, sent_amount, sent_payment_date, response, sent_method, efw_on_requested_at'
 
 type Thread = { threadId?: string | null; inReplyTo?: string | null }
 async function gmailSend(db: DB, role: 'review' | 'auto', to: string[], subject: string, html: string, text: string, atts: { name: string; type: string; base64: string }[], thread: Thread = {}) {
@@ -239,7 +239,9 @@ Deno.serve(async (req) => {
     if (!lines0?.length) return json({ error: 'There are no payments on this filing yet. Pull from UltraTax first.' }, 400)
     // payments with no date use the return / extension due date
     const { data: dueDate } = await db.rpc('filing_due_date', { p_filing: f.id })
-    const all = client_ ? lines0 as Line[] : (lines0 as Line[]).map((l) => ({ ...l, payment_date: l.payment_date ?? (dueDate as string) }))
+    // a suppressed payment marked "Turn on in UltraTax" goes to the client as a direct debit on the due date
+    const turnOn = (l: Line) => l.efw_on_requested_at && l.direction === 'due' && l.method !== 'efw' ? { ...l, method: 'efw', payment_date: l.payment_date ?? l.sent_payment_date ?? (dueDate as string) } : l
+    const all = client_ ? (lines0 as Line[]).map(turnOn) : (lines0 as Line[]).map((l) => ({ ...l, payment_date: l.payment_date ?? (dueDate as string) }))
     // update: only payments added or changed since the review email, as a reply in the same thread
     let lines = all, prev: { subject: string; sent_to: string[]; thread_id: string | null; gmail_id: string | null; message_id: string | null } | null = null
     if (kind === 'update') {

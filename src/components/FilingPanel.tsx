@@ -244,7 +244,7 @@ export function FilingPanel({ filingId }: { filingId: string }) {
             </div>
           </div>
           {canAgent ? (
-            <p className="rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-sm font-medium text-zinc-800">{WARNING}</p>
+            <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm font-medium text-red-700">{WARNING}</p>
           ) : (
             <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">The agent can’t work on this entity (no UltraTax client ID, or a {f.entities.return_type ?? 'unknown'} return).</p>
           )}

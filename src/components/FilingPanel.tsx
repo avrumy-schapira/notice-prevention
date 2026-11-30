@@ -23,6 +23,7 @@ const DEPTS = ['US', 'NY', 'NYC', 'NJ']
 const AGENT_FIX = ['bank_mismatch', 'final_bank', 'final_still_efw']
 const fixHint = (code: string) =>
   AGENT_FIX.includes(code) ? 'Fix: press Enter in UltraTax'
+    : code === 'state_bank' ? 'Fix: enter this bank on the state’s bank screen in UltraTax (numbers under Payments), then press Entered'
     : code === 'new_state' ? 'Fix: Enter payment manually or Nothing due, under Payments'
     : code === 'state_gone' ? 'Fix: check with the preparer, then Remove it under Payments'
     : code === 'final_new' ? 'Fix: send update to client'
@@ -136,6 +137,13 @@ export function FilingPanel({ filingId }: { filingId: string }) {
   // not intentional: the next Enter in UltraTax turns withdrawal on (nothing runs now)
   const turnOn = async (flag: Flag, on: boolean) => {
     const { error } = await supabase.rpc('request_efw_on', { p_flag: flag.id, p_on: on })
+    if (error) return alert(error.message)
+    load()
+  }
+  // the state bank was typed into UltraTax by hand
+  const stateBankEntered = async (flag: Flag) => {
+    if (!flag.payment_line_id) return
+    const { error } = await supabase.rpc('state_bank_entered', { p_line: flag.payment_line_id })
     if (error) return alert(error.message)
     load()
   }
@@ -346,6 +354,7 @@ export function FilingPanel({ filingId }: { filingId: string }) {
                     {x.status === 'open'
                       ? isAdmin && (
                         <div className="flex shrink-0 gap-2">
+                          {x.check_code === 'state_bank' && <Button onClick={() => stateBankEntered(x)}>Entered</Button>}
                           {pending
                             ? <Button onClick={() => turnOn(x, false)}>Undo</Button>
                             : <>

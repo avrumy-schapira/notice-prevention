@@ -36,6 +36,7 @@ export function EmailModal({ filingId, entityId, stage, openFlags, update = fals
   const [preview, setPreview] = useState<{ subject: string; html: string; to?: string[] | null; threaded?: boolean } | null>(null)
   const [senders, setSenders] = useState<{ email: string; roles: string[] }[] | null>(null)
   const [saved, setSaved] = useState<string[]>([])
+  const [karbon, setKarbon] = useState<{ email: string; name: string }[]>([])
   const [busy, setBusy] = useState(false)
   const [editing, setEditing] = useState(false)
   const [err, setErr] = useState<string | null>(null)
@@ -47,6 +48,16 @@ export function EmailModal({ filingId, entityId, stage, openFlags, update = fals
   useEffect(() => {
     supabase.from('mail_senders').select('email, roles').eq('is_active', true).then(({ data }) => setSenders((data as { email: string; roles: string[] }[]) ?? []))
     supabase.from('email_recipients').select('email').eq('entity_id', entityId).then(({ data }) => setSaved((data ?? []).map((r) => r.email)))
+    // Karbon: this client's email, and the emails of the people in its Karbon client group
+    supabase.from('entities').select('email, name, client_group_id').eq('id', entityId).single().then(async ({ data: e }) => {
+      const rows: { email: string | null; name: string }[] = e ? [e] : []
+      if (e?.client_group_id) {
+        const { data: g } = await supabase.from('entities').select('email, name').eq('client_group_id', e.client_group_id).neq('id', entityId).not('email', 'is', null)
+        rows.push(...(g ?? []))
+      }
+      const seen = new Set<string>()
+      setKarbon(rows.filter((r) => r.email).map((r) => ({ email: r.email!.trim().toLowerCase(), name: r.name })).filter((r) => isEmail(r.email) && !seen.has(r.email) && !!seen.add(r.email)))
+    })
   }, [entityId])
   useEffect(() => { if (!isTest && saved.length) setTo((t) => (t.length ? t : saved)) }, [isTest, saved])
   // update: same test / real setting as the email it replies to
@@ -142,6 +153,14 @@ export function EmailModal({ filingId, entityId, stage, openFlags, update = fals
                   <span className="text-zinc-500">Saved for this client:</span>
                   {saved.filter((e) => !to.includes(e)).map((e) => (
                     <button key={e} type="button" onClick={() => setTo([...to, e])} className="inline-flex h-6 items-center rounded-md border border-dashed border-zinc-300 px-2 hover:border-zinc-900">+ {e}</button>
+                  ))}
+                </div>
+              )}
+              {karbon.filter((k) => !to.includes(k.email) && !saved.includes(k.email)).length > 0 && (
+                <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs">
+                  <span className="text-zinc-500">From Karbon:</span>
+                  {karbon.filter((k) => !to.includes(k.email) && !saved.includes(k.email)).map((k) => (
+                    <button key={k.email} type="button" onClick={() => setTo([...to, k.email])} title={k.name} className="inline-flex h-6 items-center rounded-md border border-dashed border-zinc-300 px-2 hover:border-zinc-900">+ {k.email} <span className="ml-1 text-zinc-400">{k.name}</span></button>
                   ))}
                 </div>
               )}

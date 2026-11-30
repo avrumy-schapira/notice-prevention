@@ -43,7 +43,7 @@ export function Layout() {
             <div className="flex h-12 items-center gap-3 px-3">
               <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-zinc-100 text-xs font-semibold uppercase text-zinc-700">{profile?.email?.[0]}</div>
               <div className="min-w-0 flex-1 leading-tight">
-                <div className="truncate text-sm font-medium">{profile?.full_name ?? profile?.email?.split('@')[0]}</div>
+                <div className="truncate text-sm font-medium">{(n => n.charAt(0).toUpperCase() + n.slice(1))(profile?.full_name ?? profile?.email?.split('@')[0] ?? '')}</div>
                 <div className="text-xs text-zinc-500">{roleName}</div>
               </div>
               <button onClick={signOut} title="Sign out" className="flex h-8 w-8 items-center justify-center rounded-lg text-zinc-400 hover:bg-zinc-100 hover:text-zinc-900"><LogOut className="h-4 w-4" /></button>

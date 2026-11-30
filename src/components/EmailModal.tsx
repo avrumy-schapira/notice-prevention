@@ -4,7 +4,7 @@ import { supabase } from '../lib/supabase'
 import { Button } from './ui'
 import { Modal, inputCls } from './Modal'
 
-export const PLACEHOLDERS = '{client} {filing} {Filing} {year} {date} · on their own line: {payments} {pay_yourself} {reminder_notes} {button} {attachment}'
+export const PLACEHOLDERS = '{client} {filing} {Filing} {year} {date} · on their own line: {payments} {pay_yourself} {reminder_notes} {button} {attachment} {docusign}'
 const isEmail = (s: string) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(s)
 
 export async function callSendEmail(body: object) {

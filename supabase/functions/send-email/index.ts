@@ -30,11 +30,13 @@ function shell(inner: string) {
 }
 const P = (inner: string) => `<p style="margin:0 0 12px 0;">${inner}</p>`
 const link_ = (href: string, label: string) => `<a href="${href}" style="color:#1155cc;">${label}</a>`
+const btn = (href: string, label: string) => `<p style="margin:4px 0 16px 0;"><a href="${href}" style="display:inline-block;background:#1f3a5f;color:#ffffff;padding:10px 20px;border-radius:4px;text-decoration:none;font-family:Arial,Helvetica,sans-serif;font-size:14px;">${label}</a></p>`
+const TD = 'padding:6px 14px 6px 0;border-bottom:1px solid #e5e5e5;vertical-align:top;'
 
 type Tpl = { subject: string; body: string }
 const pName = (l: Line) => DEPT[l.department] ?? l.department
 
-// Fills a template. Block placeholders ({payments}, {pay_yourself}, {reminder_notes}, {button}, {attachment}) must be on their own line.
+// Fills a template. Block placeholders ({payments}, {pay_yourself}, {reminder_notes}, {button}, {attachment}, {docusign}) must be on their own line.
 function build(kind: string, tpl: Tpl, client: string, year: number, stage: string, lines: Line[], link: string, hasAttachment: boolean, onlyDate?: string | null) {
   const due0 = lines.filter((l) => l.direction === 'due')
   const refunds = kind === 'review' || kind === 'update' ? lines.filter((l) => l.direction === 'refund') : []
@@ -68,7 +70,17 @@ function build(kind: string, tpl: Tpl, client: string, year: number, stage: stri
   const rows = [...due, ...refunds]
   const blocks: Record<string, { html: string; text: string }> = {}
   blocks.payments = {
-    html: rows.length ? P(rows.map((l) => { const [a, m, b] = parts(l); return `&bull;&nbsp; ${esc(a)}<b>${m}</b>${esc(b)}${where(l, true)}` }).join('<br>')) : '',
+    // a simple table: what, amount, how, date
+    html: rows.length ? `<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;margin:0 0 14px 0;font-size:14px;">`
+      + `<tr>${['Payment', 'Amount', 'How', 'Date'].map((h) => `<td style="${TD}font-weight:bold;${h === 'Amount' ? 'text-align:right;' : ''}">${h}</td>`).join('')}</tr>`
+      + rows.map((l) => {
+        const what = l.direction === 'refund' ? `Refund from ${esc(pName(l))}` : `${esc(pName(l))}${kind === 'reminder' ? '' : ` <span style="color:#666666;">(${esc(l.tax_type)})</span>`}`
+        const how = l.direction === 'refund' ? (l.bank_last4 ? `Deposit to account ending ${l.bank_last4}` : 'Paper check')
+          : l.method === 'efw' ? `Direct debit from account ending ${l.bank_last4 ?? '—'}`
+            : `You pay${PAY_LINK[l.department] ? ` at ${link_(PAY_LINK[l.department], PAY_LINK[l.department].replace('https://', '').replace(/\/$/, ''))}` : ''}`
+        const when = l.direction === 'refund' ? '' : l.payment_date ? fmtDate(l.payment_date) : l.method === 'efw' ? 'When filed' : ''
+        return `<tr><td style="${TD}">${what}${tag(l)}</td><td style="${TD}text-align:right;">${money(l.amount)}</td><td style="${TD}">${how}</td><td style="${TD}">${when}</td></tr>`
+      }).join('') + '</table>' : '',
     text: rows.map((l) => { const [a, m, b] = parts(l); return `- ${a}${m}${b}${where(l, false)}` }).join('\n'),
   }
   const self = due.filter((l) => l.method !== 'efw')
@@ -84,9 +96,14 @@ function build(kind: string, tpl: Tpl, client: string, year: number, stage: stri
     text: [...banks.map((b) => `Please make sure the funds are available in your account ending ${b}.`),
       ...self.map((l) => `${pName(l)}, ${money(l.amount)}: please make sure to pay this by ${dateTxt} at ${payAt(l)}.`)].join('\n'),
   }
-  const label = kind === 'paid_check' ? 'Let us know if these payments went through' : kind === 'update' ? 'Review and confirm the update' : 'Review and confirm your payment information'
-  blocks.button = kind === 'reminder' ? { html: '', text: '' } : { html: P(link_(link, label)), text: `${label}: ${link}` }
-  blocks.attachment = hasAttachment ? { html: P('A copy of your return is attached for your records.'), text: 'A copy of your return is attached for your records.' } : { html: '', text: '' }
+  const label = kind === 'paid_check' ? 'Let us know if these payments went through' : kind === 'update' ? 'Review the update' : 'Review your payment information'
+  blocks.button = kind === 'reminder' ? { html: '', text: '' } : { html: btn(link, label), text: `${label}: ${link}` }
+  // return only: e-file authorization by DocuSign, copy on the portal
+  blocks.docusign = stage === 'return' && kind === 'review'
+    ? { html: P('<b>You will receive a DocuSign shortly for your e-file authorization. Please make sure to complete it within the next 2 days so we can file your return.</b>') + P('A copy of the return will be available on our portal for your records.'),
+        text: 'You will receive a DocuSign shortly for your e-file authorization. Please make sure to complete it within the next 2 days so we can file your return.\n\nA copy of the return will be available on our portal for your records.' }
+    : { html: '', text: '' }
+  blocks.attachment = hasAttachment ? { html: P('Please find attached a copy of your tax return for your review.'), text: 'Please find attached a copy of your tax return for your review.' } : { html: '', text: '' }
 
   const inline = (t: string) => t.replace(/\{Filing\}/g, Filing).replace(/\{client\}/g, client).replace(/\{year\}/g, String(year)).replace(/\{filing\}/g, filing).replace(/\{date\}/g, dateTxt)
   const htmlParts: string[] = [], textParts: string[] = []

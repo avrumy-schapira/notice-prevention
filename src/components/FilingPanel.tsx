@@ -75,7 +75,7 @@ export function FilingPanel({ filingId }: { filingId: string }) {
   const [agentSeen, setAgentSeen] = useState<string | null>(null)
   const [showErr, setShowErr] = useState(false)
   const [emailing, setEmailing] = useState(false)
-  const [entry, setEntry] = useState<null | { banks: Record<string, string>; picked: string[] }>(null)
+  const [entry, setEntry] = useState<null | { banks: Record<string, string>; noEfw: string[]; picked: string[] }>(null)
   const [busy, setBusy] = useState(false)
   const [sched, setSched] = useState<Record<string, Sched>>({})
 
@@ -128,7 +128,7 @@ export function FilingPanel({ filingId }: { filingId: string }) {
     const d = new Set<string>(['US'])
     for (const l of f!.payment_lines) d.add(UT_DEPT[l.department] ?? l.department)
     for (const st of f!.states_filed ?? []) if (['NY', 'NYC', 'NJ'].includes(st)) d.add(st)
-    setEntry({ banks: (data as { banks: Record<string, string> }).banks ?? {}, picked: DEPTS.filter((x) => d.has(x)) })
+    setEntry({ banks: (data as { banks: Record<string, string> }).banks ?? {}, noEfw: (data as { no_efw?: string[] }).no_efw ?? [], picked: DEPTS.filter((x) => d.has(x)) })
   }
   const proceed = async () => {
     if (!entry) return
@@ -186,6 +186,14 @@ export function FilingPanel({ filingId }: { filingId: string }) {
                 </ul>
               ) : <p className="text-sm text-zinc-500">None. The client didn’t give a new bank, so the bank in UltraTax stays as it is.</p>}
             </div>
+            {entry.noEfw.length > 0 && (
+              <div>
+                <div className="mb-1.5 text-sm font-medium text-zinc-700">Turn off direct debit</div>
+                <ul className="divide-y divide-zinc-100 rounded-lg border border-zinc-200 text-sm">
+                  {entry.noEfw.map((x) => <li key={x} className="px-3 py-2 text-zinc-700">{x}</li>)}
+                </ul>
+              </div>
+            )}
             <div>
               <div className="mb-1.5 text-sm font-medium text-zinc-700">Date filed = today, for the departments filed today</div>
               <div className="grid grid-cols-2 gap-2">

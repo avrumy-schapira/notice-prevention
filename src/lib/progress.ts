@@ -27,7 +27,7 @@ export function progress(f: Filing): Progress {
   if (staleEntry(f)) return { status: `Entered ${date(f.ultratax_entered_at)}`, next: 'Enter again (date filed)', tone: 'red', list: 'after' }
   if (!f.ultratax_entered_at) {
     const label = f.status === 'client_modified_ach' ? 'Client changed bank' : f.status === 'client_modified_method' ? 'Client changed method' : 'Client confirmed'
-    return { status: label, next: 'Update UltraTax', tone: f.status === 'client_confirmed' ? 'green' : 'amber', list: 'after' }
+    return { status: label, next: 'Enter in UltraTax', tone: f.status === 'client_confirmed' ? 'green' : 'amber', list: 'after' }
   }
   if (!f.final_pull_at || f.final_pull_at < f.ultratax_entered_at) return { status: 'Entered in UltraTax', next: 'Final pull', tone: 'blue', list: 'after' }
   if (open) return { status: 'Final pull flags', next: 'Fix flags', tone: 'amber', list: 'after' }

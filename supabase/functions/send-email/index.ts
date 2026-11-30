@@ -109,10 +109,15 @@ function build(kind: string, tpl: Tpl, client: string, year: number, stage: stri
     if (refunds.length) cardHtml += `<div style="font-weight:bold;">Refunds</div>` + tableCard(['Department', 'Amount', 'Deposit to'], refunds.map((l) => [`<b>${pName(l)}</b>${tag2(l)}`, money(l.amount), l.bank_last4 ? `Account ending ${l.bank_last4}` : 'Paper check']), ['left', 'right', 'left'])
   }
   blocks.payments = {
-    html: !plain ? cardHtml : rows.length ? `<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;margin:0 0 4px 0;font-size:14px;">`
-      + `<tr>${['Payment', 'Amount', 'Date', 'Account'].map((h) => `<td style="${TH}${h === 'Amount' ? 'text-align:right;' : ''}">${h}</td>`).join('')}</tr>`
-      + rows.map((l) => { const c = short(l); return `<tr><td style="${TC}">${esc(c[0])}</td><td style="${TC}text-align:right;">${c[1]}</td><td style="${TC}">${c[2]}</td><td style="${TC}">${c[3]}</td></tr>` }).join('')
-      + '</table>' : '',
+    // review email: one table for payments, one for refunds
+    html: !plain ? cardHtml : [
+      [due, 'Payments', ['Paid to', 'Amount', 'Date', 'Account'], (l: Line) => { const c = short(l); return [esc(c[0]), c[1], c[2], c[3]] }],
+      [refunds, 'Refunds', ['From', 'Amount', 'Deposit to'], (l: Line) => [esc(pName(l)), money(l.amount), l.bank_last4 ? `Account ending ${l.bank_last4}` : 'Paper check']],
+    ].filter(([ls]) => (ls as Line[]).length).map(([ls, title, head, row]) =>
+      `<p style="margin:0 0 4px 0;"><b>${title}</b></p><table cellpadding="0" cellspacing="0" style="border-collapse:collapse;margin:0 0 14px 0;font-size:14px;">`
+      + `<tr>${(head as string[]).map((h) => `<td style="${TH}${h === 'Amount' ? 'text-align:right;' : ''}">${h}</td>`).join('')}</tr>`
+      + (ls as Line[]).map((l) => `<tr>${(row as (l: Line) => string[])(l).map((c, i) => `<td style="${TC}${i === 1 ? 'text-align:right;' : ''}">${c}</td>`).join('')}</tr>`).join('')
+      + '</table>').join(''),
     text: rows.map((l) => { const [a, m, b] = parts(l); return `- ${a}${m}${b}${where(l, false)}` }).join('\n'),
   }
   const self = due.filter((l) => l.method !== 'efw')

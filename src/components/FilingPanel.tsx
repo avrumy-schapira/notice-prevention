@@ -302,7 +302,7 @@ export function FilingPanel({ filingId }: { filingId: string }) {
             <Table cols={[['Department', '160px'], ['Screen', '140px'], ['Routing'], ['Account'], ['Type', '110px']]}>
               {banks.map((b) => (
                 <Tr key={b.id}>
-                  <Td className="font-medium">{b.department}</Td>
+                  <Td className="font-medium">{b.department === 'NY' && ['1065', '1120', '1120-S'].includes(f.entities.return_type ?? '') ? 'NY State + NYC' : b.department}</Td>
                   <Td className="text-zinc-600">{b.screen}</Td>
                   <Td><BankReveal kind="filing_bank" id={b.id} field="routing" /></Td>
                   <Td><BankReveal kind="filing_bank" id={b.id} field="account" last4={b.last4} /></Td>

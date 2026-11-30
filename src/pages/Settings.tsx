@@ -302,13 +302,50 @@ function General() {
   )
 }
 
-const TABS = ['users', 'emails', 'rules', 'general'] as const
+type Check = { code: string; name: string; description: string; enabled: boolean; fix_hint: string | null }
+function Checks() {
+  const [rows, setRows] = useState<Check[] | null>(null)
+  const [saved, setSaved] = useState<string | null>(null)
+  const load = () => supabase.from('check_settings').select('*').order('sort').then(({ data }) => setRows((data as Check[]) ?? []))
+  useEffect(() => { load() }, [])
+  const save = async (c: Check, patch: Partial<Check>) => {
+    if (patch.enabled === false && !confirm(`Turn off “${c.name}”? Its open checks are cleared and it won’t flag anything until you turn it back on.`)) return
+    const { error } = await supabase.from('check_settings').update(patch).eq('code', c.code)
+    if (error) return alert(error.message)
+    setSaved(c.code); setTimeout(() => setSaved(null), 1500); load()
+  }
+  return (
+    <Card>
+      <Table cols={[['Check'], ['Fix hint', '300px'], ['', '110px']]}>
+        {(rows ?? []).map((c) => (
+          <Tr key={c.code}>
+            <Td><div className={`font-medium ${c.enabled ? '' : 'text-zinc-400'}`}>{c.name}</div><div className="mt-0.5 whitespace-normal text-xs text-zinc-500">{c.description}</div></Td>
+            <Td>
+              <input className={`${inputCls} text-xs`} defaultValue={c.fix_hint ?? ''} placeholder="Built-in hint"
+                onBlur={(e) => { if ((e.target.value.trim() || null) !== c.fix_hint) save(c, { fix_hint: e.target.value.trim() || null }) }} />
+            </Td>
+            <Td>
+              <button onClick={() => save(c, { enabled: !c.enabled })} className="inline-flex items-center gap-2 text-sm">
+                <span className={`relative h-5 w-9 rounded-full transition-colors ${c.enabled ? 'bg-zinc-900' : 'bg-zinc-300'}`}>
+                  <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-all ${c.enabled ? 'left-[18px]' : 'left-0.5'}`} />
+                </span>
+                {saved === c.code ? <span className="text-emerald-600">Saved</span> : c.enabled ? 'On' : 'Off'}
+              </button>
+            </Td>
+          </Tr>
+        ))}
+      </Table>
+    </Card>
+  )
+}
+
+const TABS = ['users', 'emails', 'rules', 'checks', 'general'] as const
 export function Settings() {
   const [tab, setTab] = useTab(TABS)
   return (
     <>
       <PageHeader title="Settings" />
-      <Tabs tabs={[{ id: 'users', label: 'Users' }, { id: 'emails', label: 'Emails' }, { id: 'rules', label: 'UltraTax rules' }, { id: 'general', label: 'General' }]} value={tab} onChange={setTab} />
+      <Tabs tabs={[{ id: 'users', label: 'Users' }, { id: 'emails', label: 'Emails' }, { id: 'rules', label: 'UltraTax rules' }, { id: 'checks', label: 'Checks' }, { id: 'general', label: 'General' }]} value={tab} onChange={setTab} />
       <div className="max-w-5xl space-y-10">
         {tab === 'users' && <Users />}
         {tab === 'emails' && <>
@@ -317,6 +354,7 @@ export function Settings() {
           <section><SectionTitle>Templates</SectionTitle><Templates /></section>
         </>}
         {tab === 'rules' && <Rules />}
+        {tab === 'checks' && <Checks />}
         {tab === 'general' && <General />}
       </div>
     </>

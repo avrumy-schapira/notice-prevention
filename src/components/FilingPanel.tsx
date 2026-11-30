@@ -86,6 +86,8 @@ export function FilingPanel({ filingId }: { filingId: string }) {
   const [entry, setEntry] = useState<null | { banks: Record<string, string>; noEfw: string[]; efwOn: string[]; picked: string[] }>(null)
   const [busy, setBusy] = useState(false)
   const [sched, setSched] = useState<Record<string, Sched>>({})
+  const [hints, setHints] = useState<Record<string, string>>({})
+  useEffect(() => { supabase.from('check_settings').select('code, fix_hint').then(({ data }) => setHints(Object.fromEntries((data ?? []).filter((r) => r.fix_hint).map((r) => [r.code, r.fix_hint as string])))) }, [])
 
   const load = useCallback(async () => {
     const [a, b, c] = await Promise.all([
@@ -313,7 +315,7 @@ export function FilingPanel({ filingId }: { filingId: string }) {
               {stale && (
                 <li className="flex min-h-14 items-center gap-3 px-5 py-2">
                   <AlertTriangle className="h-4 w-4 shrink-0 text-amber-500" />
-                  <div className="flex-1 text-sm">Entered in UltraTax on {date(f.ultratax_entered_at)} and not filed yet, so the date filed in UltraTax is old.<div className="mt-0.5 text-xs text-zinc-500">Fix: press Enter in UltraTax</div></div>
+                  <div className="flex-1 text-sm">Entered in UltraTax on {date(f.ultratax_entered_at)} and not filed yet, so the date filed in UltraTax is old.<div className="mt-0.5 text-xs text-zinc-500">{hints.stale_entry ?? 'Fix: press Enter in UltraTax'}</div></div>
                 </li>
               )}
               {flags.map((x) => {
@@ -321,7 +323,7 @@ export function FilingPanel({ filingId }: { filingId: string }) {
                 const l = lineOf(x)
                 const sup = x.check_code === 'not_efw' ? (l?.efile_suppressed ? 'efile' : 'payment') : x.check_code === 'final_efw' ? 'payment' : null
                 const pending = sup === 'payment' && !!l?.efw_on_requested_at
-                const hint = pending ? 'Turned on at the next Enter in UltraTax'
+                const hint = hints[x.check_code] ? hints[x.check_code] : pending ? 'Turned on at the next Enter in UltraTax'
                   : sup === 'payment' ? 'Ask the preparer: approved, or fix in UT'
                     : sup === 'efile' ? 'Ask the preparer: approved, or fix in UltraTax by hand'
                       : fixHint(x.check_code)

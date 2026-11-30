@@ -1,9 +1,13 @@
 import { NavLink, Outlet } from 'react-router-dom'
 import { Building2, ClipboardList, Hourglass, BadgeCheck, CalendarClock, LogOut, Settings } from 'lucide-react'
 import { signOut, useAuth } from '../lib/auth'
+import { useEffect } from 'react'
+import { supabase } from '../lib/supabase'
+import { checksOff } from '../lib/progress'
 
 export function Layout() {
   const { profile } = useAuth()
+  useEffect(() => { supabase.from('check_settings').select('code').eq('enabled', false).then(({ data }) => { checksOff.clear(); for (const r of data ?? []) checksOff.add(r.code) }) }, [])
   // Owner: everything. Admin: work + emails. Everyone else: no Work, no Settings
   const admin = profile?.role === 'admin'
   const roleName = profile?.is_owner ? 'Owner' : admin ? 'Admin' : 'Viewer'

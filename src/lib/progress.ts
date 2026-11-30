@@ -7,9 +7,12 @@ export type Progress = { status: string; next: string; tone: Tone; list: 'before
 const todayNY = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' })
 const dayNY = (d: string) => new Date(d).toLocaleDateString('en-CA', { timeZone: 'America/New_York' })
 
+// checks turned off in Settings → Checks (loaded once by the layout)
+export const checksOff = new Set<string>()
+
 // Entered in UltraTax on an earlier day and still not filed: the date filed in UltraTax is old
 export const staleEntry = (f: Pick<Filing, 'ultratax_entered_at' | 'status'>) =>
-  !!f.ultratax_entered_at && f.status !== 'filed' && dayNY(f.ultratax_entered_at) < todayNY()
+  !checksOff.has('stale_entry') && !!f.ultratax_entered_at && f.status !== 'filed' && dayNY(f.ultratax_entered_at) < todayNY()
 
 // payments added or changed after the review email (same rule as line_changed() in the database)
 export const changedLines = (f: Pick<Filing, 'email_sent_at' | 'payment_lines'>) =>

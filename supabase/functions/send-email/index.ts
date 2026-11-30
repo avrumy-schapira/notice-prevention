@@ -92,7 +92,7 @@ function build(kind: string, tpl: Tpl, client: string, year: number, stage: stri
   const sd = (d: string | null) => d ? new Date(d + 'T12:00:00Z').toLocaleDateString('en-US', { timeZone: 'UTC' }) : ''
   const short = (l: Line) => [
     l.direction === 'refund' ? `${pName(l)} refund` : pName(l), money(l.amount),
-    l.direction === 'refund' ? '' : sd(l.payment_date) || (l.method === 'efw' ? 'When filed' : ''),
+    l.direction === 'refund' || l.method !== 'efw' ? '' : sd(l.payment_date) || 'When filed',
     l.direction === 'refund' ? (l.bank_last4 ? `Deposit to ending ${l.bank_last4}` : 'Paper check') : l.method === 'efw' ? `Ending ${l.bank_last4 ?? '—'}` : l.method === 'credit_card' ? 'Credit card' : l.method === 'check' ? 'Check' : 'Not scheduled',
   ]
   const TH = 'padding:4px 18px 4px 0;border-bottom:1px solid #999999;font-weight:bold;'

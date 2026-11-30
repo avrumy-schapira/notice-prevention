@@ -278,8 +278,9 @@ Deno.serve(async (req) => {
     if (kind === 'review') {
       for (const l of lines) await db.from('payment_lines').update({ sent_amount: l.amount, sent_method: l.method, sent_bank_last4: l.bank_last4, sent_payment_date: l.payment_date, response: 'waiting', responded_at: null, new_method: null, new_bank_id: null, new_routing_enc: null, new_account_enc: null, new_account_type: null, new_last4: null }).eq('id', l.id)
       await db.from('filings').update({ email_sent_at: now, email_sent_by: u.user.id, client_responded_at: null, status: ['not_started', 'pulled_flags_open', 'ready_to_email', 'emailed_waiting', 'client_confirmed', 'client_modified_ach', 'client_modified_method'].includes(f.status) ? 'emailed_waiting' : f.status }).eq('id', f.id)
-      if (!test) for (const e of to) await db.from('email_recipients').upsert({ entity_id: f.entity_id, email: e }, { onConflict: 'entity_id,email', ignoreDuplicates: true })
     }
+    // every address a real review / update goes to is saved to the client's recipients
+    if (client_ && !test) for (const e of to) await db.from('email_recipients').upsert({ entity_id: f.entity_id, email: e }, { onConflict: 'entity_id,email', ignoreDuplicates: true })
     return json({ ok: true, to, subject, from: s.sender, link: token ? `${SITE}/c/${token}` : null })
   } catch (e) {
     return json({ error: String((e as Error)?.message ?? e) }, 500)

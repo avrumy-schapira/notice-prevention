@@ -127,7 +127,7 @@ export function EmailModal({ filingId, entityId, stage, openFlags, update = fals
           </div>}
 
           <div className="grid grid-cols-[1fr_auto] items-end gap-4">
-            <Field label="To" hint={isTest ? 'Test: type any address. Nothing is saved to the client.' : 'Saved as this client’s email for the automatic emails.'}>
+            <Field label="To" hint={isTest ? 'Test: type any address. Nothing is saved to the client.' : 'Every address here is saved to this client’s email list.'}>
               <div className={`${inputCls} flex h-auto min-h-9 flex-wrap items-center gap-1.5 py-1.5`}>
                 {to.map((e) => (
                   <span key={e} className="inline-flex h-6 items-center gap-1 rounded-md bg-zinc-100 pl-2 pr-1 text-xs">
@@ -137,6 +137,14 @@ export function EmailModal({ filingId, entityId, stage, openFlags, update = fals
                 <input className="min-w-40 flex-1 bg-transparent text-sm outline-none" value={typed} placeholder={to.length ? '' : 'name@example.com'}
                   onChange={(e) => setTyped(e.target.value)} onBlur={add} onKeyDown={(e) => { if (['Enter', ',', ';', ' '].includes(e.key)) { e.preventDefault(); add() } }} />
               </div>
+              {saved.filter((e) => !to.includes(e)).length > 0 && (
+                <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs">
+                  <span className="text-zinc-500">Saved for this client:</span>
+                  {saved.filter((e) => !to.includes(e)).map((e) => (
+                    <button key={e} type="button" onClick={() => setTo([...to, e])} className="inline-flex h-6 items-center rounded-md border border-dashed border-zinc-300 px-2 hover:border-zinc-900">+ {e}</button>
+                  ))}
+                </div>
+              )}
             </Field>
             <div className="pb-5 text-sm text-zinc-500">From <span className="font-medium text-zinc-800">{from ?? '—'}</span></div>
           </div>

@@ -10,6 +10,7 @@ import { changedLines, progress, staleEntry, turnOnPending } from '../lib/progre
 import { BankReveal } from './BankReveal'
 import { EmailModal } from './EmailModal'
 import { Modal } from './Modal'
+import { OtherStates, type OtherState } from './OtherStates'
 
 type Flag = { id: string; payment_line_id: string | null; check_code: string; message: string; status: string; preparer_name: string | null; approved_at: string | null }
 type Change = { field: string; from?: string | null; to?: string | null }
@@ -22,6 +23,8 @@ const DEPTS = ['US', 'NY', 'NYC', 'NJ']
 const AGENT_FIX = ['bank_mismatch', 'final_bank', 'final_still_efw']
 const fixHint = (code: string) =>
   AGENT_FIX.includes(code) ? 'Fix: press Enter in UltraTax'
+    : code === 'new_state' ? 'Fix: Enter payment manually or Nothing due, under Payments'
+    : code === 'state_gone' ? 'Fix: check with the preparer, then Remove it under Payments'
     : code === 'final_new' ? 'Fix: send update to client'
       : code === 'final_amount' || code === 'final_date' ? 'Fix: send update to client, or change it back in UltraTax'
         : 'Fix in UltraTax by hand'
@@ -92,6 +95,7 @@ export function FilingPanel({ filingId }: { filingId: string }) {
   const [entry, setEntry] = useState<null | { banks: Record<string, string>; noEfw: string[]; efwOn: string[]; picked: string[] }>(null)
   const [busy, setBusy] = useState(false)
   const [sched, setSched] = useState<Record<string, Sched>>({})
+  const [others, setOthers] = useState<OtherState[]>([])
   const [hints, setHints] = useState<Record<string, string>>({})
   useEffect(() => { supabase.from('check_settings').select('code, fix_hint').then(({ data }) => setHints(Object.fromEntries((data ?? []).filter((r) => r.fix_hint).map((r) => [r.code, r.fix_hint as string])))) }, [])
 
@@ -107,6 +111,8 @@ export function FilingPanel({ filingId }: { filingId: string }) {
       supabase.from('filing_banks').select('id, department, screen, account_type, last4').eq('filing_id', filingId).order('department'),
       supabase.rpc('agent_last_seen'),
     ])
+    const os = await supabase.from('filing_other_states').select('state, status, gone_at').eq('filing_id', filingId).order('state')
+    setOthers((os.data as OtherState[]) ?? [])
     const sc = await supabase.rpc('auto_email_schedule', { p_filing: filingId })
     setSched(Object.fromEntries(((sc.data as Sched[]) ?? []).map((x) => [x.line_id, x])))
     setJob(((j.data as Job[]) ?? [])[0] ?? null); setBanks((fb.data as FBank[]) ?? []); setAgentSeen((ag.data as { last_seen: string | null } | null)?.last_seen ?? null)
@@ -391,9 +397,9 @@ export function FilingPanel({ filingId }: { filingId: string }) {
             <Table cols={[['Department'], ['Amount', '130px', 'right'], ['Method', '130px'], ['Bank', '270px'], ['Date', '150px'], ['Client', '120px'], ['Payment', '190px']]}>
               {payments.map((l) => (
                 <Tr key={l.id} className="h-16">
-                  <Td><div className="truncate font-medium">{l.department}</div><Sub>{l.tax_type}{l.owner ? ` · ${l.owner === 'T' ? 'Taxpayer' : 'Spouse'}` : ''}</Sub></Td>
+                  <Td><div className="truncate font-medium">{l.department}</div><Sub>{l.manual_entry ? 'Entered by hand' : l.tax_type}{l.owner ? ` · ${l.owner === 'T' ? 'Taxpayer' : 'Spouse'}` : ''}</Sub></Td>
                   <Td right className="font-medium tabular-nums">{money(l.amount)}</Td>
-                  <Td>{l.method === 'efw' ? method(l.method) : <Badge tone="red">{method(l.method)}</Badge>}</Td>
+                  <Td>{l.method === 'efw' || l.manual_entry ? method(l.method) : <Badge tone="red">{method(l.method)}</Badge>}</Td>
                   <Td className="text-xs">
                     {l.bank_last4 ? <><div><BankReveal kind="payment_line" id={l.id} field="routing" label="Routing" /></div><div><BankReveal kind="payment_line" id={l.id} field="account" last4={l.bank_last4} label="Account" /></div></> : '—'}
                     <NewBank l={l} />
@@ -406,6 +412,7 @@ export function FilingPanel({ filingId }: { filingId: string }) {
             </Table>
           )}
         </Card>
+        <OtherStates filingId={filingId} entityId={f.entities.id} rows={others} lines={f.payment_lines} isAdmin={isAdmin && !filed} onChanged={load} />
       </section>
 
       {refunds.length > 0 && (

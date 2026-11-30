@@ -56,7 +56,7 @@ const paymentStatus = (l: PaymentLine) =>
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
 const ACTION: Record<string, string> = {
-  email_sent: 'Review email sent', turn_on_requested: 'Turn on in UltraTax requested', turn_on_cancelled: 'Turn on in UltraTax cancelled', update_sent: 'Update sent to client', reminder_sent: 'Reminder sent', payment_check_sent: '“Did it go through” email sent',
+  email_sent: 'Review email sent', turn_on_requested: 'Fix in UT requested', turn_on_cancelled: 'Fix in UT undone', update_sent: 'Update sent to client', reminder_sent: 'Reminder sent', payment_check_sent: '“Did it go through” email sent',
   client_answered: 'Client answered', client_paid_answer: 'Client answered: paid or not', auto_email_skipped: 'Automatic email skipped',
   auto_email_failed: 'Automatic email failed', pull_done: 'Pull done', final_pull_done: 'Final pull done', pull_failed: 'Pull failed',
   pull_requested: 'Pull requested', final_pull_requested: 'Final pull requested', marked_filed: 'Marked as filed',
@@ -319,11 +319,11 @@ export function FilingPanel({ filingId }: { filingId: string }) {
               {flags.map((x) => {
                 // suppressed in UltraTax: e-file (agent can't turn it on yet) or the payment (agent turns it on with Enter in UltraTax)
                 const l = lineOf(x)
-                const sup = x.check_code === 'not_efw' ? (l?.efile_suppressed ? 'efile' : 'payment') : null
+                const sup = x.check_code === 'not_efw' ? (l?.efile_suppressed ? 'efile' : 'payment') : x.check_code === 'final_efw' ? 'payment' : null
                 const pending = sup === 'payment' && !!l?.efw_on_requested_at
-                const hint = pending ? 'Will be turned on at the next Enter in UltraTax'
-                  : sup === 'payment' ? 'Ask the preparer: approved in Karbon, or turn it on in UltraTax'
-                    : sup === 'efile' ? 'Preparer approved in Karbon, or fix in UltraTax by hand'
+                const hint = pending ? 'Turned on at the next Enter in UltraTax'
+                  : sup === 'payment' ? 'Ask the preparer: approved, or fix in UT'
+                    : sup === 'efile' ? 'Ask the preparer: approved, or fix in UltraTax by hand'
                       : fixHint(x.check_code)
                 return (
                   <li key={x.id} className="flex min-h-14 items-center gap-3 px-5 py-2">
@@ -335,8 +335,8 @@ export function FilingPanel({ filingId }: { filingId: string }) {
                           {pending
                             ? <Button onClick={() => turnOn(x, false)}>Undo</Button>
                             : <>
-                              {sup && <Button onClick={() => approveFlag(x)}>Preparer approved in Karbon</Button>}
-                              {sup === 'payment' && <Button onClick={() => turnOn(x, true)}>Turn on in UltraTax</Button>}
+                              {sup && <Button onClick={() => approveFlag(x)}>Preparer approved</Button>}
+                              {sup === 'payment' && <Button onClick={() => turnOn(x, true)}>Fix in UT</Button>}
                             </>}
                         </div>
                       )

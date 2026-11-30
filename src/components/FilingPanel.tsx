@@ -328,7 +328,7 @@ export function FilingPanel({ filingId }: { filingId: string }) {
                 return (
                   <li key={x.id} className="flex min-h-14 items-center gap-3 px-5 py-2">
                     {x.status !== 'open' || pending ? <Check className={`h-4 w-4 shrink-0 ${pending ? 'text-blue-600' : 'text-emerald-600'}`} /> : <AlertTriangle className="h-4 w-4 shrink-0 text-amber-500" />}
-                    <div className="flex-1 text-sm">{x.message}{x.status === 'open' && <div className="mt-0.5 text-xs text-zinc-500">{hint}</div>}</div>
+                    <div className="min-w-0 flex-1 text-sm"><div className="truncate" title={x.message}>{x.message}</div>{x.status === 'open' && <div className="mt-0.5 truncate text-xs text-zinc-500">{hint}</div>}</div>
                     {x.status === 'open'
                       ? isAdmin && (
                         <div className="flex shrink-0 gap-2">

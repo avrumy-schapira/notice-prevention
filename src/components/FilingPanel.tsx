@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { AlertTriangle, Check, Download, Loader2, Mail, RefreshCw, Send, Upload } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../lib/auth'
-import { date, dateTime, method, money } from '../lib/format'
+import { date, dateTime, method, money, person } from '../lib/format'
 import { FILING_SELECT, type Filing, type PaymentLine } from '../lib/types'
 import { Badge, Button, Card, Empty, Loading, SectionTitle, Sub, Table, Td, Tr } from './ui'
 import { ProgressLabel } from './Progress'
@@ -28,8 +28,9 @@ const fixHint = (code: string, l?: PaymentLine) =>
     : code === 'state_gone' ? 'Fix: check with the preparer, then Remove it under Payments'
     : code === 'final_new' ? 'Fix: send update to client'
       // a date the client agreed to that has passed can't be put back
-      : code === 'final_date' && l?.sent_payment_date && l.sent_payment_date < new Date().toLocaleDateString('en-CA') ? 'Fix: send update to client'
-      : code === 'final_amount' || code === 'final_date' ? 'Fix: send update to client, or change it back in UltraTax'
+      : code === 'final_date' && l?.sent_payment_date && l.sent_payment_date < new Date().toLocaleDateString('en-CA') ? 'Fix: send update to client, or Skip'
+      : code === 'final_date' ? 'Fix: send update to client, change it back in UltraTax, or Skip'
+      : code === 'final_amount' ? 'Fix: send update to client, or change it back in UltraTax'
         : 'Fix in UltraTax by hand'
 const DEPT_NAME: Record<string, string> = { US: 'Federal (US)', NY: 'New York State', NYC: 'New York City', NJ: 'New Jersey' }
 const WARNING = 'UltraTax will come to the front for about 10–15 seconds to enter this. Please don’t touch the mouse or keyboard until it’s done.'
@@ -62,7 +63,7 @@ const paymentStatus = (l: PaymentLine) =>
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
 const ACTION: Record<string, string> = {
-  email_sent: 'Review email sent', turn_on_requested: 'Fix in UT requested', turn_on_cancelled: 'Fix in UT undone', update_sent: 'Update sent to client', reminder_sent: 'Reminder sent', payment_check_sent: '“Did it go through” email sent',
+  email_sent: 'Review email sent', turn_on_requested: 'Fix in UT requested', check_skipped: 'Check skipped', turn_on_cancelled: 'Fix in UT undone', update_sent: 'Update sent to client', reminder_sent: 'Reminder sent', payment_check_sent: '“Did it go through” email sent',
   client_answered: 'Client answered', client_paid_answer: 'Client answered: paid or not', auto_email_skipped: 'Automatic email skipped',
   auto_email_failed: 'Automatic email failed', pull_done: 'Pull done', final_pull_done: 'Final pull done', pull_failed: 'Pull failed',
   pull_requested: 'Pull requested', checks_failed: 'Checks could not run', final_pull_requested: 'Final pull requested', marked_filed: 'Marked as filed',
@@ -135,6 +136,13 @@ export function FilingPanel({ filingId }: { filingId: string }) {
     const { error } = await supabase.from('flags').update({ status: 'approved', preparer_name: preparer, approved_by: session?.user.id, approved_at: new Date().toISOString() }).eq('id', flag.id)
     if (error) return alert(error.message)
     await logAction('preparer_approved_in_karbon', { check: flag.check_code, preparer }); load()
+  }
+  // date changed after the client agreed: most clients don't care, so skip just this check (it comes back if the date changes again)
+  const skipFlag = async (flag: Flag) => {
+    const by = profile?.full_name || person(profile?.email ?? session?.user.email)
+    const { error } = await supabase.from('flags').update({ status: 'approved', preparer_name: by, approved_by: session?.user.id, approved_at: new Date().toISOString() }).eq('id', flag.id)
+    if (error) return alert(error.message)
+    await logAction('check_skipped', { check: flag.check_code, message: flag.message }); load()
   }
   // not intentional: the next Enter in UltraTax turns withdrawal on (nothing runs now)
   const turnOn = async (flag: Flag, on: boolean) => {
@@ -361,11 +369,12 @@ export function FilingPanel({ filingId }: { filingId: string }) {
                             ? <Button onClick={() => turnOn(x, false)}>Undo</Button>
                             : <>
                               {sup && <Button onClick={() => approveFlag(x)}>Preparer approved</Button>}
+                              {x.check_code === 'final_date' && <Button onClick={() => skipFlag(x)}>Skip</Button>}
                               {sup === 'payment' && <Button onClick={() => turnOn(x, true)}>Fix in UT</Button>}
                             </>}
                         </div>
                       )
-                      : <span className="text-sm text-zinc-500">Approved by {x.preparer_name} · {date(x.approved_at)}</span>}
+                      : <span className="text-sm text-zinc-500">{x.check_code === 'final_date' ? 'Skipped' : 'Approved'} by {x.preparer_name} · {date(x.approved_at)}</span>}
                   </li>
                 )
               })}

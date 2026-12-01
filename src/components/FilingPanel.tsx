@@ -109,7 +109,8 @@ export function FilingPanel({ filingId }: { filingId: string }) {
       supabase.from('flags').select('*').eq('filing_id', filingId).order('created_at'),
       supabase.from('activity_log').select('id, action, details, created_at, profiles(email)').eq('filing_id', filingId).order('created_at', { ascending: false }),
     ])
-    setF(a.data as unknown as Filing); setFlags((b.data as Flag[]) ?? []); setLog((c.data as unknown as Log[]) ?? [])
+    // a skipped check is gone from the list (Activity keeps it)
+    setF(a.data as unknown as Filing); setFlags(((b.data as Flag[]) ?? []).filter((x) => !(x.status === 'approved' && x.check_code === 'final_date'))); setLog((c.data as unknown as Log[]) ?? [])
     const [j, fb, ag] = await Promise.all([
       supabase.from('agent_jobs').select('id, kind, status, error, created_at, finished_at, result').eq('filing_id', filingId).order('id', { ascending: false }).limit(1),
       supabase.from('filing_banks').select('id, department, screen, account_type, last4').eq('filing_id', filingId).order('department'),

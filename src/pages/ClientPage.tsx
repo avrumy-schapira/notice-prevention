@@ -9,7 +9,7 @@ type Line = {
   last4: string | null; payment_date: string | null; response: string; new_method: string | null; new_last4: string | null; paid: string | null; locked?: boolean
 }
 type Data = { state: 'open' | 'used' | 'expired' | 'filed' | 'not_found'; purpose: 'review' | 'paid_check'; client: string; return_type: string | null; tax_year: number; stage: string; update?: boolean; lines: Line[] }
-type Answer = { action?: 'confirm' | 'modify'; method: 'efw' | 'credit_card' | 'check'; routing: string; routing2: string; account: string; account2: string; account_type: 'checking' | 'savings' }
+type Answer = { action?: 'confirm' | 'modify'; method: 'efw' | 'credit_card' | 'check' | ''; routing: string; routing2: string; account: string; account2: string; account_type: 'checking' | 'savings' }
 
 const DEPT: Record<string, string> = { IRS: 'IRS (federal)', NYS: 'New York State', NYC: 'New York City', NJ: 'New Jersey' }
 const PAY_LINK: Record<string, string> = {
@@ -30,6 +30,7 @@ function validRouting(r: string) {
 function problem(a: Answer | undefined): string | null {
   if (!a?.action) return 'Choose Confirm or Change'
   if (a.action === 'confirm') return null
+  if (!a.method) return 'Choose credit card or check'
   if (a.method !== 'efw') return null
   if (!validRouting(a.routing)) return 'Enter a valid 9-digit routing number'
   if (a.routing !== a.routing2) return 'The routing numbers don’t match'
@@ -81,6 +82,11 @@ export function ClientPage() {
   const banked = (l: Line) => l.method === 'efw' || l.direction === 'refund'
   const groupSize = (l: Line) => lines.filter((o) => group(o) === group(l) && banked(o)).length
   const GROUP_NAME: Record<string, string> = { NY: 'New York State and New York City', NJ: 'New Jersey', NYS: 'New York State', NYC: 'New York City', IRS: 'IRS' }
+  // a payment in the same group was already answered with a bank: this one uses that bank too, it can't get a different one
+  const fixedBank = (l: Line): string | null => {
+    const o = answered.find((x) => group(x) === group(l) && (x.response === 'modified' ? x.new_method === 'efw' : banked(x)))
+    return o ? (o.response === 'modified' ? o.new_last4 : o.last4) : null
+  }
   const set = (id: string, p: Partial<Answer>) => {
     setCopied(null)
     const next = { ...ans, [id]: { ...(ans[id] ?? blank()), ...p } }
@@ -93,7 +99,7 @@ export function ClientPage() {
   const applyToOthers = (id: string) => {
     const a = ans[id]
     const next = { ...ans }
-    for (const l of lines) if (l.id !== id) next[l.id] = { ...blank(), action: 'modify', method: 'efw', routing: a.routing, routing2: a.routing, account: a.account, account2: a.account, account_type: a.account_type }
+    for (const l of lines) if (l.id !== id && !fixedBank(l)) next[l.id] = { ...blank(), action: 'modify', method: 'efw', routing: a.routing, routing2: a.routing, account: a.account, account2: a.account, account_type: a.account_type }
     setAns(next); setCopied(id)
   }
 
@@ -156,12 +162,12 @@ export function ClientPage() {
               </div>
               <div className="mt-3 rounded-lg bg-zinc-50 px-4 py-3 text-sm text-zinc-700">
                 {refund ? (l.last4 ? <>Deposited to account ending <b>{l.last4}</b></> : 'Mailed as a paper check')
-                  : l.method === 'efw' ? <>Taken by direct debit from account ending <b>{l.last4 ?? '—'}</b>{l.payment_date ? <> on <b>{fmt(l.payment_date)}</b></> : ' when the return is filed'}</>
+                  : l.method === 'efw' ? <>Taken by direct debit from account ending <b>{fixedBank(l) ?? l.last4 ?? '—'}</b>{l.payment_date ? <> on <b>{fmt(l.payment_date)}</b></> : ' when the return is filed'}</>
                     : <>{METHOD[l.method ?? ''] ?? 'Check'}: you pay this yourself{l.payment_date ? <> by <b>{fmt(l.payment_date)}</b></> : ''} at <a className="underline" href={PAY_LINK[l.department]} target="_blank" rel="noreferrer">{PAY_LINK[l.department]?.replace('https://', '')}</a></>}
               </div>
               <div className="mt-4 flex gap-2">
                 <Choice on={a?.action === 'confirm'} onClick={() => set(l.id, { action: 'confirm' })}><span className="inline-flex items-center gap-1.5"><Check className="h-4 w-4" />Confirm</span></Choice>
-                <Choice on={a?.action === 'modify'} onClick={() => set(l.id, { action: 'modify' })}>Change</Choice>
+                {!(refund && fixedBank(l)) && <Choice on={a?.action === 'modify'} onClick={() => set(l.id, fixedBank(l) ? { action: 'modify', method: a?.method === 'efw' || !a ? '' : a.method } : { action: 'modify' })}>Change</Choice>}
               </div>
               {a?.action === 'modify' && (
                 <div className="mt-4 space-y-4 border-t border-zinc-100 pt-4">
@@ -169,10 +175,11 @@ export function ClientPage() {
                     <div>
                       <div className="mb-2 text-sm font-medium">How do you want to pay?</div>
                       <div className="flex gap-2">
-                        <Choice on={a.method === 'efw'} onClick={() => set(l.id, { method: 'efw' })}>Different bank account</Choice>
+                        {!fixedBank(l) && <Choice on={a.method === 'efw'} onClick={() => set(l.id, { method: 'efw' })}>Different bank account</Choice>}
                         <Choice on={a.method === 'credit_card'} onClick={() => set(l.id, { method: 'credit_card' })}>Credit card</Choice>
                         <Choice on={a.method === 'check'} onClick={() => set(l.id, { method: 'check' })}>Check</Choice>
                       </div>
+                      {fixedBank(l) && <p className="mt-2 text-sm text-zinc-500">{GROUP_NAME[group(l).split('|')[0]] ?? l.department} payments are paid from one bank, so this one uses the account you already gave us (ending {fixedBank(l)}).</p>}
                     </div>
                   )}
                   {(refund || a.method === 'efw') ? (

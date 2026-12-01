@@ -20,7 +20,7 @@ const AGENT_TYPES = ['1040', '1065', '1120', '1120-S', '1041']
 const UT_DEPT: Record<string, string> = { IRS: 'US', NYS: 'NY', NYC: 'NYC', NJ: 'NJ' }
 const DEPTS = ['US', 'NY', 'NYC', 'NJ']
 // Wording: every suppress-box check (federal ELF 2 / 3 / 4, a state's own e-file or payment box) gets Preparer approved + Fix in UT.
-// 'Fix in UltraTax by hand' only for what the agent really can't do (1120 NY extension CT-5 payment, federal ELF 49 which isn't a suppress box).
+// Blank required boxes (federal ELF 49, NYBank 34, NJBank 20, ELF 1 ...) too: Fix in UT checks them. 'Fix in UltraTax by hand' only for the 1120 NY extension CT-5 payment.
 // checks the agent fixes with a plain Enter in UltraTax (bank, electronic withdrawal off, date filed)
 const AGENT_FIX = ['bank_mismatch', 'final_bank', 'final_still_efw']
 const fixHint = (code: string, l?: PaymentLine) =>
@@ -102,7 +102,7 @@ export function FilingPanel({ filingId }: { filingId: string }) {
   const [agentSeen, setAgentSeen] = useState<string | null>(null)
   const [showErr, setShowErr] = useState(false)
   const [emailing, setEmailing] = useState<false | 'email' | 'update'>(false)
-  const [entry, setEntry] = useState<null | { banks: Record<string, string>; noEfw: string[]; efwOn: string[]; dates: string[]; boxes: string[]; picked: string[] }>(null)
+  const [entry, setEntry] = useState<null | { banks: Record<string, string>; noEfw: string[]; efwOn: string[]; dates: string[]; boxes: string[]; marks: string[]; picked: string[] }>(null)
   const [busy, setBusy] = useState(false)
   const [sched, setSched] = useState<Record<string, Sched>>({})
   const [others, setOthers] = useState<OtherState[]>([])
@@ -193,7 +193,7 @@ export function FilingPanel({ filingId }: { filingId: string }) {
     const d = new Set<string>(['US'])
     for (const l of f!.payment_lines) d.add(UT_DEPT[l.department] ?? l.department)
     for (const st of f!.states_filed ?? []) if (['NY', 'NYC', 'NJ'].includes(st)) d.add(st)
-    setEntry({ banks: (data as { banks: Record<string, string> }).banks ?? {}, noEfw: (data as { no_efw?: string[] }).no_efw ?? [], efwOn: (data as { efw_on?: string[] }).efw_on ?? [], dates: (data as { dates?: string[] }).dates ?? [], boxes: (data as { boxes?: string[] }).boxes ?? [], picked: DEPTS.filter((x) => d.has(x)) })
+    setEntry({ banks: (data as { banks: Record<string, string> }).banks ?? {}, noEfw: (data as { no_efw?: string[] }).no_efw ?? [], efwOn: (data as { efw_on?: string[] }).efw_on ?? [], dates: (data as { dates?: string[] }).dates ?? [], boxes: (data as { boxes?: string[] }).boxes ?? [], marks: (data as { marks?: string[] }).marks ?? [], picked: DEPTS.filter((x) => d.has(x)) })
   }
   const proceed = async () => {
     if (!entry) return
@@ -277,6 +277,14 @@ export function FilingPanel({ filingId }: { filingId: string }) {
                 <div className="mb-1.5 text-sm font-medium text-zinc-700">Uncheck suppress box</div>
                 <ul className="divide-y divide-zinc-100 rounded-lg border border-zinc-200 text-sm">
                   {entry.boxes.map((x) => <li key={x} className="px-3 py-2 text-zinc-700">{x}</li>)}
+                </ul>
+              </div>
+            )}
+            {entry.marks.length > 0 && (
+              <div>
+                <div className="mb-1.5 text-sm font-medium text-zinc-700">Check box</div>
+                <ul className="divide-y divide-zinc-100 rounded-lg border border-zinc-200 text-sm">
+                  {entry.marks.map((x) => <li key={x} className="px-3 py-2 text-zinc-700">{x}</li>)}
                 </ul>
               </div>
             )}
@@ -388,16 +396,14 @@ export function FilingPanel({ filingId }: { filingId: string }) {
                 const l = lineOf(x)
                 const sup = x.check_code === 'not_efw' ? (l?.efile_suppressed ? 'efile' : 'payment') : x.check_code === 'final_efw' ? 'payment' : null
                 const isDate = x.check_code === 'final_date'
-                // one flag for a federal ELF box that controls several departments; ELF 49 (required, not a suppress box) is fixed by hand
+                // one flag for a federal ELF box that controls several departments (suppress → unchecked, required like ELF 49 → checked)
                 const isBox = x.check_code === 'efile_box'
-                const boxRequired = isBox && x.box === 'ELF:49'
                 // 1120 NY extension (CT-5): the agent can't change this payment yet
                 const agentCant = !!sup && l?.department === 'NYS' && l.tax_type.startsWith('CT-5') && f.stage === 'extension'
                 const dateFixable = isDate && l?.method === 'efw' && !!l?.sent_payment_date && l.sent_payment_date >= new Date().toLocaleDateString('en-CA')
                 const pending = (!!sup && !!l?.efw_on_requested_at) || (isDate && !!l?.date_fix_requested_at) || (isBox && !!f.box_fix_requests?.some((b) => b.box === x.box))
                 const hint = pending ? 'Will be fixed in UltraTax'
                   : agentCant ? 'Ask the preparer: approved, or fix in UltraTax by hand (the agent can’t change the CT-5 payment yet)'
-                  : boxRequired ? 'Ask the preparer: approved, or mark it in UltraTax by hand (the agent only unchecks boxes)'
                   : sup || isBox ? 'Ask the preparer: approved, or Fix in UT'
                   : hints[x.check_code] ? hints[x.check_code]
                     : fixHint(x.check_code, l)
@@ -413,7 +419,7 @@ export function FilingPanel({ filingId }: { filingId: string }) {
                             ? <Button onClick={() => (isDate ? dateFix(x, false) : isBox ? boxFix(x, false) : turnOn(x, false))}>Undo</Button>
                             : <>
                               {(sup || isBox) && <Button onClick={() => approveFlag(x)}>Preparer approved</Button>}
-                              {isBox && !boxRequired && <Button onClick={() => boxFix(x, true)}>Fix in UT</Button>}
+                              {isBox && <Button onClick={() => boxFix(x, true)}>Fix in UT</Button>}
                               {x.check_code === 'final_date' && <Button onClick={() => skipFlag(x)}>Skip</Button>}
                               {sup && !agentCant && <Button onClick={() => turnOn(x, true)}>Fix in UT</Button>}
                               {dateFixable && <Button onClick={() => dateFix(x, true)}>Fix in UT</Button>}

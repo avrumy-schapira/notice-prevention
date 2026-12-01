@@ -21,12 +21,14 @@ const UT_DEPT: Record<string, string> = { IRS: 'US', NYS: 'NY', NYC: 'NYC', NJ: 
 const DEPTS = ['US', 'NY', 'NYC', 'NJ']
 // checks the agent fixes with Enter in UltraTax (bank, electronic withdrawal off, date filed); the rest are fixed in UltraTax by hand
 const AGENT_FIX = ['bank_mismatch', 'final_bank', 'final_still_efw']
-const fixHint = (code: string) =>
+const fixHint = (code: string, l?: PaymentLine) =>
   AGENT_FIX.includes(code) ? 'Fix: press Enter in UltraTax'
     : code === 'state_bank' ? 'Fix: enter this bank on the state’s bank screen in UltraTax (numbers under Payments), then press Entered'
     : code === 'new_state' ? 'Fix: Enter payment manually or Nothing due, under Payments'
     : code === 'state_gone' ? 'Fix: check with the preparer, then Remove it under Payments'
     : code === 'final_new' ? 'Fix: send update to client'
+      // a date the client agreed to that has passed can't be put back
+      : code === 'final_date' && l?.sent_payment_date && l.sent_payment_date < new Date().toLocaleDateString('en-CA') ? 'Fix: send update to client'
       : code === 'final_amount' || code === 'final_date' ? 'Fix: send update to client, or change it back in UltraTax'
         : 'Fix in UltraTax by hand'
 const DEPT_NAME: Record<string, string> = { US: 'Federal (US)', NY: 'New York State', NYC: 'New York City', NJ: 'New Jersey' }
@@ -346,7 +348,7 @@ export function FilingPanel({ filingId }: { filingId: string }) {
                 const hint = hints[x.check_code] ? hints[x.check_code] : pending ? 'Turned on at the next Enter in UltraTax'
                   : sup === 'payment' ? 'Ask the preparer: approved, or fix in UT'
                     : sup === 'efile' ? 'Ask the preparer: approved, or fix in UltraTax by hand'
-                      : fixHint(x.check_code)
+                      : fixHint(x.check_code, l)
                 return (
                   <li key={x.id} className="flex min-h-14 items-center gap-3 px-5 py-2">
                     {x.status !== 'open' || pending ? <Check className={`h-4 w-4 shrink-0 ${pending ? 'text-blue-600' : 'text-emerald-600'}`} /> : <AlertTriangle className="h-4 w-4 shrink-0 text-amber-500" />}

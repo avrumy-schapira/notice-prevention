@@ -78,13 +78,13 @@ export type Filing = {
   entities: Entity
   payment_lines: PaymentLine[]
   flags?: { status: string; check_code: string; payment_line_id: string | null; box?: string | null }[]
-  box_fix_requests?: { box: string }[]
+  box_fix_requests?: { box: string; requested_at?: string }[]
 }
 
 export const FILING_SELECT =
   'id, tax_year, stage, status, auto_emails, last_pull_at, email_sent_at, client_responded_at, final_pull_at, filed_at, states_filed, ultratax_entered_at, ' +
   'entities(id, name, client_id, return_type, assigned_preparer, karbon_url, client_group_id, client_groups(id, name)), ' +
-  'payment_lines(*), flags(status, check_code, payment_line_id, box), box_fix_requests(box)'
+  'payment_lines(*), flags(status, check_code, payment_line_id, box), box_fix_requests(box, requested_at)'
 
 export const yearPath = (f: Pick<Filing, 'tax_year' | 'stage'> & { entities: { id: string } }) =>
   `/entity/${f.entities.id}/${f.tax_year}?stage=${f.stage}`

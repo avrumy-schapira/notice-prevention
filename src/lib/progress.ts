@@ -28,15 +28,36 @@ export const turnOnPending = (f: Pick<Filing, 'payment_lines' | 'box_fix_request
   || (x.check_code === 'final_date' && !!f.payment_lines.find((l) => l.id === x.payment_line_id)?.date_fix_requested_at)
   || (x.check_code === 'efile_box' && !!f.box_fix_requests?.some((b) => b.box === x.box))
 
+// Fix in UT pressed on a check: the next step is Enter in UltraTax (then email, if not sent yet);
+// once Enter in UltraTax ran after the last Fix in UT, the next pull confirms it
+const fixQueued = (f: Filing): null | 'enter' | 'pull' => {
+  const pending = (f.flags ?? []).filter((x) => x.status === 'open' && turnOnPending(f, x))
+  if (!pending.length) return null
+  const times: string[] = []
+  for (const x of pending) {
+    const l = f.payment_lines.find((p) => p.id === x.payment_line_id)
+    const t = x.check_code === 'efile_box' ? f.box_fix_requests?.find((b) => b.box === x.box)?.requested_at
+      : x.check_code === 'final_date' ? l?.date_fix_requested_at : l?.efw_on_requested_at
+    if (t) times.push(t)
+  }
+  const last = times.sort().pop()
+  return f.ultratax_entered_at && last && f.ultratax_entered_at > last ? 'pull' : 'enter'
+}
+
 // Status of a return and the next step, in a few words
 export function progress(f: Filing): Progress {
   const open = (f.flags ?? []).filter((x) => x.status === 'open' && !turnOnPending(f, x)).length
+  const fix = open ? null : fixQueued(f)
   if (f.status === 'filed') return { status: 'Filed', next: '—', tone: 'zinc', list: 'filed' }
   if (!f.last_pull_at) return { status: 'Not started', next: 'Pull', tone: 'zinc', list: 'before' }
   if (['not_started', 'pulled_flags_open', 'ready_to_email'].includes(f.status))
-    return open ? { status: 'Flags open', next: 'Fix flags', tone: 'amber', list: 'before' } : { status: 'Pulled', next: 'Email client', tone: 'blue', list: 'before' }
+    return open ? { status: 'Flags open', next: 'Fix flags', tone: 'amber', list: 'before' }
+      : fix === 'enter' ? { status: 'Will be fixed in UltraTax', next: 'Enter in UltraTax, then email client', tone: 'blue', list: 'before' }
+      : fix === 'pull' ? { status: 'Fixed in UltraTax', next: 'Update (pull) to confirm, then email client', tone: 'blue', list: 'before' }
+      : { status: 'Pulled', next: 'Email client', tone: 'blue', list: 'before' }
   const ch = changedLines(f)
   if (ch.length) return { status: ch.some((l) => l.sent_amount == null) ? 'New payment since email' : 'Payment changed since email', next: 'Send update', tone: 'amber', list: f.client_responded_at ? 'after' : 'before' }
+  if (fix) return { status: fix === 'enter' ? 'Will be fixed in UltraTax' : 'Fixed in UltraTax', next: fix === 'enter' ? 'Enter in UltraTax' : 'Update (pull) to confirm', tone: 'blue', list: f.status === 'emailed_waiting' ? 'waiting' : 'after' }
   if (f.status === 'emailed_waiting') return { status: 'Waiting on client', next: '—', tone: 'violet', list: 'waiting' }
   // the client answered
   // the bank the client confirmed / gave is not the bank in UltraTax (e.g. changed in UltraTax after entering)

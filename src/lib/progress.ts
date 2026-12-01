@@ -23,9 +23,10 @@ export const changedLines = (f: Pick<Filing, 'email_sent_at' | 'payment_lines' |
     || (!!l.efw_on_requested_at && l.sent_method !== 'efw'))
 
 // a suppressed payment the admin marked "Turn on in UltraTax": its check is handled (the next Enter in UltraTax turns it on)
-export const turnOnPending = (f: Pick<Filing, 'payment_lines'>, x: { check_code: string; payment_line_id: string | null }) =>
+export const turnOnPending = (f: Pick<Filing, 'payment_lines' | 'box_fix_requests'>, x: { check_code: string; payment_line_id: string | null; box?: string | null }) =>
   (['not_efw', 'final_efw'].includes(x.check_code) && !!f.payment_lines.find((l) => l.id === x.payment_line_id)?.efw_on_requested_at)
   || (x.check_code === 'final_date' && !!f.payment_lines.find((l) => l.id === x.payment_line_id)?.date_fix_requested_at)
+  || (x.check_code === 'efile_box' && !!f.box_fix_requests?.some((b) => b.box === x.box))
 
 // Status of a return and the next step, in a few words
 export function progress(f: Filing): Progress {

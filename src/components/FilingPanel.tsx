@@ -12,7 +12,7 @@ import { EmailModal } from './EmailModal'
 import { Modal } from './Modal'
 import { OtherStates, type OtherState } from './OtherStates'
 
-type Flag = { id: string; payment_line_id: string | null; check_code: string; message: string; status: string; preparer_name: string | null; approved_at: string | null }
+type Flag = { id: string; payment_line_id: string | null; check_code: string; message: string; status: string; preparer_name: string | null; approved_at: string | null; box: string | null }
 type Change = { field: string; from?: string | null; to?: string | null }
 type Job = { id: number; kind: string; status: 'waiting' | 'running' | 'done' | 'error'; error: string | null; created_at: string; finished_at: string | null; result: { changed?: Change[]; skipped?: string[] } | null }
 type FBank = { id: string; department: string; screen: string | null; account_type: string | null; last4: string | null }
@@ -96,7 +96,7 @@ export function FilingPanel({ filingId }: { filingId: string }) {
   const [agentSeen, setAgentSeen] = useState<string | null>(null)
   const [showErr, setShowErr] = useState(false)
   const [emailing, setEmailing] = useState<false | 'email' | 'update'>(false)
-  const [entry, setEntry] = useState<null | { banks: Record<string, string>; noEfw: string[]; efwOn: string[]; dates: string[]; picked: string[] }>(null)
+  const [entry, setEntry] = useState<null | { banks: Record<string, string>; noEfw: string[]; efwOn: string[]; dates: string[]; boxes: string[]; picked: string[] }>(null)
   const [busy, setBusy] = useState(false)
   const [sched, setSched] = useState<Record<string, Sched>>({})
   const [others, setOthers] = useState<OtherState[]>([])
@@ -157,6 +157,12 @@ export function FilingPanel({ filingId }: { filingId: string }) {
     if (error) return alert(error.message)
     load()
   }
+  // a federal ELF box that controls several departments: the next Enter in UltraTax unchecks that one box
+  const boxFix = async (flag: Flag, on: boolean) => {
+    const { error } = await supabase.rpc('request_box_fix', { p_flag: flag.id, p_on: on })
+    if (error) return alert(error.message)
+    load()
+  }
   // the state bank was typed into UltraTax by hand
   const stateBankEntered = async (flag: Flag) => {
     if (!flag.payment_line_id) return
@@ -181,7 +187,7 @@ export function FilingPanel({ filingId }: { filingId: string }) {
     const d = new Set<string>(['US'])
     for (const l of f!.payment_lines) d.add(UT_DEPT[l.department] ?? l.department)
     for (const st of f!.states_filed ?? []) if (['NY', 'NYC', 'NJ'].includes(st)) d.add(st)
-    setEntry({ banks: (data as { banks: Record<string, string> }).banks ?? {}, noEfw: (data as { no_efw?: string[] }).no_efw ?? [], efwOn: (data as { efw_on?: string[] }).efw_on ?? [], dates: (data as { dates?: string[] }).dates ?? [], picked: DEPTS.filter((x) => d.has(x)) })
+    setEntry({ banks: (data as { banks: Record<string, string> }).banks ?? {}, noEfw: (data as { no_efw?: string[] }).no_efw ?? [], efwOn: (data as { efw_on?: string[] }).efw_on ?? [], dates: (data as { dates?: string[] }).dates ?? [], boxes: (data as { boxes?: string[] }).boxes ?? [], picked: DEPTS.filter((x) => d.has(x)) })
   }
   const proceed = async () => {
     if (!entry) return
@@ -257,6 +263,14 @@ export function FilingPanel({ filingId }: { filingId: string }) {
                 <div className="mb-1.5 text-sm font-medium text-zinc-700">Turn on direct debit</div>
                 <ul className="divide-y divide-zinc-100 rounded-lg border border-zinc-200 text-sm">
                   {entry.efwOn.map((x) => <li key={x} className="px-3 py-2 text-zinc-700">{x}</li>)}
+                </ul>
+              </div>
+            )}
+            {entry.boxes.length > 0 && (
+              <div>
+                <div className="mb-1.5 text-sm font-medium text-zinc-700">Uncheck suppress box</div>
+                <ul className="divide-y divide-zinc-100 rounded-lg border border-zinc-200 text-sm">
+                  {entry.boxes.map((x) => <li key={x} className="px-3 py-2 text-zinc-700">{x}</li>)}
                 </ul>
               </div>
             )}
@@ -368,10 +382,14 @@ export function FilingPanel({ filingId }: { filingId: string }) {
                 const l = lineOf(x)
                 const sup = x.check_code === 'not_efw' ? (l?.efile_suppressed ? 'efile' : 'payment') : x.check_code === 'final_efw' ? 'payment' : null
                 const isDate = x.check_code === 'final_date'
+                // one flag for a federal ELF box that controls several departments; ELF 49 (required, not a suppress box) is fixed by hand
+                const isBox = x.check_code === 'efile_box'
+                const boxRequired = isBox && x.box === 'ELF:49'
                 const dateFixable = isDate && l?.method === 'efw' && !!l?.sent_payment_date && l.sent_payment_date >= new Date().toLocaleDateString('en-CA')
-                const pending = (!!sup && !!l?.efw_on_requested_at) || (isDate && !!l?.date_fix_requested_at)
+                const pending = (!!sup && !!l?.efw_on_requested_at) || (isDate && !!l?.date_fix_requested_at) || (isBox && !!f.box_fix_requests?.some((b) => b.box === x.box))
                 const hint = pending ? 'Will be fixed in UltraTax' : hints[x.check_code] ? hints[x.check_code]
-                  : sup ? 'Ask the preparer: approved, or fix in UT'
+                  : boxRequired ? 'Ask the preparer: approved, or mark it in UltraTax by hand'
+                  : sup || isBox ? 'Ask the preparer: approved, or fix in UT'
                     : fixHint(x.check_code, l)
                 return (
                   <li key={x.id} className="flex min-h-14 items-center gap-3 px-5 py-2">
@@ -382,9 +400,10 @@ export function FilingPanel({ filingId }: { filingId: string }) {
                         <div className="flex shrink-0 gap-2">
                           {x.check_code === 'state_bank' && <Button onClick={() => stateBankEntered(x)}>Entered</Button>}
                           {pending
-                            ? <Button onClick={() => (isDate ? dateFix(x, false) : turnOn(x, false))}>Undo</Button>
+                            ? <Button onClick={() => (isDate ? dateFix(x, false) : isBox ? boxFix(x, false) : turnOn(x, false))}>Undo</Button>
                             : <>
-                              {sup && <Button onClick={() => approveFlag(x)}>Preparer approved</Button>}
+                              {(sup || isBox) && <Button onClick={() => approveFlag(x)}>Preparer approved</Button>}
+                              {isBox && !boxRequired && <Button onClick={() => boxFix(x, true)}>Fix in UT</Button>}
                               {x.check_code === 'final_date' && <Button onClick={() => skipFlag(x)}>Skip</Button>}
                               {sup && <Button onClick={() => turnOn(x, true)}>Fix in UT</Button>}
                               {dateFixable && <Button onClick={() => dateFix(x, true)}>Fix in UT</Button>}

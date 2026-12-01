@@ -29,7 +29,7 @@ const fixHint = (code: string, l?: PaymentLine) =>
     : code === 'final_new' ? 'Fix: send update to client'
       // a date the client agreed to that has passed can't be put back
       : code === 'final_date' && l?.sent_payment_date && l.sent_payment_date < new Date().toLocaleDateString('en-CA') ? 'Fix: send update to client, or Skip'
-      : code === 'final_date' ? 'Fix: send update to client, change it back in UltraTax, or Skip'
+      : code === 'final_date' ? 'Fix: send update to client, Fix in UT (back to the agreed date), or Skip'
       : code === 'final_amount' ? 'Fix: send update to client, or change it back in UltraTax'
         : 'Fix in UltraTax by hand'
 const DEPT_NAME: Record<string, string> = { US: 'Federal (US)', NY: 'New York State', NYC: 'New York City', NJ: 'New Jersey' }
@@ -96,7 +96,7 @@ export function FilingPanel({ filingId }: { filingId: string }) {
   const [agentSeen, setAgentSeen] = useState<string | null>(null)
   const [showErr, setShowErr] = useState(false)
   const [emailing, setEmailing] = useState<false | 'email' | 'update'>(false)
-  const [entry, setEntry] = useState<null | { banks: Record<string, string>; noEfw: string[]; efwOn: string[]; picked: string[] }>(null)
+  const [entry, setEntry] = useState<null | { banks: Record<string, string>; noEfw: string[]; efwOn: string[]; dates: string[]; picked: string[] }>(null)
   const [busy, setBusy] = useState(false)
   const [sched, setSched] = useState<Record<string, Sched>>({})
   const [others, setOthers] = useState<OtherState[]>([])
@@ -151,6 +151,12 @@ export function FilingPanel({ filingId }: { filingId: string }) {
     if (error) return alert(error.message)
     load()
   }
+  // payment date differs: the next Enter in UltraTax sets it back to the date the client agreed to
+  const dateFix = async (flag: Flag, on: boolean) => {
+    const { error } = await supabase.rpc('request_date_fix', { p_flag: flag.id, p_on: on })
+    if (error) return alert(error.message)
+    load()
+  }
   // the state bank was typed into UltraTax by hand
   const stateBankEntered = async (flag: Flag) => {
     if (!flag.payment_line_id) return
@@ -175,7 +181,7 @@ export function FilingPanel({ filingId }: { filingId: string }) {
     const d = new Set<string>(['US'])
     for (const l of f!.payment_lines) d.add(UT_DEPT[l.department] ?? l.department)
     for (const st of f!.states_filed ?? []) if (['NY', 'NYC', 'NJ'].includes(st)) d.add(st)
-    setEntry({ banks: (data as { banks: Record<string, string> }).banks ?? {}, noEfw: (data as { no_efw?: string[] }).no_efw ?? [], efwOn: (data as { efw_on?: string[] }).efw_on ?? [], picked: DEPTS.filter((x) => d.has(x)) })
+    setEntry({ banks: (data as { banks: Record<string, string> }).banks ?? {}, noEfw: (data as { no_efw?: string[] }).no_efw ?? [], efwOn: (data as { efw_on?: string[] }).efw_on ?? [], dates: (data as { dates?: string[] }).dates ?? [], picked: DEPTS.filter((x) => d.has(x)) })
   }
   const proceed = async () => {
     if (!entry) return
@@ -251,6 +257,14 @@ export function FilingPanel({ filingId }: { filingId: string }) {
                 <div className="mb-1.5 text-sm font-medium text-zinc-700">Turn on direct debit</div>
                 <ul className="divide-y divide-zinc-100 rounded-lg border border-zinc-200 text-sm">
                   {entry.efwOn.map((x) => <li key={x} className="px-3 py-2 text-zinc-700">{x}</li>)}
+                </ul>
+              </div>
+            )}
+            {entry.dates.length > 0 && (
+              <div>
+                <div className="mb-1.5 text-sm font-medium text-zinc-700">Change payment date</div>
+                <ul className="divide-y divide-zinc-100 rounded-lg border border-zinc-200 text-sm">
+                  {entry.dates.map((x) => <li key={x} className="px-3 py-2 text-zinc-700">{x}</li>)}
                 </ul>
               </div>
             )}
@@ -350,14 +364,15 @@ export function FilingPanel({ filingId }: { filingId: string }) {
                 </li>
               )}
               {flags.map((x) => {
-                // suppressed in UltraTax: e-file (agent can't turn it on yet) or the payment (agent turns it on with Enter in UltraTax)
+                // Fix in UT: only what the admin marks goes to the agent at the next Enter in UltraTax (suppress box + withdrawal on, or the agreed date)
                 const l = lineOf(x)
                 const sup = x.check_code === 'not_efw' ? (l?.efile_suppressed ? 'efile' : 'payment') : x.check_code === 'final_efw' ? 'payment' : null
-                const pending = sup === 'payment' && !!l?.efw_on_requested_at
-                const hint = hints[x.check_code] ? hints[x.check_code] : pending ? 'Turned on at the next Enter in UltraTax'
-                  : sup === 'payment' ? 'Ask the preparer: approved, or fix in UT'
-                    : sup === 'efile' ? 'Ask the preparer: approved, or fix in UltraTax by hand'
-                      : fixHint(x.check_code, l)
+                const isDate = x.check_code === 'final_date'
+                const dateFixable = isDate && l?.method === 'efw' && !!l?.sent_payment_date && l.sent_payment_date >= new Date().toLocaleDateString('en-CA')
+                const pending = (!!sup && !!l?.efw_on_requested_at) || (isDate && !!l?.date_fix_requested_at)
+                const hint = pending ? 'Will be fixed in UltraTax' : hints[x.check_code] ? hints[x.check_code]
+                  : sup ? 'Ask the preparer: approved, or fix in UT'
+                    : fixHint(x.check_code, l)
                 return (
                   <li key={x.id} className="flex min-h-14 items-center gap-3 px-5 py-2">
                     {x.status !== 'open' || pending ? <Check className={`h-4 w-4 shrink-0 ${pending ? 'text-blue-600' : 'text-emerald-600'}`} /> : <AlertTriangle className="h-4 w-4 shrink-0 text-amber-500" />}
@@ -367,11 +382,12 @@ export function FilingPanel({ filingId }: { filingId: string }) {
                         <div className="flex shrink-0 gap-2">
                           {x.check_code === 'state_bank' && <Button onClick={() => stateBankEntered(x)}>Entered</Button>}
                           {pending
-                            ? <Button onClick={() => turnOn(x, false)}>Undo</Button>
+                            ? <Button onClick={() => (isDate ? dateFix(x, false) : turnOn(x, false))}>Undo</Button>
                             : <>
                               {sup && <Button onClick={() => approveFlag(x)}>Preparer approved</Button>}
                               {x.check_code === 'final_date' && <Button onClick={() => skipFlag(x)}>Skip</Button>}
-                              {sup === 'payment' && <Button onClick={() => turnOn(x, true)}>Fix in UT</Button>}
+                              {sup && <Button onClick={() => turnOn(x, true)}>Fix in UT</Button>}
+                              {dateFixable && <Button onClick={() => dateFix(x, true)}>Fix in UT</Button>}
                             </>}
                         </div>
                       )

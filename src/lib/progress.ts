@@ -19,12 +19,13 @@ export const staleEntry = (f: Pick<Filing, 'ultratax_entered_at' | 'status'>) =>
 export const changedLines = (f: Pick<Filing, 'email_sent_at' | 'payment_lines' | 'flags'>) =>
   !f.email_sent_at ? [] : f.payment_lines.filter((l) => l.sent_amount == null || Number(l.amount) !== Number(l.sent_amount)
     || (l.direction === 'due' && l.method === 'efw' && (l.payment_date ?? null) !== (l.sent_payment_date ?? null)
-        && !(f.flags ?? []).some((x) => x.payment_line_id === l.id && x.check_code === 'final_date' && x.status === 'approved'))
+        && !l.date_fix_requested_at && !(f.flags ?? []).some((x) => x.payment_line_id === l.id && x.check_code === 'final_date' && x.status === 'approved'))
     || (!!l.efw_on_requested_at && l.sent_method !== 'efw'))
 
 // a suppressed payment the admin marked "Turn on in UltraTax": its check is handled (the next Enter in UltraTax turns it on)
 export const turnOnPending = (f: Pick<Filing, 'payment_lines'>, x: { check_code: string; payment_line_id: string | null }) =>
-  ['not_efw', 'final_efw'].includes(x.check_code) && !!f.payment_lines.find((l) => l.id === x.payment_line_id)?.efw_on_requested_at
+  (['not_efw', 'final_efw'].includes(x.check_code) && !!f.payment_lines.find((l) => l.id === x.payment_line_id)?.efw_on_requested_at)
+  || (x.check_code === 'final_date' && !!f.payment_lines.find((l) => l.id === x.payment_line_id)?.date_fix_requested_at)
 
 // Status of a return and the next step, in a few words
 export function progress(f: Filing): Progress {

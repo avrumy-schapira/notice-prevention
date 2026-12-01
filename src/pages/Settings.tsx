@@ -173,7 +173,7 @@ function Users() {
 
 type Rule = {
   id?: number; return_types: string[]; stage: string; department: string; tax_type: string; owner: string | null; unit: number
-  calc_depts: string[]; amount_calc: string; refund_calc: string | null; efile_suppress: string[]; required: string[]; pay_suppress: string[]
+  calc_depts: string[]; amount_calc: string; amount_field: string | null; refund_calc: string | null; efile_suppress: string[]; required: string[]; pay_suppress: string[]
   date_field: string | null; blank_date_ok: boolean; method_field: string | null; method_efw: string[] | null; card_field: string | null
   superseded_field: string | null; bank_screens: string[]; sort: number
 }
@@ -187,6 +187,7 @@ const RULE_FIELDS: [keyof Rule, string, string, 'text' | 'list' | 'num' | 'bool'
   ['unit', 'Unit', 'UltraTax unit, usually 1', 'num'],
   ['calc_depts', 'UltraTax departments to read', 'e.g. US or NY, NYC', 'list'],
   ['amount_calc', 'Amount due field', 'UltraTax calc field', 'text'],
+  ['amount_field', 'Forced amount field', 'screen:field, wins over the calc if filled', 'text'],
   ['refund_calc', 'Refund field', 'blank if none', 'text'],
   ['efile_suppress', 'E-file suppressed if marked', 'screen:field, e.g. ELF:1', 'list'],
   ['required', 'Must be marked', 'screen:field', 'list'],
@@ -200,7 +201,7 @@ const RULE_FIELDS: [keyof Rule, string, string, 'text' | 'list' | 'num' | 'bool'
   ['bank_screens', 'Bank screens (first with a bank wins)', 'e.g. NYBank, Bank', 'list'],
   ['sort', 'Order', '', 'num'],
 ]
-const BLANK_RULE: Rule = { return_types: [], stage: 'return', department: 'IRS', tax_type: '', owner: null, unit: 1, calc_depts: [], amount_calc: '', refund_calc: null,
+const BLANK_RULE: Rule = { return_types: [], stage: 'return', department: 'IRS', tax_type: '', owner: null, unit: 1, calc_depts: [], amount_calc: '', amount_field: null, refund_calc: null,
   efile_suppress: [], required: [], pay_suppress: [], date_field: null, blank_date_ok: false, method_field: null, method_efw: null, card_field: null,
   superseded_field: null, bank_screens: [], sort: 0 }
 

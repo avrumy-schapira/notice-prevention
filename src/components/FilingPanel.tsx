@@ -12,7 +12,7 @@ import { EmailModal } from './EmailModal'
 import { Modal } from './Modal'
 import { OtherStates, type OtherState } from './OtherStates'
 
-type Flag = { id: string; payment_line_id: string | null; check_code: string; message: string; status: string; preparer_name: string | null; approved_at: string | null; box: string | null }
+type Flag = { id: string; payment_line_id: string | null; check_code: string; message: string; status: string; preparer_name: string | null; approved_at: string | null; box: string | null; box_dept: string | null; box_kind: string | null }
 type Change = { field: string; from?: string | null; to?: string | null }
 type Job = { id: number; kind: string; status: 'waiting' | 'running' | 'done' | 'error'; error: string | null; created_at: string; finished_at: string | null; result: { changed?: Change[]; skipped?: string[] } | null }
 type FBank = { id: string; department: string; screen: string | null; account_type: string | null; last4: string | null }
@@ -415,6 +415,7 @@ export function FilingPanel({ filingId }: { filingId: string }) {
                 const pending = (!!sup && !!l?.efw_on_requested_at) || (isDate && !!l?.date_fix_requested_at) || (isBox && !!f.box_fix_requests?.some((b) => b.box === x.box))
                 const hint = pending ? 'Will be fixed in UltraTax'
                   : agentCant ? 'Ask the preparer: approved, or fix in UltraTax by hand (the agent can’t change the CT-5 payment yet)'
+                  : isBox && x.box_kind === 'manual' ? 'Ask the preparer: approved, or fix in UltraTax by hand'
                   : sup || isBox ? 'Ask the preparer: approved, or Fix in UT'
                   : hints[x.check_code] ? hints[x.check_code]
                     : fixHint(x.check_code, l)
@@ -430,7 +431,7 @@ export function FilingPanel({ filingId }: { filingId: string }) {
                             ? <Button onClick={() => (isDate ? dateFix(x, false) : isBox ? boxFix(x, false) : turnOn(x, false))}>Undo</Button>
                             : <>
                               {(sup || isBox) && <Button onClick={() => approveFlag(x)}>Preparer approved</Button>}
-                              {isBox && <Button onClick={() => boxFix(x, true)}>Fix in UT</Button>}
+                              {isBox && x.box_kind !== 'manual' && <Button onClick={() => boxFix(x, true)}>Fix in UT</Button>}
                               {x.check_code === 'final_date' && <Button onClick={() => skipFlag(x)}>Skip</Button>}
                               {sup && !agentCant && <Button onClick={() => turnOn(x, true)}>Fix in UT</Button>}
                               {dateFixable && <Button onClick={() => dateFix(x, true)}>Fix in UT</Button>}

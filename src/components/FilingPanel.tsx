@@ -107,6 +107,7 @@ export function FilingPanel({ filingId }: { filingId: string }) {
   const [sched, setSched] = useState<Record<string, Sched>>({})
   const [others, setOthers] = useState<OtherState[]>([])
   const [hints, setHints] = useState<Record<string, string>>({})
+  const [lastEnter, setLastEnter] = useState<string | null>(null)
   useEffect(() => { supabase.from('check_settings').select('code, fix_hint').then(({ data }) => setHints(Object.fromEntries((data ?? []).filter((r) => r.fix_hint).map((r) => [r.code, r.fix_hint as string])))) }, [])
 
   const load = useCallback(async () => {
@@ -122,6 +123,8 @@ export function FilingPanel({ filingId }: { filingId: string }) {
       supabase.from('filing_banks').select('id, department, screen, account_type, last4').eq('filing_id', filingId).order('department'),
       supabase.rpc('agent_last_seen'),
     ])
+    const le = await supabase.from('agent_jobs').select('created_at').eq('filing_id', filingId).eq('kind', 'enter_ultratax').order('id', { ascending: false }).limit(1)
+    setLastEnter(((le.data as { created_at: string }[]) ?? [])[0]?.created_at ?? null)
     const os = await supabase.from('filing_other_states').select('state, status, gone_at').eq('filing_id', filingId).order('state')
     setOthers((os.data as OtherState[]) ?? [])
     const sc = await supabase.rpc('auto_email_schedule', { p_filing: filingId })
@@ -233,6 +236,14 @@ export function FilingPanel({ filingId }: { filingId: string }) {
   // open checks still waiting on someone (a payment marked "Turn on in UltraTax" is handled)
   const openBlocking = open.filter((x) => !turnOnPending(f, x))
   const lineOf = (x: Flag) => f.payment_lines.find((l) => l.id === x.payment_line_id)
+  // Fix in UT already sent with Enter in UltraTax: the check is gone (no Undo); if the next pull still shows it, it comes back open
+  const sentToUT = (x: Flag) => {
+    if (x.status !== 'open' || !lastEnter || !turnOnPending(f, x)) return false
+    const l = lineOf(x)
+    const t = x.check_code === 'efile_box' ? f.box_fix_requests?.find((b) => b.box === x.box)?.requested_at
+      : x.check_code === 'final_date' ? l?.date_fix_requested_at : l?.efw_on_requested_at
+    return !!t && new Date(t) < new Date(lastEnter)
+  }
   const filed = f.status === 'filed'
   const canAgent = !!f.entities.client_id && !f.entities.client_id.includes(' - ') && AGENT_TYPES.includes(f.entities.return_type ?? '')
   // after entering in UltraTax, the next pull is the final pull, but only once the client confirmed everything
@@ -380,7 +391,7 @@ export function FilingPanel({ filingId }: { filingId: string }) {
         </ol>
       </Card>
 
-      {(flags.length > 0 || stale) && (
+      {(flags.some((x) => !sentToUT(x)) || stale) && (
         <section>
           <SectionTitle>Checks {openBlocking.length + (stale ? 1 : 0) > 0 && <Badge tone="amber">{openBlocking.length + (stale ? 1 : 0)} open</Badge>}</SectionTitle>
           <Card>
@@ -391,7 +402,7 @@ export function FilingPanel({ filingId }: { filingId: string }) {
                   <div className="flex-1 text-sm">Entered in UltraTax on {date(f.ultratax_entered_at)} and not filed yet, so the date filed in UltraTax is old.<div className="mt-0.5 text-xs text-zinc-500">{hints.stale_entry ?? 'Fix: press Enter in UltraTax'}</div></div>
                 </li>
               )}
-              {flags.map((x) => {
+              {flags.filter((x) => !sentToUT(x)).map((x) => {
                 // Fix in UT: only what the admin marks goes to the agent at the next Enter in UltraTax (suppress box + withdrawal on, or the agreed date)
                 const l = lineOf(x)
                 const sup = x.check_code === 'not_efw' ? (l?.efile_suppressed ? 'efile' : 'payment') : x.check_code === 'final_efw' ? 'payment' : null

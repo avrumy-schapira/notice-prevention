@@ -19,7 +19,9 @@ type FBank = { id: string; department: string; screen: string | null; account_ty
 const AGENT_TYPES = ['1040', '1065', '1120', '1120-S', '1041']
 const UT_DEPT: Record<string, string> = { IRS: 'US', NYS: 'NY', NYC: 'NYC', NJ: 'NJ' }
 const DEPTS = ['US', 'NY', 'NYC', 'NJ']
-// checks the agent fixes with Enter in UltraTax (bank, electronic withdrawal off, date filed); the rest are fixed in UltraTax by hand
+// Wording: every suppress-box check (federal ELF 2 / 3 / 4, a state's own e-file or payment box) gets Preparer approved + Fix in UT.
+// 'Fix in UltraTax by hand' only for what the agent really can't do (1120 NY extension CT-5 payment, federal ELF 49 which isn't a suppress box).
+// checks the agent fixes with a plain Enter in UltraTax (bank, electronic withdrawal off, date filed)
 const AGENT_FIX = ['bank_mismatch', 'final_bank', 'final_still_efw']
 const fixHint = (code: string, l?: PaymentLine) =>
   AGENT_FIX.includes(code) ? 'Fix: press Enter in UltraTax'
@@ -27,11 +29,15 @@ const fixHint = (code: string, l?: PaymentLine) =>
     : code === 'new_state' ? 'Fix: Enter payment manually or Nothing due, under Payments'
     : code === 'state_gone' ? 'Fix: check with the preparer, then Remove it under Payments'
     : code === 'final_new' ? 'Fix: send update to client'
+    : code === 'date_past' ? 'Fix: change the payment date in UltraTax, or send update to client'
+    : code === 'diagnostic' ? 'Fix: clear this diagnostic in UltraTax, then pull again'
+    : code === 'final_gone' ? 'Fix: check with the preparer, then pull again'
+    : code === 'bank_changed' ? 'Fix: check the bank with the client or the preparer'
       // a date the client agreed to that has passed can't be put back
       : code === 'final_date' && l?.sent_payment_date && l.sent_payment_date < new Date().toLocaleDateString('en-CA') ? 'Fix: send update to client, or Skip'
       : code === 'final_date' ? 'Fix: send update to client, Fix in UT (back to the agreed date), or Skip'
       : code === 'final_amount' ? 'Fix: send update to client, or change it back in UltraTax'
-        : 'Fix in UltraTax by hand'
+        : 'Fix: check it in UltraTax, then pull again'
 const DEPT_NAME: Record<string, string> = { US: 'Federal (US)', NY: 'New York State', NYC: 'New York City', NJ: 'New Jersey' }
 const WARNING = 'UltraTax will come to the front for about 10–15 seconds to enter this. Please don’t touch the mouse or keyboard until it’s done.'
 const JOB_NAME: Record<string, string> = { pull: 'Pull', final_pull: 'Final pull', set_bank: 'Entering the new bank in UltraTax', set_date_filed: 'Setting the date filed in UltraTax', enter_ultratax: 'Entering in UltraTax' }
@@ -385,11 +391,15 @@ export function FilingPanel({ filingId }: { filingId: string }) {
                 // one flag for a federal ELF box that controls several departments; ELF 49 (required, not a suppress box) is fixed by hand
                 const isBox = x.check_code === 'efile_box'
                 const boxRequired = isBox && x.box === 'ELF:49'
+                // 1120 NY extension (CT-5): the agent can't change this payment yet
+                const agentCant = !!sup && l?.department === 'NYS' && l.tax_type.startsWith('CT-5') && f.stage === 'extension'
                 const dateFixable = isDate && l?.method === 'efw' && !!l?.sent_payment_date && l.sent_payment_date >= new Date().toLocaleDateString('en-CA')
                 const pending = (!!sup && !!l?.efw_on_requested_at) || (isDate && !!l?.date_fix_requested_at) || (isBox && !!f.box_fix_requests?.some((b) => b.box === x.box))
-                const hint = pending ? 'Will be fixed in UltraTax' : hints[x.check_code] ? hints[x.check_code]
-                  : boxRequired ? 'Ask the preparer: approved, or mark it in UltraTax by hand'
-                  : sup || isBox ? 'Ask the preparer: approved, or fix in UT'
+                const hint = pending ? 'Will be fixed in UltraTax'
+                  : agentCant ? 'Ask the preparer: approved, or fix in UltraTax by hand (the agent can’t change the CT-5 payment yet)'
+                  : boxRequired ? 'Ask the preparer: approved, or mark it in UltraTax by hand (the agent only unchecks boxes)'
+                  : sup || isBox ? 'Ask the preparer: approved, or Fix in UT'
+                  : hints[x.check_code] ? hints[x.check_code]
                     : fixHint(x.check_code, l)
                 return (
                   <li key={x.id} className="flex min-h-14 items-center gap-3 px-5 py-2">
@@ -405,7 +415,7 @@ export function FilingPanel({ filingId }: { filingId: string }) {
                               {(sup || isBox) && <Button onClick={() => approveFlag(x)}>Preparer approved</Button>}
                               {isBox && !boxRequired && <Button onClick={() => boxFix(x, true)}>Fix in UT</Button>}
                               {x.check_code === 'final_date' && <Button onClick={() => skipFlag(x)}>Skip</Button>}
-                              {sup && <Button onClick={() => turnOn(x, true)}>Fix in UT</Button>}
+                              {sup && !agentCant && <Button onClick={() => turnOn(x, true)}>Fix in UT</Button>}
                               {dateFixable && <Button onClick={() => dateFix(x, true)}>Fix in UT</Button>}
                             </>}
                         </div>

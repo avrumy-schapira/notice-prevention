@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { useParams } from 'react-router-dom'
-import { Check, Loader2 } from 'lucide-react'
+import { Check, FileSignature, Loader2 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 
 // Public page the client opens from the email. No login: the link token is the key.
@@ -8,8 +8,16 @@ type Line = {
   id: string; department: string; tax_type: string; owner?: string | null; direction: 'due' | 'refund'; amount: number; method: string | null
   last4: string | null; payment_date: string | null; response: string; new_method: string | null; new_last4: string | null; paid: string | null; locked?: boolean
 }
-type Data = { state: 'open' | 'used' | 'expired' | 'filed' | 'not_found'; purpose: 'review' | 'paid_check'; client: string; return_type: string | null; tax_year: number; stage: string; update?: boolean; lines: Line[] }
-type Answer = { action?: 'confirm' | 'modify'; method: 'efw' | 'credit_card' | 'check' | ''; routing: string; routing2: string; account: string; account2: string; account_type: 'checking' | 'savings' }
+type SavedBank = { id: string; last4: string; type: string }
+type Data = {
+  state: 'open' | 'used' | 'expired' | 'filed' | 'not_found'; purpose: 'review' | 'paid_check'; client: string; return_type: string | null
+  tax_year: number; stage: string; update?: boolean; lines: Line[]; banks?: SavedBank[]
+}
+type Answer = {
+  action?: 'confirm' | 'modify'; method: 'efw' | 'credit_card' | 'check' | ''
+  bank_id?: string; bank_last4?: string // a saved account picked by its last 4
+  routing: string; routing2: string; account: string; account2: string; account_type: 'checking' | 'savings'
+}
 
 const DEPT: Record<string, string> = { IRS: 'IRS (federal)', NYS: 'New York State', NYC: 'New York City', NJ: 'New Jersey' }
 const PAY_LINK: Record<string, string> = {
@@ -18,9 +26,9 @@ const PAY_LINK: Record<string, string> = {
 }
 const money = (n: number) => '$' + Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 const fmt = (d: string | null) => d ? new Date(d + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' }) : ''
+const short = (d: string) => new Date(d + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
 const METHOD: Record<string, string> = { efw: 'Direct debit', credit_card: 'Credit card', check: 'Check', voucher: 'Check' }
 const blank = (): Answer => ({ method: 'efw', routing: '', routing2: '', account: '', account2: '', account_type: 'checking' })
-const input = 'h-11 w-full rounded-lg border border-zinc-300 bg-white px-3 text-base tabular-nums focus:border-zinc-900 focus:outline-none focus:ring-1 focus:ring-zinc-900'
 
 function validRouting(r: string) {
   if (!/^\d{9}$/.test(r)) return false
@@ -28,10 +36,11 @@ function validRouting(r: string) {
   return (3 * (d[0] + d[3] + d[6]) + 7 * (d[1] + d[4] + d[7]) + (d[2] + d[5] + d[8])) % 10 === 0
 }
 function problem(a: Answer | undefined): string | null {
-  if (!a?.action) return 'Choose Confirm or Change'
-  if (a.action === 'confirm') return null
+  // nothing chosen = the payment stays as shown (confirmed)
+  if (!a?.action || a.action === 'confirm') return null
   if (!a.method) return 'Choose credit card or check'
   if (a.method !== 'efw') return null
+  if (a.bank_id) return null
   if (!validRouting(a.routing)) return 'Enter a valid 9-digit routing number'
   if (a.routing !== a.routing2) return 'The routing numbers don’t match'
   if (!/^\d{4,17}$/.test(a.account)) return 'Enter the account number (digits only)'
@@ -39,10 +48,10 @@ function problem(a: Answer | undefined): string | null {
   return null
 }
 
-const Shell = ({ children }: { children: ReactNode }) => (
+const Shell = ({ children, wide }: { children: ReactNode; wide?: boolean }) => (
   <div className="min-h-screen bg-zinc-50">
-    <header className="border-b border-zinc-200 bg-white"><div className="mx-auto flex h-16 max-w-2xl items-center px-5 text-[15px] font-semibold">Schapira CPA, P.C.</div></header>
-    <main className="mx-auto max-w-2xl px-5 py-8">{children}</main>
+    <header className="border-b border-zinc-200 bg-white"><div className={`mx-auto flex h-16 items-center px-5 text-[15px] font-semibold ${wide ? 'max-w-3xl' : 'max-w-2xl'}`}>Schapira CPA, P.C.</div></header>
+    <main className={`mx-auto px-5 py-8 ${wide ? 'max-w-3xl' : 'max-w-2xl'}`}>{children}</main>
   </div>
 )
 const Note = ({ title, children }: { title: string; children?: ReactNode }) => (
@@ -51,7 +60,6 @@ const Note = ({ title, children }: { title: string; children?: ReactNode }) => (
 const Choice = ({ on, onClick, children }: { on: boolean; onClick: () => void; children: ReactNode }) => (
   <button type="button" onClick={onClick} className={`h-11 flex-1 rounded-lg border text-sm font-medium ${on ? 'border-zinc-900 bg-zinc-900 text-white' : 'border-zinc-300 bg-white text-zinc-800 hover:bg-zinc-50'}`}>{children}</button>
 )
-
 export function ClientPage() {
   const { token } = useParams()
   const [d, setD] = useState<Data | null>(null)
@@ -61,14 +69,17 @@ export function ClientPage() {
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   const [done, setDone] = useState(false)
-  const [copied, setCopied] = useState<string | null>(null)
+  const [tab, setTab] = useState<1 | 2>(1)
+  const [editing, setEditing] = useState<string | null>(null)
+  const [otherAcct, setOtherAcct] = useState<string | null>(null) // row whose "different account" choice is open
 
-  useEffect(() => { supabase.rpc('portal_get', { p_token: token }).then(({ data, error }) => setD(error ? { state: 'not_found' } as Data : data as Data)) }, [token])
+  const load = () => supabase.rpc('portal_get', { p_token: token }).then(({ data, error }) => setD(error ? { state: 'not_found' } as Data : data as Data))
+  useEffect(() => { load() }, [token]) // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!d) return <Shell><div className="flex justify-center py-20 text-zinc-400"><Loader2 className="h-6 w-6 animate-spin" /></div></Shell>
   if (d.state === 'not_found') return <Note title="This link isn’t valid">Please check the link in your email, or call our office.</Note>
-  if (done) return <Note title="Thank you">{d.purpose === 'review' ? 'We received your answers. We’ll file using what you confirmed here.' : 'We received your answers.'} If anything changes, just reply to our email.</Note>
-  if (d.state === 'used') return <Note title="Thank you, we already have your answers">If something changed, please reply to our email or call our office.</Note>
+  if (d.purpose === 'paid_check' && done) return <Note title="Thank you">We received your answers. If anything changes, just reply to our email.</Note>
+  if (d.purpose === 'paid_check' && d.state === 'used') return <Note title="Thank you, we already have your answers">If something changed, please reply to our email or call our office.</Note>
   if (d.state === 'filed') return <Note title="This return was already filed">If something is wrong, please call our office.</Note>
   if (d.state === 'expired') return <Note title="This link has expired">Please call our office or reply to our email.</Note>
 
@@ -87,22 +98,6 @@ export function ClientPage() {
     const o = answered.find((x) => group(x) === group(l) && (x.response === 'modified' ? x.new_method === 'efw' : banked(x)))
     return o ? (o.response === 'modified' ? o.new_last4 : o.last4) : null
   }
-  const set = (id: string, p: Partial<Answer>) => {
-    setCopied(null)
-    const next = { ...ans, [id]: { ...(ans[id] ?? blank()), ...p } }
-    const a = next[id], line = d.lines.find((x) => x.id === id)
-    if (line && a.action === 'modify' && a.method === 'efw')
-      for (const o of lines) if (o.id !== id && group(o) === group(line) && banked(o)) next[o.id] = { ...a }
-    setAns(next)
-  }
-  // same new bank for every other payment / refund, so the client types it once
-  const applyToOthers = (id: string) => {
-    const a = ans[id]
-    const next = { ...ans }
-    for (const l of lines) if (l.id !== id && !fixedBank(l)) next[l.id] = { ...blank(), action: 'modify', method: 'efw', routing: a.routing, routing2: a.routing, account: a.account, account2: a.account, account_type: a.account_type }
-    setAns(next); setCopied(id)
-  }
-
   if (d.purpose === 'paid_check') {
     const all = d.lines.every((l) => paid[l.id] !== undefined)
     const submit = async () => {
@@ -132,98 +127,270 @@ export function ClientPage() {
     )
   }
 
-  const submit = async () => {
+  // ---- Review portal: Task 1 payments, Task 2 signatures, one panel ----
+  const paymentsDone = d.state === 'used' || done || !lines.length
+  const signDone = false // DocuSign is connected in a later step
+  const doneCount = (paymentsDone ? 1 : 0) + (signDone ? 1 : 0)
+  const bankOf = (l: Line) => fixedBank(l) ?? l.last4
+
+  // one row per tax authority: payments to the same place, same way, same day are shown together (NJ fee + NJ tax = one line)
+  type Row = { key: string; ids: string[]; l: Line; amount: number }
+  const combine = (ls: Line[]) => {
+    const rows: Row[] = []
+    for (const l of ls) {
+      const key = [l.department, l.owner ?? '', l.direction, l.method === 'efw' || l.direction === 'refund' ? 'bank' + (bankOf(l) ?? '') : 'self', l.payment_date ?? ''].join('|')
+      const r = rows.find((x) => x.key === key)
+      if (r) { r.ids.push(l.id); r.amount += Number(l.amount) } else rows.push({ key, ids: [l.id], l, amount: Number(l.amount) })
+    }
+    return rows
+  }
+  const ORDER = ['IRS', 'NYS', 'NYC', 'NJ']
+  const rank = (r: { l: Line }) => (ORDER.indexOf(r.l.department) + 1 || 9) * 10 + (r.l.direction === 'refund' ? 5 : 0)
+  const rows = combine(lines).sort((a, b) => rank(a) - rank(b))
+  const name = (l: Line) => (DEPT[l.department] ?? l.department).replace(' (federal)', '') + (l.owner ? (l.owner === 'T' ? ' (taxpayer)' : ' (spouse)') : '')
+
+  // what the client picked for a row: keep / a saved account / a new account / card / check
+  type Pick = 'keep' | 'new' | 'credit_card' | 'check' | `bank:${string}`
+  const pickOf = (r: Row): Pick => {
+    const a = ans[r.ids[0]]
+    if (!a || a.action !== 'modify') return 'keep'
+    if (a.method === 'efw') return a.bank_id ? `bank:${a.bank_id}` : 'new'
+    return a.method === 'credit_card' ? 'credit_card' : 'check'
+  }
+  const choose = (r: Row, p: Pick) => {
+    const base = ans[r.ids[0]] ?? blank()
+    const a: Answer = p === 'keep' ? { ...blank() }
+      : p === 'new' ? { ...base, action: 'modify', method: 'efw', bank_id: undefined, bank_last4: undefined }
+        : p.startsWith('bank:') ? { ...base, action: 'modify', method: 'efw', bank_id: p.slice(5), bank_last4: (d.banks ?? []).find((b) => b.id === p.slice(5))?.last4 }
+          : { ...base, action: 'modify', method: p as 'credit_card' | 'check', bank_id: undefined }
+    const next = { ...ans }
+    for (const id of r.ids) next[id] = { ...a }
+    // payments to the same state use one bank account: a new account on one applies to all of them
+    if (a.method === 'efw' && a.action === 'modify')
+      for (const o of lines) if (group(o) === group(r.l) && banked(o)) next[o.id] = { ...a }
+    if (p === 'keep') for (const id of r.ids) delete next[id]
+    setAns(next)
+  }
+  const typeIn = (r: Row, p: Partial<Answer>) => {
+    const a = { ...(ans[r.ids[0]] ?? blank()), ...p }
+    const next = { ...ans }
+    for (const o of lines) if (r.ids.includes(o.id) || (group(o) === group(r.l) && banked(o) && next[o.id]?.method === 'efw' && !next[o.id]?.bank_id)) next[o.id] = { ...a }
+    setAns(next)
+  }
+
+  const submit = async (all: 'confirm' | 'answers') => {
     setTried(true)
-    if (lines.some((l) => problem(ans[l.id]))) return
+    if (all === 'answers' && lines.some((l) => problem(ans[l.id]))) return
     setBusy(true); setErr(null)
     const answers = lines.map((l) => {
-      const a = ans[l.id]
-      return a.action === 'confirm' ? { id: l.id, action: 'confirm' }
-        : { id: l.id, action: 'modify', method: a.method, ...(a.method === 'efw' ? { routing: a.routing, account: a.account, account_type: a.account_type } : {}) }
+      const a = all === 'confirm' ? undefined : ans[l.id]
+      return !a || a.action !== 'modify' ? { id: l.id, action: 'confirm' }
+        : a.method === 'efw' && a.bank_id ? { id: l.id, action: 'modify', method: 'efw', bank_id: a.bank_id }
+          : { id: l.id, action: 'modify', method: a.method, ...(a.method === 'efw' ? { routing: a.routing, account: a.account, account_type: a.account_type } : {}) }
     })
     const { error } = await supabase.rpc('portal_submit', { p_token: token, p_answers: answers })
-    setBusy(false); if (error) setErr(error.message); else setDone(true)
+    setBusy(false)
+    if (error) return setErr(error.message)
+    setDone(true); setEditing(null); setTab(2); load()
   }
-  const bad = lines.filter((l) => problem(ans[l.id])).length
+  const bad = rows.filter((r) => problem(ans[r.ids[0]])).length
+
+  // how a payment is paid, in a few words (after a change: the new way)
+  const howNow = (r: Row) => {
+    const l = r.l
+    if (l.direction === 'refund') return l.last4 ? `Refund to ••${l.last4}` : 'Refund by check'
+    return l.method === 'efw' ? `Account ••${bankOf(l) ?? '—'}` : 'You pay it'
+  }
+  const howNew = (r: Row) => {
+    const a = ans[r.ids[0]]; const p = pickOf(r)
+    if (p === 'credit_card') return 'Credit card'
+    if (p === 'check') return 'Check'
+    const last4 = a?.bank_last4 ?? (a?.account && a.account.length >= 4 ? a.account.slice(-4) : null)
+    return `${r.l.direction === 'refund' ? 'Refund to ' : 'Account '}${last4 ? '••' + last4 : '(new)'}`
+  }
+  const small = 'h-11 w-full rounded-lg border border-zinc-300 bg-white px-3 text-[15px] tabular-nums focus:border-zinc-900 focus:outline-none focus:ring-1 focus:ring-zinc-900'
+
+  // the change panel under one payment: tap an option and it's done (a new account asks for the numbers)
+  const editor = (r: Row) => {
+    const l = r.l; const refund = l.direction === 'refund'; const p = pickOf(r); const a = ans[r.ids[0]] ?? blank()
+    const fixed = fixedBank(l)
+    const saved = fixed ? [] : (d.banks ?? []).filter((b) => b.last4 !== bankOf(l))
+    const opt = (value: Pick, label: string, close = true) => (
+      <button key={value} type="button" onClick={() => { choose(r, value); setOtherAcct(null); if (close) setEditing(null) }}
+        className={`inline-flex h-10 items-center gap-2.5 rounded-lg border px-4 text-[15px] ${p === value ? 'border-zinc-900 bg-white font-medium' : 'border-zinc-200 bg-white hover:border-zinc-400'}`}>
+        <span className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full border ${p === value ? 'border-zinc-900' : 'border-zinc-300'}`}>{p === value && <span className="h-2 w-2 rounded-full bg-zinc-900" />}</span>
+        {label}
+      </button>
+    )
+    const newOk = p === 'new' && !problem(a)
+    const on = !fixed && (p === 'new' || p.startsWith('bank:') || otherAcct === r.key)
+    const pill = (sel: boolean, label: string, click: () => void) => (
+      <button key={label} type="button" onClick={click}
+        className={`inline-flex h-10 items-center gap-2.5 rounded-lg border px-4 text-[15px] ${sel ? 'border-zinc-900 bg-white font-medium' : 'border-zinc-200 bg-white hover:border-zinc-400'}`}>
+        <span className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full border ${sel ? 'border-zinc-900' : 'border-zinc-300'}`}>{sel && <span className="h-2 w-2 rounded-full bg-zinc-900" />}</span>
+        {label}
+      </button>
+    )
+    return (
+      <div className="space-y-3 rounded-xl bg-zinc-50 p-3">
+        <div className="flex flex-wrap gap-2">
+          {!fixed && pill(on, refund ? 'Refund to a different account' : 'Use a different account', () => { setOtherAcct(r.key); if (!saved.length) choose(r, 'new') })}
+          {!refund && opt('credit_card', 'Credit card')}
+          {!refund && opt('check', 'Check')}
+        </div>
+        {on && (
+          <div className={`grid gap-2 ${p === 'new' ? 'max-w-2xl sm:grid-cols-2' : 'max-w-sm'}`}>
+            {saved.length > 0 && (
+              <select className={small} value={p.startsWith('bank:') ? p.slice(5) : p === 'new' ? 'new' : ''}
+                onChange={(e) => { const v = e.target.value; if (v === 'new') choose(r, 'new'); else if (v) { choose(r, `bank:${v}`); setOtherAcct(null); setEditing(null) } }}>
+                <option value="" disabled>Choose an account</option>
+                {saved.map((b) => <option key={b.id} value={b.id}>Account ••{b.last4}{b.type === 'savings' ? ' (savings)' : ''}</option>)}
+                <option value="new">+ Add a new account</option>
+              </select>
+            )}
+            {p === 'new' && (
+              <>
+                {saved.length > 0 && <div className="hidden sm:block" />}
+                <input className={small} placeholder="Routing number" inputMode="numeric" autoComplete="off" maxLength={9} value={a.routing} onChange={(e) => typeIn(r, { routing: e.target.value.replace(/\D/g, ''), routing2: e.target.value.replace(/\D/g, '') })} />
+                <div className="flex gap-2">
+                  {(['checking', 'savings'] as const).map((t) => (
+                    <button key={t} type="button" onClick={() => typeIn(r, { account_type: t })} className={`h-11 flex-1 rounded-lg border text-sm capitalize ${a.account_type === t ? 'border-zinc-900 bg-zinc-900 text-white' : 'border-zinc-300 bg-white'}`}>{t}</button>
+                  ))}
+                </div>
+                <input className={small} placeholder="Account number" inputMode="numeric" autoComplete="off" maxLength={17} value={a.account} onChange={(e) => typeIn(r, { account: e.target.value.replace(/\D/g, '') })} />
+                <input className={small} placeholder="Account number again" inputMode="numeric" autoComplete="off" maxLength={17} value={a.account2} onPaste={(e) => e.preventDefault()} onChange={(e) => typeIn(r, { account2: e.target.value.replace(/\D/g, '') })} />
+                {(a.routing.length === 9 || a.account2.length > 0) && problem(a) && <p className="text-sm text-red-600 sm:col-span-2">{problem(a)}</p>}
+                <button type="button" disabled={!newOk} onClick={() => { setOtherAcct(null); setEditing(null) }} className="h-11 w-full rounded-lg bg-zinc-900 text-[15px] font-medium text-white disabled:opacity-30">Save account</button>
+              </>
+            )}
+          </div>
+        )}
+        {fixed && !refund && <p className="text-xs text-zinc-500">{GROUP_NAME[group(l).split('|')[0]] ?? l.department} uses the account you already gave us (••{fixed}).</p>}
+        {p.startsWith('bank:') && groupSize(l) > 1 && <p className="text-xs text-zinc-500">All {GROUP_NAME[group(l).split('|')[0]] ?? l.department} payments use this account.</p>}
+      </div>
+    )
+  }
+
+  // one payment: name · date · how · amount · Change  (on a phone: name and how on the left, amount and date on the right)
+  const row = (r: Row) => {
+    const l = r.l; const p = pickOf(r); const open = editing === r.key
+    const date = l.payment_date ? (l.method === 'efw' || l.direction === 'refund' ? short(l.payment_date) : `by ${short(l.payment_date)}`) : ''
+    const how = p === 'keep' ? <span className="text-zinc-500">{howNow(r)}</span>
+      : <span><span className="font-medium text-blue-700">{howNew(r)}</span> <button type="button" onClick={() => choose(r, 'keep')} className="ml-1 text-xs text-zinc-500 underline">undo</button></span>
+    const err1 = tried && p !== 'keep' ? problem(ans[r.ids[0]]) : null
+    return (
+      <div key={r.key} className="py-3">
+        <div className="flex items-center gap-4">
+          <div className="min-w-0 flex-1 sm:grid sm:grid-cols-[1.3fr_1fr_1.6fr] sm:items-center sm:gap-4">
+            <div className="text-[15px] text-zinc-900">{name(l)}</div>
+            <div className="hidden text-sm text-zinc-500 sm:block">{date}</div>
+            <div className="text-sm">{how}</div>
+          </div>
+          <div className="shrink-0 text-right">
+            <div className={`text-[15px] font-semibold tabular-nums ${l.direction === 'refund' ? 'text-emerald-700' : 'text-zinc-900'}`}>{money(r.amount)}</div>
+            <div className="text-sm text-zinc-500 sm:hidden">{date}</div>
+          </div>
+          {!(l.direction === 'refund' && fixedBank(l)) && (
+            <button type="button" onClick={() => { setEditing(open ? null : r.key); setOtherAcct(null) }} className="h-9 w-[72px] shrink-0 rounded-lg border border-zinc-300 text-sm font-medium text-zinc-800 hover:bg-zinc-50">{open ? 'Close' : 'Change'}</button>
+          )}
+        </div>
+        {err1 && !open && <p className="mt-1 text-sm text-red-600">{err1}</p>}
+        {open && <div className="mt-3">{editor(r)}</div>}
+      </div>
+    )
+  }
 
   return (
-    <Shell>
-      <h1 className="text-2xl font-semibold">{d.update ? 'Please review this update' : 'Please review your tax payments'}</h1>
-      <p className="mt-2 text-zinc-600">{d.client} · {what}</p>
-      <p className="mt-4 text-zinc-700">{d.update ? `This ${lines.length === 1 ? 'payment was' : 'payments were'} added or changed since our email. Please confirm, or tell us what to change.` : 'For each one, confirm it, or tell us what to change. We file only after you answer.'}</p>
-      <div className="mt-6 space-y-4">
-        {lines.map((l) => {
-          const a = ans[l.id]; const p = tried ? problem(a) : null; const refund = l.direction === 'refund'
-          return (
-            <div key={l.id} className={`rounded-xl border bg-white p-5 ${p ? 'border-red-300' : 'border-zinc-200'}`}>
-              <div className="flex items-baseline justify-between gap-4">
-                <div><div className="text-xs font-medium uppercase tracking-wide text-zinc-500">{refund ? 'Refund' : 'Payment'}</div><div className="font-semibold">{DEPT[l.department] ?? l.department}</div><div className="text-sm text-zinc-500">{l.tax_type}</div></div>
-                <div className={`text-lg font-semibold tabular-nums ${refund ? 'text-emerald-700' : ''}`}>{money(l.amount)}</div>
-              </div>
-              <div className="mt-3 rounded-lg bg-zinc-50 px-4 py-3 text-sm text-zinc-700">
-                {refund ? (l.last4 ? <>Deposited to account ending <b>{l.last4}</b></> : 'Mailed as a paper check')
-                  : l.method === 'efw' ? <>Taken by direct debit from account ending <b>{fixedBank(l) ?? l.last4 ?? '—'}</b>{l.payment_date ? <> on <b>{fmt(l.payment_date)}</b></> : ' when the return is filed'}</>
-                    : <>{METHOD[l.method ?? ''] ?? 'Check'}: you pay this yourself{l.payment_date ? <> by <b>{fmt(l.payment_date)}</b></> : ''} at <a className="underline" href={PAY_LINK[l.department]} target="_blank" rel="noreferrer">{PAY_LINK[l.department]?.replace('https://', '')}</a></>}
-              </div>
-              <div className="mt-4 flex gap-2">
-                <Choice on={a?.action === 'confirm'} onClick={() => set(l.id, { action: 'confirm' })}><span className="inline-flex items-center gap-1.5"><Check className="h-4 w-4" />Confirm</span></Choice>
-                {!(refund && fixedBank(l)) && <Choice on={a?.action === 'modify'} onClick={() => set(l.id, fixedBank(l) ? { action: 'modify', method: a?.method === 'efw' || !a ? '' : a.method } : { action: 'modify' })}>Change</Choice>}
-              </div>
-              {a?.action === 'modify' && (
-                <div className="mt-4 space-y-4 border-t border-zinc-100 pt-4">
-                  {!refund && (
-                    <div>
-                      <div className="mb-2 text-sm font-medium">How do you want to pay?</div>
-                      <div className="flex gap-2">
-                        {!fixedBank(l) && <Choice on={a.method === 'efw'} onClick={() => set(l.id, { method: 'efw' })}>Different bank account</Choice>}
-                        <Choice on={a.method === 'credit_card'} onClick={() => set(l.id, { method: 'credit_card' })}>Credit card</Choice>
-                        <Choice on={a.method === 'check'} onClick={() => set(l.id, { method: 'check' })}>Check</Choice>
-                      </div>
-                      {fixedBank(l) && <p className="mt-2 text-sm text-zinc-500">{GROUP_NAME[group(l).split('|')[0]] ?? l.department} payments are paid from one bank, so this one uses the account you already gave us (ending {fixedBank(l)}).</p>}
-                    </div>
-                  )}
-                  {(refund || a.method === 'efw') ? (
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                      <div className="sm:col-span-2 text-sm font-medium">{refund ? 'Deposit the refund to this account' : 'Take the payment from this account'}</div>
-                      <label className="text-sm"><span className="mb-1 block text-zinc-600">Routing number</span><input className={input} inputMode="numeric" autoComplete="off" maxLength={9} value={a.routing} onChange={(e) => set(l.id, { routing: e.target.value.replace(/\D/g, '') })} /></label>
-                      <label className="text-sm"><span className="mb-1 block text-zinc-600">Routing number again</span><input className={input} inputMode="numeric" autoComplete="off" maxLength={9} value={a.routing2} onPaste={(e) => e.preventDefault()} onChange={(e) => set(l.id, { routing2: e.target.value.replace(/\D/g, '') })} /></label>
-                      <label className="text-sm"><span className="mb-1 block text-zinc-600">Account number</span><input className={input} inputMode="numeric" autoComplete="off" maxLength={17} value={a.account} onChange={(e) => set(l.id, { account: e.target.value.replace(/\D/g, '') })} /></label>
-                      <label className="text-sm"><span className="mb-1 block text-zinc-600">Account number again</span><input className={input} inputMode="numeric" autoComplete="off" maxLength={17} value={a.account2} onPaste={(e) => e.preventDefault()} onChange={(e) => set(l.id, { account2: e.target.value.replace(/\D/g, '') })} /></label>
-                      {groupSize(l) > 1 && <p className="sm:col-span-2 text-sm text-zinc-500">{GROUP_NAME[group(l).split('|')[0]] ?? l.department} payments are paid from one bank, so this bank is used for all of them.</p>}
-                      <div className="sm:col-span-2 flex gap-2"><Choice on={a.account_type === 'checking'} onClick={() => set(l.id, { account_type: 'checking' })}>Checking</Choice><Choice on={a.account_type === 'savings'} onClick={() => set(l.id, { account_type: 'savings' })}>Savings</Choice></div>
-                      {lines.length > 1 && !problem(a) && (
-                        copied === l.id
-                          ? <p className="sm:col-span-2 flex items-center gap-1.5 text-sm text-emerald-700"><Check className="h-4 w-4" />Used for the other {lines.length - 1 === 1 ? 'payment' : `${lines.length - 1} payments`} too</p>
-                          : <button type="button" onClick={() => applyToOthers(l.id)} className="sm:col-span-2 h-11 rounded-lg border border-dashed border-zinc-400 text-sm font-medium text-zinc-800 hover:bg-zinc-50">Use this bank for the other {lines.length - 1 === 1 ? 'payment' : `${lines.length - 1} payments`} too</button>
-                      )}
-                    </div>
-                  ) : (
-                    <p className="text-sm text-zinc-700">You will pay this yourself{l.payment_date ? <> by <b>{fmt(l.payment_date)}</b></> : ''} at <a className="underline" href={PAY_LINK[l.department]} target="_blank" rel="noreferrer">{PAY_LINK[l.department]}</a>. We won’t take it from your bank.</p>
-                  )}
-                </div>
-              )}
-              {p && <p className="mt-3 text-sm text-red-600">{p}</p>}
-            </div>
-          )
-        })}
-      </div>
-      {answered.length > 0 && (
-        <div className="mt-8">
-          <div className="mb-2 text-sm font-medium text-zinc-500">Already answered</div>
-          <div className="divide-y divide-zinc-100 rounded-xl border border-zinc-200 bg-white">
-            {answered.map((l) => (
-              <div key={l.id} className="flex items-center justify-between gap-4 px-5 py-3 text-sm">
-                <div><span className="font-medium">{DEPT[l.department] ?? l.department}</span> <span className="text-zinc-500">{l.tax_type}</span></div>
-                <div className="flex items-center gap-3"><span className="tabular-nums">{money(l.amount)}</span><span className="inline-flex items-center gap-1 text-emerald-700"><Check className="h-4 w-4" />{l.response === 'modified' ? 'Changed' : 'Confirmed'}</span></div>
-              </div>
-            ))}
-          </div>
+    <Shell wide>
+      <h1 className="text-xl font-semibold">{d.client}</h1>
+      <p className="text-sm text-zinc-500">{what}</p>
+
+      {/* slim tabs */}
+      <div className="mt-6 flex items-end justify-between border-b border-zinc-200">
+        <div className="flex gap-6">
+          {([[1, 'Payments', paymentsDone], [2, 'Signatures', signDone]] as const).map(([n, label, ok]) => (
+            <button key={n} type="button" onClick={() => setTab(n)}
+              className={`-mb-px flex items-center gap-2 border-b-2 pb-2.5 text-sm font-medium ${tab === n ? 'border-zinc-900 text-zinc-900' : 'border-transparent text-zinc-500 hover:text-zinc-800'}`}>
+              <span className={`flex h-5 w-5 items-center justify-center rounded-full text-[11px] ${ok ? 'bg-emerald-600 text-white' : tab === n ? 'bg-zinc-900 text-white' : 'bg-zinc-200 text-zinc-600'}`}>{ok ? <Check className="h-3 w-3" /> : n}</span>
+              {label}
+            </button>
+          ))}
         </div>
-      )}
-      {err && <p className="mt-4 text-sm text-red-600">{err}</p>}
-      {tried && bad > 0 && <p className="mt-4 text-sm text-red-600">Please finish the {bad === 1 ? 'item' : `${bad} items`} marked in red.</p>}
-      <button onClick={submit} disabled={busy} className="mt-6 h-12 w-full rounded-lg bg-zinc-900 text-base font-semibold text-white hover:bg-zinc-800 disabled:opacity-50">{busy ? 'Sending…' : 'Send answers'}</button>
-      <p className="mt-3 text-center text-xs text-zinc-500">Your bank numbers are sent securely and stored encrypted.</p>
+        <span className="pb-2.5 text-xs text-zinc-500">{doneCount} of 2 done</span>
+      </div>
+
+      {/* one panel for both tabs: same size, so switching never moves the page */}
+      <div className="mt-4 flex h-[calc(100vh-15rem)] min-h-[460px] flex-col overflow-hidden rounded-xl border border-zinc-200 bg-white sm:h-[560px]">
+        {tab === 1 ? (
+          !lines.length && !answered.length ? (
+            <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
+              <Check className="h-6 w-6 text-emerald-600" />
+              <h2 className="mt-3 font-semibold">No payments are due</h2>
+              <p className="mt-1 text-sm text-zinc-600">Nothing to check here.</p>
+              <button onClick={() => setTab(2)} className="mt-5 h-11 rounded-lg bg-zinc-900 px-6 text-sm font-semibold text-white">Continue to signatures</button>
+            </div>
+          ) : paymentsDone ? (
+            <>
+              <div className="flex-1 overflow-y-auto px-6 py-5">
+                <div className="flex items-center gap-2 font-semibold text-emerald-700"><Check className="h-5 w-5" />Thank you, your payments are confirmed.</div>
+                <div className="mt-3 divide-y divide-zinc-100">
+                  {combine(d.lines).map((r) => (
+                    <div key={r.key} className="flex items-center gap-4 py-3">
+                      <div className="min-w-0 flex-1 sm:grid sm:grid-cols-[1.3fr_1fr_1.6fr] sm:items-center sm:gap-4">
+                        <div className="text-[15px]">{name(r.l)}</div>
+                        <div className="hidden text-sm text-zinc-500 sm:block">{r.l.payment_date ? short(r.l.payment_date) : ''}</div>
+                        <div className="text-sm text-zinc-500">{answerText(r.l)}</div>
+                      </div>
+                      <div className="shrink-0 text-[15px] font-semibold tabular-nums">{money(r.amount)}</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+              <div className="border-t border-zinc-200 p-4"><button onClick={() => setTab(2)} className="h-12 w-full rounded-lg bg-zinc-900 text-[15px] font-semibold text-white hover:bg-zinc-800">Continue to signatures</button></div>
+            </>
+          ) : (
+            <>
+              <div className="flex-1 overflow-y-auto px-6 py-5">
+                <h2 className="text-lg font-semibold">Please check your tax payments</h2>
+                <p className="mt-1 text-sm text-zinc-500">If something should be different, press Change.</p>
+                <div className="mt-3 divide-y divide-zinc-100">{rows.map((r) => row(r))}</div>
+                {answered.length > 0 && (
+                  <div className="mt-5">
+                    <div className="text-sm text-zinc-500">Already confirmed</div>
+                    <div className="divide-y divide-zinc-100">
+                      {combine(answered).map((r) => (
+                        <div key={r.key} className="flex items-center justify-between gap-4 py-3">
+                          <span className="text-[15px]">{name(r.l)}</span>
+                          <span className="flex items-center gap-2 text-[15px] font-semibold tabular-nums">{money(r.amount)}<Check className="h-4 w-4 text-emerald-600" /></span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+              <div className="border-t border-zinc-200 p-4">
+                {err && <p className="mb-2 text-sm text-red-600">{err}</p>}
+                {tried && bad > 0 && <p className="mb-2 text-sm text-red-600">Please finish the new account details above.</p>}
+                <button onClick={() => submit('answers')} disabled={busy} className="h-12 w-full rounded-lg bg-zinc-900 text-[15px] font-semibold text-white hover:bg-zinc-800 disabled:opacity-50">{busy ? 'Saving…' : 'Confirm & Continue to Signatures'}</button>
+              </div>
+            </>
+          )
+        ) : (
+          <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
+            <FileSignature className="h-6 w-6 text-zinc-500" />
+            <h2 className="mt-3 font-semibold">Documents to sign</h2>
+            <p className="mt-1 max-w-sm text-sm text-zinc-600">Your authorization forms will be here. When you start, you’ll be taken from one signature to the next.</p>
+            <button disabled className="mt-5 h-11 rounded-lg bg-zinc-900 px-6 text-sm font-semibold text-white opacity-40">Start Signing</button>
+            <p className="mt-2 text-xs text-zinc-400">Not available yet</p>
+          </div>
+        )}
+      </div>
     </Shell>
   )
+
+  function answerText(l: Line) {
+    return l.response === 'modified'
+      ? l.new_method === 'efw' ? `From account ending ${l.new_last4}` : `You pay by ${(METHOD[l.new_method ?? ''] ?? '').toLowerCase()}`
+      : 'Confirmed'
+  }
 }

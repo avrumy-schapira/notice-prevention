@@ -69,7 +69,7 @@ const paymentStatus = (l: PaymentLine) =>
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
 const ACTION: Record<string, string> = {
-  email_sent: 'Review email sent', turn_on_requested: 'Fix in UT requested', check_skipped: 'Check skipped', turn_on_cancelled: 'Fix in UT undone', update_sent: 'Update sent to client', reminder_sent: 'Reminder sent', payment_check_sent: '“Did it go through” email sent',
+  email_sent: 'Review email sent', turn_on_requested: 'Fix in UT requested', test_restarted: 'Test restarted', check_skipped: 'Check skipped', turn_on_cancelled: 'Fix in UT undone', update_sent: 'Update sent to client', reminder_sent: 'Reminder sent', payment_check_sent: '“Did it go through” email sent',
   client_answered: 'Client answered', client_paid_answer: 'Client answered: paid or not', auto_email_skipped: 'Automatic email skipped',
   auto_email_failed: 'Automatic email failed', pull_done: 'Pull done', final_pull_done: 'Final pull done', pull_failed: 'Pull failed',
   pull_requested: 'Pull requested', checks_failed: 'Checks could not run', final_pull_requested: 'Final pull requested', marked_filed: 'Marked as filed',
@@ -169,6 +169,13 @@ export function FilingPanel({ filingId }: { filingId: string }) {
   // a federal ELF box that controls several departments: the next Enter in UltraTax unchecks that one box
   const boxFix = async (flag: Flag, on: boolean) => {
     const { error } = await supabase.rpc('request_box_fix', { p_flag: flag.id, p_on: on })
+    if (error) return alert(error.message)
+    load()
+  }
+  // test clients only (TEST1065, TEST1041 …): back to Not started on the site; UltraTax is not touched
+  const restartTest = async () => {
+    if (!confirm('Restart this test? Everything on the site for this return is cleared (pulls, checks, emails, client answers, activity). UltraTax is not changed.')) return
+    const { error } = await supabase.rpc('reset_test_filing', { p_filing: filingId })
     if (error) return alert(error.message)
     load()
   }
@@ -518,7 +525,7 @@ export function FilingPanel({ filingId }: { filingId: string }) {
       )}
 
       <section>
-        <SectionTitle>Activity</SectionTitle>
+        <SectionTitle right={isAdmin && /^TEST[0-9A-Z]+$/.test(f.entities.client_id ?? '') ? <Button disabled={!!active} onClick={restartTest}>Restart test</Button> : undefined}>Activity</SectionTitle>
         <Card>
           {!log.length ? <Empty title="No activity yet" /> : (
             <Table cols={[['When', '170px'], ['What'], ['Who', '160px']]}>

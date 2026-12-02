@@ -10,7 +10,7 @@ type Line = {
 }
 type SavedBank = { id: string; last4: string; type: string }
 type Data = {
-  state: 'open' | 'used' | 'expired' | 'filed' | 'not_found'; purpose: 'review' | 'paid_check'; client: string; return_type: string | null
+  state: 'open' | 'used' | 'expired' | 'cancelled' | 'filed' | 'not_found'; purpose: 'review' | 'paid_check'; client: string; return_type: string | null
   tax_year: number; stage: string; update?: boolean; lines: Line[]; banks?: SavedBank[]
 }
 type Answer = {
@@ -81,6 +81,7 @@ export function ClientPage() {
   if (d.purpose === 'paid_check' && done) return <Note title="Thank you">We received your answers. If anything changes, just reply to our email.</Note>
   if (d.purpose === 'paid_check' && d.state === 'used') return <Note title="Thank you, we already have your answers">If something changed, please reply to our email or call our office.</Note>
   if (d.state === 'filed') return <Note title="This return was already filed">If something is wrong, please call our office.</Note>
+  if (d.state === 'cancelled') return <Note title="This link is no longer active">Please call our office or reply to our email.</Note>
   if (d.state === 'expired') return <Note title="This link has expired">Please call our office or reply to our email.</Note>
 
   // update link: only the new / changed payments are open; the ones already answered are shown, not asked again

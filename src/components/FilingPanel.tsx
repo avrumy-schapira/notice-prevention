@@ -11,6 +11,7 @@ import { BankReveal } from './BankReveal'
 import { EmailModal } from './EmailModal'
 import { Modal } from './Modal'
 import { OtherStates, type OtherState } from './OtherStates'
+import { ClientLink } from './ClientLink'
 
 type Flag = { id: string; payment_line_id: string | null; check_code: string; message: string; status: string; preparer_name: string | null; approved_at: string | null; box: string | null; box_dept: string | null; box_kind: string | null }
 type Change = { field: string; from?: string | null; to?: string | null }
@@ -69,7 +70,7 @@ const paymentStatus = (l: PaymentLine) =>
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
 const ACTION: Record<string, string> = {
-  email_sent: 'Review email sent', turn_on_requested: 'Fix in UT requested', test_restarted: 'Test restarted', check_skipped: 'Check skipped', turn_on_cancelled: 'Fix in UT undone', update_sent: 'Update sent to client', reminder_sent: 'Reminder sent', payment_check_sent: '“Did it go through” email sent',
+  email_sent: 'Review email sent', link_resent: 'Client link sent again', link_renewed: 'Client link renewed and sent', link_cancelled: 'Client link cancelled', turn_on_requested: 'Fix in UT requested', test_restarted: 'Test restarted', check_skipped: 'Check skipped', turn_on_cancelled: 'Fix in UT undone', update_sent: 'Update sent to client', reminder_sent: 'Reminder sent', payment_check_sent: '“Did it go through” email sent',
   client_answered: 'Client answered', client_paid_answer: 'Client answered: paid or not', auto_email_skipped: 'Automatic email skipped',
   auto_email_failed: 'Automatic email failed', pull_done: 'Pull done', final_pull_done: 'Final pull done', pull_failed: 'Pull failed',
   pull_requested: 'Pull requested', checks_failed: 'Checks could not run', final_pull_requested: 'Final pull requested', marked_filed: 'Marked as filed',
@@ -523,6 +524,8 @@ export function FilingPanel({ filingId }: { filingId: string }) {
           </Card>
         </section>
       )}
+
+      <ClientLink filingId={filingId} filed={filed} isAdmin={isAdmin} refreshKey={log} onChanged={load} />
 
       <section>
         <SectionTitle right={isAdmin && /^TEST[0-9A-Z]+$/.test(f.entities.client_id ?? '') ? <Button disabled={!!active} onClick={restartTest}>Restart test</Button> : undefined}>Activity</SectionTitle>

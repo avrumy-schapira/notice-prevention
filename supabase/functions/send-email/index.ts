@@ -273,6 +273,33 @@ Deno.serve(async (req) => {
 
   try {
     const body = await req.json()
+    // Resend / Renew a client link: the same link again, as a reply in the same thread, to the same people.
+    // Renew also opens it again (expired or cancelled) for 30 more days.
+    if (body.kind === 'resend') {
+      const { data: l } = await db.from('client_links').select('token, filing_id, purpose, expires_at, used_at, cancelled_at, test').eq('token', body.token).eq('filing_id', body.filing_id).single()
+      if (!l) return json({ error: 'Link not found.' }, 404)
+      const { data: lf } = await db.from('filings').select('id, status, entity_id').eq('id', l.filing_id).single()
+      if (!lf) return json({ error: 'Filing not found' }, 404)
+      if (lf.status === 'filed') return json({ error: 'This return was already filed.' }, 400)
+      if (l.used_at) return json({ error: 'The client already answered this link.' }, 400)
+      const renew = !!body.renew
+      if (!renew && (l.cancelled_at || new Date(l.expires_at) <= new Date())) return json({ error: 'This link is not open. Use Renew.' }, 400)
+      const { data: pe } = await db.from('email_log').select('subject, sent_to, thread_id, gmail_id, message_id').eq('link_token', l.token).order('sent_at', { ascending: true }).limit(1)
+      const first = (pe ?? [])[0] as { subject: string; sent_to: string[]; thread_id: string | null; gmail_id: string | null; message_id: string | null } | undefined
+      if (!first) return json({ error: 'No email was sent with this link.' }, 400)
+      const until = renew ? new Date(Date.now() + 30 * 864e5).toISOString() : l.expires_at as string
+      const untilTxt = new Date(until).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'America/New_York' })
+      const href = `${SITE}/c/${l.token}`
+      const label = l.purpose === 'paid_check' ? 'Confirm payments' : 'Review your payments'
+      const html = shellCard(P('Here is your link again.') + buttonCard(href, label) + `<p style="margin:0;color:#71717a;font-size:13px;">This link works until ${untilTxt}.</p>`)
+      const text = `Here is your link again.\n\n${label}: ${href}\n\nThis link works until ${untilTxt}.`
+      const subject = 'Re: ' + first.subject.replace(/^(Re: )+/, '')
+      const s = await gmailSend(db, l.purpose === 'paid_check' ? 'auto' : 'review', first.sent_to, subject, html, text, [], { threadId: first.thread_id ?? first.gmail_id, inReplyTo: first.message_id })
+      if (renew) await db.from('client_links').update({ expires_at: until, cancelled_at: null, cancelled_by: null }).eq('token', l.token)
+      await db.from('email_log').insert({ filing_id: lf.id, kind: renew ? 'link_renewed' : 'link_resent', sent_to: first.sent_to, subject, sender: s.sender, sent_by: u.user.id, gmail_id: s.gmailId, thread_id: s.threadId, message_id: s.messageId, link_token: l.token, test: l.test })
+      await db.from('activity_log').insert({ filing_id: lf.id, entity_id: lf.entity_id, actor: u.user.id, action: renew ? 'link_renewed' : 'link_resent', details: { to: first.sent_to.join(', '), until: untilTxt, test: l.test } })
+      return json({ ok: true, to: first.sent_to, until })
+    }
     const kind = body.kind as 'review' | 'reminder' | 'paid_check' | 'update'
     const client_ = kind === 'review' || kind === 'update'
     // Reminder and "did it go through" go out automatically; by hand only as a test

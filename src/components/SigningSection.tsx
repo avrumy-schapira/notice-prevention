@@ -16,13 +16,15 @@ async function callDs(body: object) {
   }
   return data
 }
-// the template whose name is closest to the file name (words in common, digits count double)
+// the template whose form numbers match the file name (8879, 2848, 579, 204...); years and common words don't count.
+// No form number in common: nothing is picked, you pick it.
 const words = (s: string) => s.toLowerCase().replace(/\.pdf$/, '').split(/[^a-z0-9]+/).filter(Boolean)
+const formNo = (w: string) => /\d/.test(w) && !/^(19|20)\d\d$/.test(w)
 function closest(file: string, tpls: Tpl[]): Tpl | null {
-  const fw = new Set(words(file))
+  const fw = new Set(words(file).filter(formNo))
   let best: Tpl | null = null, score = 0
   for (const t of tpls) {
-    const sc = words(t.name).reduce((n, w) => n + (fw.has(w) ? (/\d/.test(w) ? 2 : 1) : 0), 0)
+    const sc = words(t.name).filter(formNo).reduce((n, w) => n + (fw.has(w) ? 1 : 0), 0)
     if (sc > score) { score = sc; best = t }
   }
   return best
@@ -38,6 +40,8 @@ export function SigningSection({ filingId, signStatus, signedAt, signError, canE
   const [err, setErr] = useState<string | null>(null)
   const [tpls, setTpls] = useState<Tpl[] | null>(null)
   const [tplErr, setTplErr] = useState<string | null>(null)
+  // per template: the client role and how many signature boxes it has (null = none)
+  const [roles, setRoles] = useState<Record<string, { roleName: string; boxes: number } | null>>({})
 
   const load = useCallback(async () => {
     const { data } = await supabase.from('filing_documents').select('id, kind, name, path, size, created_at, ds_template_id, ds_template_name').eq('filing_id', filingId).order('created_at')
@@ -57,6 +61,10 @@ export function SigningSection({ filingId, signStatus, signedAt, signError, canE
       if (t) setTpl(d, t.id)
     }
   }, [docs, tpls]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    for (const d of docs) if (d.ds_template_id && !(d.ds_template_id in roles))
+      callDs({ action: 'check_template', template_id: d.ds_template_id }).then((r) => setRoles((x) => ({ ...x, [d.ds_template_id!]: r.role }))).catch(() => {})
+  }, [docs]) // eslint-disable-line react-hooks/exhaustive-deps
   const setTpl = async (d: Doc, id: string) => {
     const t = tpls?.find((x) => x.id === id) ?? null
     const up = await supabase.from('filing_documents').update({ ds_template_id: t?.id ?? null, ds_template_name: t?.name ?? null }).eq('id', d.id)
@@ -133,6 +141,9 @@ export function SigningSection({ filingId, signStatus, signedAt, signError, canE
                     {tpls.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
                   </select>
                 ) : <span className="text-xs text-zinc-500">{d.ds_template_name ?? 'No template'}</span>)}
+                {d.ds_template_id && d.ds_template_id in roles && (roles[d.ds_template_id]
+                  ? <span className="text-xs text-zinc-500">{roles[d.ds_template_id]!.boxes} signature box{roles[d.ds_template_id]!.boxes > 1 ? 'es' : ''}</span>
+                  : <span className="text-xs font-medium text-red-600">No signature box in this template</span>)}
                 <span className="text-xs text-zinc-400">{date(d.created_at)}</span>
                 {canEdit && <button type="button" onClick={() => remove(d)} className="text-xs text-zinc-500 hover:text-zinc-900">Remove</button>}
               </div>

@@ -472,7 +472,7 @@ export function ClientPage() {
                   ))}
                 </div>
                 <button onClick={startSigning} disabled={signing || !docs.some((x) => x.kind === 'authorization')} className="mt-5 h-11 rounded-lg bg-zinc-900 px-6 text-sm font-semibold text-white hover:bg-zinc-800 disabled:opacity-40">{signing ? 'Opening…' : 'Start Signing'}</button>
-                {signMsg ? <p className="mt-2 max-w-sm text-xs text-red-600">{signMsg}</p> : <p className="mt-2 text-xs text-zinc-400">Opens DocuSign, then brings you back here</p>}
+                {signMsg ? <p className="mt-2 max-w-sm text-xs text-red-600">{signMsg}</p> : null}
               </>
             )}
           </div>

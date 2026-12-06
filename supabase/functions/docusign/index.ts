@@ -68,6 +68,16 @@ async function api(path: string, init: RequestInit = {}) {
   return b
 }
 
+// the template's client role: the signer role that has signature boxes (first in signing order)
+type Role = { roleName: string; boxes: number }
+async function templateRole(templateId: string): Promise<Role | null> {
+  const r = await api(`/templates/${templateId}/recipients?include_tabs=true`)
+  const roles = ((r.signers ?? []) as { roleName?: string; routingOrder?: string; tabs?: { signHereTabs?: unknown[] } }[])
+    .map((x) => ({ roleName: x.roleName ?? '', order: Number(x.routingOrder ?? 1), boxes: x.tabs?.signHereTabs?.length ?? 0 }))
+    .filter((x) => x.roleName && x.boxes > 0).sort((a, b) => a.order - b.order)
+  return roles[0] ? { roleName: roles[0].roleName, boxes: roles[0].boxes } : null
+}
+
 // ---------- status ----------
 async function refresh(db: DB, filingId: string) {
   const { data: f } = await db.from('filings').select('id, entity_id, ds_envelope_id, sign_status').eq('id', filingId).single()
@@ -115,10 +125,13 @@ async function start(db: DB, token: string) {
       const bytes = new Uint8Array(await file.arrayBuffer())
       let bin = ''; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
       n++
+      // the signature boxes come from the template's client role; a template without them can't be signed
+      const role = await templateRole(d.ds_template_id)
+      if (!role) throw new Error(`DocuSign template for ${d.name} has no signature box for the client.`)
       const doc = { documentId: String(n), name: d.name.replace(/\.pdf$/i, ''), fileExtension: 'pdf', documentBase64: btoa(bin) }
       // an authorization form uses its template (the signature boxes); return pages are just to read
       composite.push(d.kind === 'authorization'
-        ? { compositeTemplateId: String(n), serverTemplates: [{ sequence: '1', templateId: d.ds_template_id }], inlineTemplates: [{ sequence: '2', recipients: { signers: [signer] } }], document: doc }
+        ? { compositeTemplateId: String(n), serverTemplates: [{ sequence: '1', templateId: d.ds_template_id }], inlineTemplates: [{ sequence: '2', recipients: { signers: [{ ...signer, roleName: role.roleName }] } }], document: doc }
         : { compositeTemplateId: String(n), inlineTemplates: [{ sequence: '1', recipients: { signers: [signer] }, documents: [doc] }] })
     }
     const e = await api('/envelopes', {
@@ -194,6 +207,7 @@ Deno.serve(async (req) => {
       const r = await api('/templates?count=200&order_by=name')
       return json({ templates: (r.envelopeTemplates ?? []).map((t: { templateId: string; name: string }) => ({ id: t.templateId, name: t.name })) })
     }
+    if (body.action === 'check_template') return json({ role: await templateRole(body.template_id) })
     if (body.action === 'status') return json({ status: await refresh(db, body.filing_id) })
     return json({ error: 'Unknown action' }, 400)
   } catch (e) {

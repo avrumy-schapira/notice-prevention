@@ -119,7 +119,10 @@ async function refresh(db: DB, filingId: string) {
   const { data: f } = await db.from('filings').select('id, entity_id, ds_envelope_id, sign_status').eq('id', filingId).single()
   if (!f?.ds_envelope_id) return f?.sign_status ?? 'not_sent'
   const e = await api(`/envelopes/${f.ds_envelope_id}`)
-  const st = e.status === 'completed' ? 'signed' : e.status === 'declined' ? 'declined' : e.status === 'voided' ? 'voided' : 'sent'
+  // the client's part is done when every client signer (taxpayer, spouse) signed; the firm's own signer (e.g. the CPA) may still be pending
+  const mine = await signersOf(f.ds_envelope_id)
+  const clientDone = mine.length > 0 && mine.every((x) => x.status === 'completed')
+  const st = e.status === 'declined' ? 'declined' : e.status === 'voided' ? 'voided' : e.status === 'completed' || clientDone ? 'signed' : 'sent'
   if (st !== f.sign_status) {
     await db.from('filings').update({ sign_status: st, signed_at: st === 'signed' ? (e.completedDateTime ?? new Date().toISOString()) : null, sign_error: null }).eq('id', f.id)
     await db.from('activity_log').insert({ filing_id: f.id, entity_id: f.entity_id, action: st === 'signed' ? 'client_signed' : st === 'declined' ? 'client_declined_signing' : st === 'voided' ? 'signing_voided' : 'signing_sent', details: {} })
@@ -127,8 +130,25 @@ async function refresh(db: DB, filingId: string) {
   return st
 }
 
+// "KLEIN, SHIMON & YIDES" -> ["Shimon Klein", "Yides Klein"]; anything else -> [name]
+const cap = (w: string) => w.toLowerCase().replace(/(^|[\s'-])\p{L}/gu, (c) => c.toUpperCase())
+function people(name: string): string[] {
+  const m = name.match(/^\s*([^,]+),\s*([^&]+?)\s*&\s*(.+?)\s*$/)
+  if (m) return [`${cap(m[2])} ${cap(m[1])}`, `${cap(m[3])} ${cap(m[1])}`]
+  const one = name.match(/^\s*([^,&]+),\s*([^,&]+?)\s*$/)
+  return one ? [`${cap(one[2])} ${cap(one[1])}`] : [name]
+}
+// the client's signers on an envelope (embedded = clientUserId), in signing order
+type Who = { recipientId: string; clientUserId: string; name: string; status: string; order: number }
+async function signersOf(envelopeId: string): Promise<Who[]> {
+  const rs = await api(`/envelopes/${envelopeId}/recipients`)
+  return ((rs.signers ?? []) as { recipientId: string; clientUserId?: string; name?: string; status?: string; routingOrder?: string }[])
+    .filter((x) => x.clientUserId).map((x) => ({ recipientId: x.recipientId, clientUserId: x.clientUserId!, name: x.name ?? '', status: x.status ?? '', order: Number(x.routingOrder ?? 1) }))
+    .sort((a, b) => a.order - b.order || Number(a.recipientId) - Number(b.recipientId))
+}
+
 // ---------- the envelope ----------
-async function start(db: DB, token: string) {
+async function start(db: DB, token: string, who?: string) {
   const { data: l } = await db.from('client_links').select('token, filing_id, purpose, expires_at, cancelled_at, test').eq('token', token).single()
   if (!l || l.purpose !== 'review') throw new Error('This link isn’t valid.')
   if (l.cancelled_at) throw new Error('This link is no longer active. Please call our office.')
@@ -144,14 +164,12 @@ async function start(db: DB, token: string) {
   const email = ((em ?? [])[0]?.sent_to ?? [])[0]
   if (!email) throw new Error('We couldn’t find who signs. Please call our office.')
   const { data: rc } = await db.from('email_recipients').select('name').eq('entity_id', f.entity_id).eq('email', email).maybeSingle()
-  const name = rc?.name || client
+  // a joint return ("KLEIN, SHIMON & YIDES"): taxpayer and spouse; otherwise one signer
+  const ppl = people(client)
+  const names = ppl.length > 1 ? ppl : [rc?.name || ppl[0]]
 
   let envelopeId = f.sign_status === 'sent' ? f.ds_envelope_id : null
-  let recipientId = '1'
-  if (envelopeId) {
-    const rs = await api(`/envelopes/${envelopeId}/recipients`)
-    recipientId = ((rs.signers ?? []) as { recipientId: string; clientUserId?: string }[]).find((x) => x.clientUserId === '1')?.recipientId ?? '1'
-  } else {
+  if (!envelopeId) {
     const { docs } = await loadDocs(db, f.id)
     if (!docs.length) throw new Error('Your documents aren’t ready yet. We’ll email you when they are.')
     // 1. a draft with the forms, 2. DocuSign matches them to the firm's templates, 3. the templates put the signature boxes,
@@ -165,6 +183,7 @@ async function start(db: DB, token: string) {
           url: `${FN}?hook=1`, loggingEnabled: 'true', requireAcknowledgment: 'true', includeDocuments: 'false',
           eventData: { version: 'restv2.1', format: 'json' },
           envelopeEvents: [{ envelopeEventStatusCode: 'completed' }, { envelopeEventStatusCode: 'declined' }, { envelopeEventStatusCode: 'voided' }],
+          recipientEvents: [{ recipientEventStatusCode: 'Completed' }, { recipientEventStatusCode: 'Declined' }],
         },
       }),
     })
@@ -180,12 +199,14 @@ async function start(db: DB, token: string) {
       type R = { recipientId: string; routingOrder?: string; email?: string; tabs?: { signHereTabs?: unknown[] } }
       const signers = ((rs.signers ?? []) as R[]).filter((x) => (x.tabs?.signHereTabs?.length ?? 0) > 0).sort((a, b) => Number(a.routingOrder ?? 1) - Number(b.routingOrder ?? 1))
       if (!signers.length) throw new Error('DocuSign: the matched template has no signature box for the client.')
-      recipientId = signers[0].recipientId
-      await api(`/envelopes/${id}/recipients`, { method: 'PUT', body: JSON.stringify({ signers: [{ recipientId, email, name, clientUserId: '1' }] }) })
+      // every signer role with signature boxes is a client signer (taxpayer, spouse), same email, each signs in turn
+      const mine = signers.slice(0, Math.max(1, Math.min(signers.length, names.length > 1 ? names.length : 1)))
+      await api(`/envelopes/${id}/recipients`, { method: 'PUT', body: JSON.stringify({ signers: mine.map((x, i) => ({ recipientId: x.recipientId, email, name: names[i] ?? names[0], clientUserId: String(i + 1) })) }) })
+      const keep = new Set(mine.map((x) => x.recipientId))
       // other empty roles from the templates (no email) are removed
       const rest: Record<string, { recipientId: string }[]> = {}
       for (const [k, v] of Object.entries(rs)) if (Array.isArray(v)) {
-        const empty = (v as R[]).filter((x) => x.recipientId && x.recipientId !== recipientId && !x.email).map((x) => ({ recipientId: x.recipientId }))
+        const empty = (v as R[]).filter((x) => x.recipientId && !keep.has(x.recipientId) && !x.email).map((x) => ({ recipientId: x.recipientId }))
         if (empty.length) rest[k] = empty
       }
       if (Object.keys(rest).length) await api(`/envelopes/${id}/recipients`, { method: 'DELETE', body: JSON.stringify(rest) })
@@ -195,9 +216,13 @@ async function start(db: DB, token: string) {
     await db.from('filings').update({ ds_envelope_id: envelopeId, sign_status: 'sent', sign_sent_at: new Date().toISOString(), sign_error: null }).eq('id', f.id)
     await db.from('activity_log').insert({ filing_id: f.id, entity_id: f.entity_id, action: 'signing_sent', details: { to: email, test: l.test } })
   }
-  // signing on DocuSign's page, then back to the portal
+  // the next one to sign (or the one asked for, if not signed yet)
+  const list = await signersOf(envelopeId!)
+  const open = list.filter((x) => x.status !== 'completed')
+  const s = open.find((x) => x.clientUserId === who) ?? open[0]
+  if (!s) throw new Error('Everything is already signed. Thank you.')
   const v = await api(`/envelopes/${envelopeId}/views/recipient`, {
-    method: 'POST', body: JSON.stringify({ authenticationMethod: 'none', email, userName: name, clientUserId: '1', recipientId, returnUrl: `${SITE}/c/${token}?signed=1`,
+    method: 'POST', body: JSON.stringify({ authenticationMethod: 'none', email, userName: s.name, clientUserId: s.clientUserId, recipientId: s.recipientId, returnUrl: `${SITE}/c/${token}?signed=1`,
       // focused view: signing inside the portal page
       frameAncestors: [SITE, 'https://apps.docusign.com'], messageOrigins: ['https://apps.docusign.com'] }),
   })
@@ -225,10 +250,17 @@ Deno.serve(async (req) => {
   try {
     const body = await req.json()
     // client portal
+    if (body.action === 'signers') {
+      const { data: l } = await db.from('client_links').select('filing_id').eq('token', String(body.token)).maybeSingle()
+      if (!l) return json({ error: 'Link not found' }, 404)
+      const { data: f } = await db.from('filings').select('ds_envelope_id, sign_status').eq('id', l.filing_id).single()
+      if (!f?.ds_envelope_id || f.sign_status === 'not_sent') return json({ signers: [] })
+      return json({ signers: (await signersOf(f.ds_envelope_id)).map((x) => ({ id: x.clientUserId, name: x.name, signed: x.status === 'completed' })), status: await refresh(db, l.filing_id) })
+    }
     if (body.action === 'start' || body.action === 'returned') {
       if (typeof body.token !== 'string') return json({ error: 'Missing link' }, 400)
       if (body.action === 'start') {
-        try { return json({ url: await start(db, body.token), ik: IK }) } catch (e) {
+        try { return json({ url: await start(db, body.token, body.who), ik: IK }) } catch (e) {
           const msg = String((e as Error).message)
           // a DocuSign failure shows on the filing as a DocuSign problem
           if (msg.startsWith('DocuSign')) {
@@ -251,6 +283,16 @@ Deno.serve(async (req) => {
     if (body.action === 'templates') {
       const r = await api('/templates?count=200&order_by=name')
       return json({ templates: (r.envelopeTemplates ?? []).map((t: { templateId: string; name: string }) => ({ id: t.templateId, name: t.name })) })
+    }
+    if (body.action === 'inspect') {
+      const { data: f } = await db.from('filings').select('ds_envelope_id').eq('id', body.filing_id).single()
+      if (!f?.ds_envelope_id) return json({ envelope: null })
+      const e = await api(`/envelopes/${f.ds_envelope_id}`)
+      const rs = await api(`/envelopes/${f.ds_envelope_id}/recipients?include_tabs=true`)
+      const out: unknown[] = []
+      for (const [k, v] of Object.entries(rs)) if (Array.isArray(v)) for (const x of v as Record<string, unknown>[])
+        out.push({ type: k, role: x.roleName, name: x.name, hasEmail: !!x.email, embedded: !!x.clientUserId, status: x.status, order: x.routingOrder, signBoxes: ((x.tabs as Record<string, unknown[]>)?.signHereTabs ?? []).length })
+      return json({ status: e.status, recipients: out })
     }
     if (body.action === 'match') return json({ matches: await preview(db, body.filing_id) })
     if (body.action === 'status') return json({ status: await refresh(db, body.filing_id) })

@@ -89,11 +89,15 @@ export function ClientPage() {
   }
   // focused view: DocuSign's signing inside this page (DocuSign JS); if it can't load, DocuSign's own page
   const [focused, setFocused] = useState(false)
+  // who signs: from DocuSign once the envelope exists; before that from the name ("KLEIN, SHIMON & YIDES" = two)
+  const [signers, setSigners] = useState<{ id: string; name: string; signed: boolean }[]>([])
+  const loadSigners = () => callDs({ action: 'signers', token }).then((r) => { setSigners(r.signers ?? []); if (r.status === 'signed') load() }).catch(() => {})
+  useEffect(() => { if (tab === 2 && d && 'sign_status' in d && d.sign_status === 'sent') loadSigners() }, [tab, d && 'sign_status' in d ? d.sign_status : null]) // eslint-disable-line react-hooks/exhaustive-deps
   const afterSigning = (ev?: string) => {
     setFocused(false); setSigning(false)
     if (ev === 'decline') setSignMsg('You declined to sign. If this was a mistake, please call our office.')
     else if (ev && ev !== 'signing_complete' && ev !== 'viewing_complete') setSignMsg('Signing wasn’t finished. You can start again when you’re ready.')
-    callDs({ action: 'returned', token }).catch(() => {}).finally(() => load())
+    callDs({ action: 'returned', token }).catch(() => {}).finally(() => { load(); loadSigners() })
   }
   const loadDsJs = () => new Promise<void>((ok, bad) => {
     const w = window as unknown as { DocuSign?: unknown }
@@ -102,10 +106,10 @@ export function ClientPage() {
     sc.onload = () => ok(); sc.onerror = () => bad(new Error('DocuSign JS did not load'))
     document.head.appendChild(sc)
   })
-  const startSigning = async () => {
+  const startSigning = async (who?: string) => {
     setSigning(true); setSignMsg(null)
     let r: { url: string; ik: string }
-    try { r = await callDs({ action: 'start', token }) } catch (e) { setSignMsg((e as Error).message); setSigning(false); return }
+    try { r = await callDs({ action: 'start', token, who }) } catch (e) { setSignMsg((e as Error).message); setSigning(false); return }
     try {
       await loadDsJs()
       type Signing = { on: (ev: string, fn: (e: { type?: string; sessionEndType?: string }) => void) => void; mount: (sel: string) => void }
@@ -191,6 +195,12 @@ export function ClientPage() {
   const paymentsDone = d.state === 'used' || done || !lines.length
   // only the forms to sign (the return itself goes by email)
   const docs = (d.docs ?? []).filter((x) => x.kind === 'authorization')
+  const cap = (w: string) => w.toLowerCase().replace(/(^|[\s'-])\p{L}/gu, (c) => c.toUpperCase())
+  const joint = d.client.match(/^\s*([^,]+),\s*([^&]+?)\s*&\s*(.+?)\s*$/)
+  const people = signers.length ? signers
+    : joint ? [{ id: '1', name: `${cap(joint[2])} ${cap(joint[1])}`, signed: false }, { id: '2', name: `${cap(joint[3])} ${cap(joint[1])}`, signed: false }]
+    : [{ id: '1', name: d.client, signed: false }]
+  const next = people.find((p) => !p.signed)
   // an extension has nothing to sign
   const nothingToSign = d.stage !== 'return' && !docs.length
   const signDone = d.sign_status === 'signed' || nothingToSign
@@ -471,7 +481,20 @@ export function ClientPage() {
                     </div>
                   ))}
                 </div>
-                <button onClick={startSigning} disabled={signing || !docs.some((x) => x.kind === 'authorization')} className="mt-5 h-11 rounded-lg bg-zinc-900 px-6 text-sm font-semibold text-white hover:bg-zinc-800 disabled:opacity-40">{signing ? 'Opening…' : 'Start Signing'}</button>
+                {people.length > 1 && (
+                  <div className="mt-4 w-full max-w-sm space-y-1 text-left text-sm">
+                    {people.map((p) => (
+                      <div key={p.id} className="flex items-center gap-2">
+                        <span className={`flex h-4 w-4 items-center justify-center rounded-full ${p.signed ? 'bg-emerald-600 text-white' : 'border border-zinc-300'}`}>{p.signed && <Check className="h-3 w-3" />}</span>
+                        <span className={p.signed ? 'text-zinc-500' : 'text-zinc-800'}>{p.name}</span>
+                        {p.signed && <span className="text-xs text-zinc-500">signed</span>}
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <button onClick={() => startSigning(next?.id)} disabled={signing || !next} className="mt-5 h-11 rounded-lg bg-zinc-900 px-6 text-sm font-semibold text-white hover:bg-zinc-800 disabled:opacity-40">
+                  {signing ? 'Opening…' : people.length > 1 && next ? `Start signing for ${next.name.split(' ')[0]}` : 'Start Signing'}
+                </button>
                 {signMsg ? <p className="mt-2 max-w-sm text-xs text-red-600">{signMsg}</p> : null}
               </>
             )}

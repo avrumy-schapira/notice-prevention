@@ -69,7 +69,7 @@ async function api(path: string, init: RequestInit = {}) {
 }
 
 // ---------- template matching (DocuSign compares the uploaded pages with the account's templates) ----------
-const MIN_MATCH = 80
+const MIN_MATCH = 95
 type Doc64 = { documentId: string; name: string; fileExtension: string; documentBase64: string }
 type Match = { documentId: string; templateId: string; name: string; pct: number; start: number; end: number }
 async function loadDocs(db: DB, filingId: string): Promise<{ docs: Doc64[]; ids: string[] }> {
@@ -97,6 +97,19 @@ async function matches(envelopeId: string): Promise<Match[]> {
   for (const t of all) if (!picked.some((p) => p.documentId === t.documentId && !(t.end < p.start || t.start > p.end))) picked.push(t)
   return picked
 }
+// every page of every document covered by a match?
+async function coverage(envelopeId: string, m: Match[]) {
+  const d = await api(`/envelopes/${envelopeId}/documents`)
+  const pages: Record<string, number> = {}
+  for (const x of (d.envelopeDocuments ?? []) as { documentId: string; pages?: unknown[] }[]) if (x.documentId !== 'certificate') pages[x.documentId] = (x.pages ?? []).length
+  const out: Record<string, { pages: number; covered: number }> = {}
+  for (const [id, n] of Object.entries(pages)) {
+    const set = new Set<number>()
+    for (const x of m.filter((y) => y.documentId === id)) for (let p = x.start; p <= x.end; p++) set.add(p)
+    out[id] = { pages: n, covered: [...set].filter((p) => p >= 1 && p <= n).length }
+  }
+  return out
+}
 const recycle = (id: string) => api('/folders/recyclebin', { method: 'PUT', body: JSON.stringify({ envelopeIds: [id] }) }).catch(() => {})
 
 // firm side, after an upload: which templates DocuSign matches (a draft envelope, deleted right after); saved on the documents
@@ -106,9 +119,15 @@ async function preview(db: DB, filingId: string) {
   const e = await api('/envelopes', { method: 'POST', body: JSON.stringify({ status: 'created', emailSubject: 'Template check', documents: docs }) })
   try {
     const m = await matches(e.envelopeId)
+    const cov = await coverage(e.envelopeId, m)
     for (let i = 0; i < ids.length; i++) {
-      const mine = m.filter((x) => x.documentId === String(i + 1)).sort((a, b) => a.start - b.start)
-      await db.from('filing_documents').update({ ds_template_id: mine[0]?.templateId ?? null, ds_template_name: mine.length ? mine.map((x) => `${x.name} (${x.pct}%)`).join(', ') : 'no match' }).eq('id', ids[i])
+      const id = String(i + 1)
+      const mine = m.filter((x) => x.documentId === id).sort((a, b) => a.start - b.start)
+      const c = cov[id] ?? { pages: 0, covered: 0 }
+      const full = mine.length > 0 && c.covered === c.pages
+      // a full match keeps the template id; a partial match or none has no id (signing is blocked)
+      const label = !mine.length ? 'no match' : `${mine.map((x) => `${x.name} (${x.pct}%, p${x.start}${x.end > x.start ? '–' + x.end : ''})`).join(', ')}${full ? '' : ` · only ${c.covered} of ${c.pages} pages`}`
+      await db.from('filing_documents').update({ ds_template_id: full ? mine[0].templateId : null, ds_template_name: label }).eq('id', ids[i])
     }
     return m
   } finally { await recycle(e.envelopeId) }
@@ -190,7 +209,9 @@ async function start(db: DB, token: string, who?: string) {
     const id = e.envelopeId as string
     try {
       const m = await matches(id)
-      for (const d of docs) if (!m.some((x) => x.documentId === d.documentId)) throw new Error(`DocuSign: no template matches ${d.name}.`)
+      const cov = await coverage(id, m)
+      for (const d of docs) if (!m.some((x) => x.documentId === d.documentId) || cov[d.documentId]?.covered !== cov[d.documentId]?.pages)
+        throw new Error(`DocuSign: no template matches all pages of ${d.name}.`)
       for (const d of docs) {
         const mine = m.filter((x) => x.documentId === d.documentId)
         await api(`/envelopes/${id}/documents/${d.documentId}/templates`, { method: 'POST', body: JSON.stringify({ documentTemplates: mine.map((x) => ({ templateId: x.templateId, documentId: d.documentId, documentStartPage: String(x.start), documentEndPage: String(x.end) })) }) })
@@ -291,8 +312,29 @@ Deno.serve(async (req) => {
       const rs = await api(`/envelopes/${f.ds_envelope_id}/recipients?include_tabs=true`)
       const out: unknown[] = []
       for (const [k, v] of Object.entries(rs)) if (Array.isArray(v)) for (const x of v as Record<string, unknown>[])
-        out.push({ type: k, role: x.roleName, name: x.name, hasEmail: !!x.email, embedded: !!x.clientUserId, status: x.status, order: x.routingOrder, signBoxes: ((x.tabs as Record<string, unknown[]>)?.signHereTabs ?? []).length })
-      return json({ status: e.status, recipients: out })
+        out.push({ type: k, role: x.roleName, name: x.name, hasEmail: !!x.email, embedded: !!x.clientUserId, status: x.status, order: x.routingOrder,
+          boxes: (((x.tabs as Record<string, Record<string, string>[]>)?.signHereTabs ?? []) as Record<string, string>[]).map((t) => `doc ${t.documentId} p${t.pageNumber} x${t.xPosition} y${t.yPosition}`) })
+      const docs = await api(`/envelopes/${f.ds_envelope_id}/documents`)
+      const tpl = await api(`/envelopes/${f.ds_envelope_id}/templates`).catch(() => ({}))
+      return json({ status: e.status, recipients: out,
+        documents: ((docs.envelopeDocuments ?? []) as Record<string, unknown>[]).map((d) => ({ id: d.documentId, name: d.name, pages: ((d.pages as unknown[]) ?? []).length })),
+        templates: ((tpl as { templates?: Record<string, unknown>[] }).templates ?? []).map((t) => ({ name: t.name, doc: t.documentId })) })
+    }
+    // no template fits a file: make one from it and open DocuSign's template editor to place the boxes
+    if (body.action === 'make_template') {
+      const { data: d } = await db.from('filing_documents').select('id, name, path').eq('id', body.document_id).single()
+      if (!d) return json({ error: 'File not found' }, 404)
+      const { data: file, error } = await db.storage.from('filing-docs').download(d.path)
+      if (error || !file) return json({ error: 'The file could not be loaded.' }, 500)
+      const bytes = new Uint8Array(await file.arrayBuffer())
+      let bin = ''; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+      const t = await api('/templates', { method: 'POST', body: JSON.stringify({
+        name: d.name.replace(/\.pdf$/i, ''), emailSubject: 'Please sign', autoMatch: 'true',
+        documents: [{ documentId: '1', name: d.name.replace(/\.pdf$/i, ''), fileExtension: 'pdf', documentBase64: btoa(bin) }],
+        recipients: { signers: [{ roleName: 'Signer 1', recipientId: '1', routingOrder: '1' }] },
+      }) })
+      const v = await api(`/templates/${t.templateId}/views/edit`, { method: 'POST', body: JSON.stringify({ returnUrl: `${SITE}/ds-template-done` }) })
+      return json({ url: v.url })
     }
     if (body.action === 'match') return json({ matches: await preview(db, body.filing_id) })
     if (body.action === 'status') return json({ status: await refresh(db, body.filing_id) })

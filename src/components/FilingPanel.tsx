@@ -528,7 +528,7 @@ export function FilingPanel({ filingId }: { filingId: string }) {
 
       <ClientLink filingId={filingId} filed={filed} isAdmin={isAdmin} refreshKey={log} onChanged={load} />
 
-      {f.stage === 'return' && <SigningSection filingId={filingId} signStatus={f.sign_status} signedAt={f.signed_at} canEdit={isAdmin && !filed} />}
+      {f.stage === 'return' && <SigningSection filingId={filingId} signStatus={f.sign_status} signedAt={f.signed_at} signError={f.sign_error} canEdit={isAdmin && !filed} onChanged={load} />}
 
       <section>
         <SectionTitle right={isAdmin && /^TEST[0-9A-Z]+$/.test(f.entities.client_id ?? '') ? <Button disabled={!!active} onClick={restartTest}>Restart test</Button> : undefined}>Activity</SectionTitle>

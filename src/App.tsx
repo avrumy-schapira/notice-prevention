@@ -58,6 +58,7 @@ export default function App() {
       <BrowserRouter>
         <Routes>
           <Route path="/c/:token" element={<ClientPage />} />
+          <Route path="/ds-consent" element={<div className="mx-auto max-w-md p-10 text-center text-sm text-zinc-700"><h1 className="mb-2 text-lg font-semibold text-zinc-900">DocuSign is connected</h1>You can close this page.</div>} />
           <Route path="*" element={<Routed />} />
         </Routes>
       </BrowserRouter>

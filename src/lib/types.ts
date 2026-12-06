@@ -81,11 +81,12 @@ export type Filing = {
   box_fix_requests?: { box: string; requested_at?: string }[]
   sign_status?: 'not_sent' | 'sent' | 'signed' | 'declined' | 'voided' | 'error'
   signed_at?: string | null
+  sign_error?: string | null
   client_links?: { created_at: string; expires_at: string; used_at: string | null; cancelled_at: string | null }[]
 }
 
 export const FILING_SELECT =
-  'id, tax_year, stage, status, auto_emails, last_pull_at, email_sent_at, client_responded_at, final_pull_at, filed_at, states_filed, ultratax_entered_at, sign_status, signed_at, ' +
+  'id, tax_year, stage, status, auto_emails, last_pull_at, email_sent_at, client_responded_at, final_pull_at, filed_at, states_filed, ultratax_entered_at, sign_status, signed_at, sign_error, ' +
   'entities(id, name, client_id, return_type, assigned_preparer, karbon_url, client_group_id, client_groups(id, name)), ' +
   'payment_lines(*), flags(status, check_code, payment_line_id, box), box_fix_requests(box, requested_at), client_links(created_at, expires_at, used_at, cancelled_at)'
 

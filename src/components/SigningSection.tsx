@@ -1,24 +1,73 @@
 import { useCallback, useEffect, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { date } from '../lib/format'
-import { Card, SectionTitle } from './ui'
+import { Button, Card, SectionTitle } from './ui'
 
-type Doc = { id: string; kind: 'return' | 'authorization'; name: string; path: string; size: number | null; created_at: string }
+type Doc = { id: string; kind: 'return' | 'authorization'; name: string; path: string; size: number | null; created_at: string; ds_template_id: string | null; ds_template_name: string | null }
+type Tpl = { id: string; name: string }
+
+// the DocuSign function (same error handling as send-email)
+async function callDs(body: object) {
+  const { data, error } = await supabase.functions.invoke('docusign', { body })
+  if (error) {
+    let msg = error.message
+    try { msg = (await (error as { context?: Response }).context?.json())?.error ?? msg } catch { /* keep */ }
+    throw new Error(msg)
+  }
+  return data
+}
+// the template whose name is closest to the file name (words in common, digits count double)
+const words = (s: string) => s.toLowerCase().replace(/\.pdf$/, '').split(/[^a-z0-9]+/).filter(Boolean)
+function closest(file: string, tpls: Tpl[]): Tpl | null {
+  const fw = new Set(words(file))
+  let best: Tpl | null = null, score = 0
+  for (const t of tpls) {
+    const sc = words(t.name).reduce((n, w) => n + (fw.has(w) ? (/\d/.test(w) ? 2 : 1) : 0), 0)
+    if (sc > score) { score = sc; best = t }
+  }
+  return best
+}
 
 // Returns only: the documents the client gets in DocuSign (return pages to read, authorization forms to sign)
 // and where signing stands. DocuSign fills in the status once it is connected.
-export function SigningSection({ filingId, signStatus, signedAt, canEdit }: {
-  filingId: string; signStatus?: string; signedAt?: string | null; canEdit: boolean
+export function SigningSection({ filingId, signStatus, signedAt, signError, canEdit, onChanged }: {
+  filingId: string; signStatus?: string; signedAt?: string | null; signError?: string | null; canEdit: boolean; onChanged?: () => void
 }) {
   const [docs, setDocs] = useState<Doc[]>([])
   const [busy, setBusy] = useState<string | null>(null)
   const [err, setErr] = useState<string | null>(null)
+  const [tpls, setTpls] = useState<Tpl[] | null>(null)
+  const [tplErr, setTplErr] = useState<string | null>(null)
 
   const load = useCallback(async () => {
-    const { data } = await supabase.from('filing_documents').select('id, kind, name, path, size, created_at').eq('filing_id', filingId).order('created_at')
+    const { data } = await supabase.from('filing_documents').select('id, kind, name, path, size, created_at, ds_template_id, ds_template_name').eq('filing_id', filingId).order('created_at')
     setDocs((data as Doc[]) ?? [])
   }, [filingId])
   useEffect(() => { load() }, [load])
+  // the DocuSign templates (for matching the authorization forms)
+  useEffect(() => {
+    if (!canEdit) return
+    callDs({ action: 'templates' }).then((r) => setTpls(r.templates)).catch((e) => setTplErr(e.message))
+  }, [canEdit])
+  // a new form without a template: pick the closest one by itself
+  useEffect(() => {
+    if (!tpls?.length) return
+    for (const d of docs) if (d.kind === 'authorization' && !d.ds_template_id) {
+      const t = closest(d.name, tpls)
+      if (t) setTpl(d, t.id)
+    }
+  }, [docs, tpls]) // eslint-disable-line react-hooks/exhaustive-deps
+  const setTpl = async (d: Doc, id: string) => {
+    const t = tpls?.find((x) => x.id === id) ?? null
+    const up = await supabase.from('filing_documents').update({ ds_template_id: t?.id ?? null, ds_template_name: t?.name ?? null }).eq('id', d.id)
+    if (up.error) return setErr(up.error.message)
+    setDocs((all) => all.map((x) => x.id === d.id ? { ...x, ds_template_id: t?.id ?? null, ds_template_name: t?.name ?? null } : x))
+  }
+  const refresh = async () => {
+    setErr(null); setBusy('status')
+    try { await callDs({ action: 'status', filing_id: filingId }); onChanged?.() } catch (e) { setErr((e as Error).message) }
+    setBusy(null)
+  }
 
   const upload = async (kind: Doc['kind'], files: FileList | null) => {
     if (!files?.length) return
@@ -77,6 +126,13 @@ export function SigningSection({ filingId, signStatus, signedAt, canEdit }: {
             {list.map((d) => (
               <div key={d.id} className="flex items-center gap-3 py-1.5 text-sm">
                 <button type="button" onClick={() => view(d)} className="min-w-0 flex-1 truncate text-left text-zinc-700 hover:underline">{d.name}</button>
+                {kind === 'authorization' && (canEdit && tpls ? (
+                  <select value={d.ds_template_id ?? ''} onChange={(e) => setTpl(d, e.target.value)}
+                    className={`h-7 max-w-56 rounded-md border px-1.5 text-xs ${d.ds_template_id ? 'border-zinc-300 text-zinc-700' : 'border-zinc-900 text-zinc-900'}`}>
+                    <option value="">Pick the DocuSign template…</option>
+                    {tpls.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+                  </select>
+                ) : <span className="text-xs text-zinc-500">{d.ds_template_name ?? 'No template'}</span>)}
                 <span className="text-xs text-zinc-400">{date(d.created_at)}</span>
                 {canEdit && <button type="button" onClick={() => remove(d)} className="text-xs text-zinc-500 hover:text-zinc-900">Remove</button>}
               </div>
@@ -93,12 +149,14 @@ export function SigningSection({ filingId, signStatus, signedAt, canEdit }: {
       <Card>
         <div className="flex items-center gap-3 px-4 py-3 text-sm">
           <span className="flex-1 text-zinc-600">{status}</span>
-          <span className="text-xs text-zinc-400">DocuSign isn’t connected yet</span>
+          {signStatus && signStatus !== 'not_sent' && <Button onClick={refresh} disabled={!!busy}>{busy === 'status' ? 'Checking…' : 'Check DocuSign'}</Button>}
         </div>
         <div className="divide-y divide-zinc-100 border-t border-zinc-100">
           {group('return', 'Return pages (the client reads them)', 'Add pages')}
           {group('authorization', 'Authorization forms (the client signs them)', 'Add forms')}
         </div>
+        {signStatus === 'error' && signError && <div className="border-t border-zinc-100 px-4 py-2 text-xs text-zinc-600">{signError}</div>}
+        {tplErr && <div className="border-t border-zinc-100 px-4 py-2 text-xs text-zinc-600">Templates: {tplErr}</div>}
         {err && <div className="border-t border-zinc-100 px-4 py-2 text-xs text-red-600">{err}</div>}
       </Card>
     </section>

@@ -75,6 +75,32 @@ export function ClientPage() {
   const [otherAcct, setOtherAcct] = useState<string | null>(null) // row whose "different account" choice is open
 
   const load = () => supabase.rpc('portal_get', { p_token: token }).then(({ data, error }) => setD(error ? { state: 'not_found' } as Data : data as Data))
+  // signing: DocuSign's page, then back here (?signed=1&event=...)
+  const [signing, setSigning] = useState(false)
+  const [signMsg, setSignMsg] = useState<string | null>(null)
+  const callDs = async (body: object) => {
+    const { data, error } = await supabase.functions.invoke('docusign', { body })
+    if (error) {
+      let msg = error.message
+      try { msg = (await (error as { context?: Response }).context?.json())?.error ?? msg } catch { /* keep */ }
+      throw new Error(msg)
+    }
+    return data
+  }
+  const startSigning = async () => {
+    setSigning(true); setSignMsg(null)
+    try { const r = await callDs({ action: 'start', token }); window.location.href = r.url } catch (e) { setSignMsg((e as Error).message); setSigning(false) }
+  }
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search)
+    if (!q.get('signed')) return
+    const ev = q.get('event')
+    window.history.replaceState(null, '', window.location.pathname)
+    setTab(2)
+    if (ev === 'decline') setSignMsg('You declined to sign. If this was a mistake, please call our office.')
+    else if (ev && ev !== 'signing_complete' && ev !== 'viewing_complete') setSignMsg('Signing wasn’t finished. You can start again when you’re ready.')
+    callDs({ action: 'returned', token }).catch(() => {}).finally(() => load())
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { load() }, [token]) // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!d) return <Shell><div className="flex justify-center py-20 text-zinc-400"><Loader2 className="h-6 w-6 animate-spin" /></div></Shell>
@@ -409,8 +435,8 @@ export function ClientPage() {
                     </div>
                   ))}
                 </div>
-                <button disabled className="mt-5 h-11 rounded-lg bg-zinc-900 px-6 text-sm font-semibold text-white opacity-40">Start Signing</button>
-                <p className="mt-2 text-xs text-zinc-400">Signing opens soon</p>
+                <button onClick={startSigning} disabled={signing || !docs.some((x) => x.kind === 'authorization')} className="mt-5 h-11 rounded-lg bg-zinc-900 px-6 text-sm font-semibold text-white hover:bg-zinc-800 disabled:opacity-40">{signing ? 'Opening…' : 'Start Signing'}</button>
+                {signMsg ? <p className="mt-2 max-w-sm text-xs text-red-600">{signMsg}</p> : <p className="mt-2 text-xs text-zinc-400">Opens DocuSign, then brings you back here</p>}
               </>
             )}
           </div>

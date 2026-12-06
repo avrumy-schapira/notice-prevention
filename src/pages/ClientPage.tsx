@@ -87,9 +87,43 @@ export function ClientPage() {
     }
     return data
   }
+  // focused view: DocuSign's signing inside this page (DocuSign JS); if it can't load, DocuSign's own page
+  const [focused, setFocused] = useState(false)
+  const afterSigning = (ev?: string) => {
+    setFocused(false); setSigning(false)
+    if (ev === 'decline') setSignMsg('You declined to sign. If this was a mistake, please call our office.')
+    else if (ev && ev !== 'signing_complete' && ev !== 'viewing_complete') setSignMsg('Signing wasn’t finished. You can start again when you’re ready.')
+    callDs({ action: 'returned', token }).catch(() => {}).finally(() => load())
+  }
+  const loadDsJs = () => new Promise<void>((ok, bad) => {
+    const w = window as unknown as { DocuSign?: unknown }
+    if (w.DocuSign) return ok()
+    const sc = document.createElement('script'); sc.src = 'https://js.docusign.com/bundle.js'
+    sc.onload = () => ok(); sc.onerror = () => bad(new Error('DocuSign JS did not load'))
+    document.head.appendChild(sc)
+  })
   const startSigning = async () => {
     setSigning(true); setSignMsg(null)
-    try { const r = await callDs({ action: 'start', token }); window.location.href = r.url } catch (e) { setSignMsg((e as Error).message); setSigning(false) }
+    let r: { url: string; ik: string }
+    try { r = await callDs({ action: 'start', token }) } catch (e) { setSignMsg((e as Error).message); setSigning(false); return }
+    try {
+      await loadDsJs()
+      type Signing = { on: (ev: string, fn: (e: { type?: string; sessionEndType?: string }) => void) => void; mount: (sel: string) => void }
+      const DS = (window as unknown as { DocuSign: { loadDocuSign: (ik: string) => Promise<{ signing: (o: object) => Signing }> } }).DocuSign
+      const docusign = await DS.loadDocuSign(r.ik)
+      const signing = docusign.signing({
+        url: r.url, displayFormat: 'focused',
+        style: {
+          branding: { primaryButton: { backgroundColor: '#18181b', color: '#ffffff' } },
+          signingNavigationButton: { finishText: 'Finish', position: 'bottom-center' },
+        },
+      })
+      signing.on('sessionEnd', (e) => afterSigning(e.sessionEndType ?? e.type))
+      setFocused(true)
+      requestAnimationFrame(() => signing.mount('#ds-agreement'))
+    } catch {
+      window.location.href = r.url
+    }
   }
   useEffect(() => {
     const q = new URLSearchParams(window.location.search)
@@ -97,9 +131,7 @@ export function ClientPage() {
     const ev = q.get('event')
     window.history.replaceState(null, '', window.location.pathname)
     setTab(2)
-    if (ev === 'decline') setSignMsg('You declined to sign. If this was a mistake, please call our office.')
-    else if (ev && ev !== 'signing_complete' && ev !== 'viewing_complete') setSignMsg('Signing wasn’t finished. You can start again when you’re ready.')
-    callDs({ action: 'returned', token }).catch(() => {}).finally(() => load())
+    afterSigning(ev ?? undefined)
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { load() }, [token]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -410,6 +442,7 @@ export function ClientPage() {
             </>
           )
         ) : (
+          focused ? <div id="ds-agreement" className="min-h-0 flex-1" /> :
           <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
             <FileSignature className="h-6 w-6 text-zinc-500" />
             {d.sign_status === 'signed' ? (
@@ -422,7 +455,7 @@ export function ClientPage() {
                 <h2 className="mt-3 font-semibold">Nothing to sign</h2>
                 <p className="mt-1 max-w-sm text-sm text-zinc-600">There are no documents to sign for this {d.stage === 'extension' ? 'extension' : 'return'}.</p>
               </>
-            ) : !docs.length ? (
+            ) : !docs.some((x) => x.kind === 'authorization') ? (
               <>
                 <h2 className="mt-3 font-semibold">Documents to sign</h2>
                 <p className="mt-1 max-w-sm text-sm text-zinc-600">Your documents aren’t ready yet. We’ll email you when they are.</p>

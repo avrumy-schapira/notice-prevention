@@ -139,7 +139,9 @@ async function start(db: DB, token: string) {
   }
   // signing on DocuSign's page, then back to the portal
   const v = await api(`/envelopes/${envelopeId}/views/recipient`, {
-    method: 'POST', body: JSON.stringify({ authenticationMethod: 'none', email: signer.email, userName: signer.name, clientUserId: '1', recipientId: '1', returnUrl: `${SITE}/c/${token}?signed=1` }),
+    method: 'POST', body: JSON.stringify({ authenticationMethod: 'none', email: signer.email, userName: signer.name, clientUserId: '1', recipientId: '1', returnUrl: `${SITE}/c/${token}?signed=1`,
+      // focused view: signing inside the portal page
+      frameAncestors: [SITE, 'https://apps.docusign.com'], messageOrigins: ['https://apps.docusign.com'] }),
   })
   return v.url as string
 }
@@ -168,7 +170,7 @@ Deno.serve(async (req) => {
     if (body.action === 'start' || body.action === 'returned') {
       if (typeof body.token !== 'string') return json({ error: 'Missing link' }, 400)
       if (body.action === 'start') {
-        try { return json({ url: await start(db, body.token) }) } catch (e) {
+        try { return json({ url: await start(db, body.token), ik: IK }) } catch (e) {
           const msg = String((e as Error).message)
           // a DocuSign failure shows on the filing as a DocuSign problem
           if (msg.startsWith('DocuSign')) {

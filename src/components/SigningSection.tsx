@@ -148,7 +148,7 @@ export function SigningSection({ filingId, signStatus, signedAt, signError, canE
       <SectionTitle>Signing</SectionTitle>
       <Card>
         <div className="flex items-center gap-3 px-4 py-3 text-sm">
-          <span className="flex-1 text-zinc-600">{status}</span>
+          <span className="flex-1 text-zinc-600">{status}{signStatus !== 'signed' && !docs.some((d) => d.kind === 'authorization') && ' · add the authorization forms, the client can’t sign without them'}{docs.some((d) => d.kind === 'authorization' && !d.ds_template_id) && ' · pick a template for each form'}</span>
           {signStatus && signStatus !== 'not_sent' && <Button onClick={refresh} disabled={!!busy}>{busy === 'status' ? 'Checking…' : 'Check DocuSign'}</Button>}
         </div>
         <div className="divide-y divide-zinc-100 border-t border-zinc-100">

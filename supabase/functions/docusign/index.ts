@@ -68,14 +68,50 @@ async function api(path: string, init: RequestInit = {}) {
   return b
 }
 
-// the template's client role: the signer role that has signature boxes (first in signing order)
-type Role = { roleName: string; boxes: number }
-async function templateRole(templateId: string): Promise<Role | null> {
-  const r = await api(`/templates/${templateId}/recipients?include_tabs=true`)
-  const roles = ((r.signers ?? []) as { roleName?: string; routingOrder?: string; tabs?: { signHereTabs?: unknown[] } }[])
-    .map((x) => ({ roleName: x.roleName ?? '', order: Number(x.routingOrder ?? 1), boxes: x.tabs?.signHereTabs?.length ?? 0 }))
-    .filter((x) => x.roleName && x.boxes > 0).sort((a, b) => a.order - b.order)
-  return roles[0] ? { roleName: roles[0].roleName, boxes: roles[0].boxes } : null
+// ---------- template matching (DocuSign compares the uploaded pages with the account's templates) ----------
+const MIN_MATCH = 80
+type Doc64 = { documentId: string; name: string; fileExtension: string; documentBase64: string }
+type Match = { documentId: string; templateId: string; name: string; pct: number; start: number; end: number }
+async function loadDocs(db: DB, filingId: string): Promise<{ docs: Doc64[]; ids: string[] }> {
+  const { data } = await db.from('filing_documents').select('id, name, path').eq('filing_id', filingId).eq('kind', 'authorization').order('created_at')
+  const docs: Doc64[] = [], ids: string[] = []
+  let n = 0
+  for (const d of data ?? []) {
+    const { data: file, error } = await db.storage.from('filing-docs').download(d.path)
+    if (error || !file) throw new Error('A document could not be loaded. Please call our office.')
+    const bytes = new Uint8Array(await file.arrayBuffer())
+    let bin = ''; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+    n++
+    docs.push({ documentId: String(n), name: d.name.replace(/\.pdf$/i, ''), fileExtension: 'pdf', documentBase64: btoa(bin) })
+    ids.push(d.id)
+  }
+  return { docs, ids }
+}
+// best template per page range, no overlapping ranges in one document
+async function matches(envelopeId: string): Promise<Match[]> {
+  const r = await api(`/envelopes/${envelopeId}/templates?include=matching`)
+  const all = ((r.templates ?? []) as { templateId: string; name: string; documentId?: string; templateMatch?: { matchPercentage?: string; documentStartPage?: string; documentEndPage?: string } }[])
+    .map((t) => ({ documentId: t.documentId ?? '1', templateId: t.templateId, name: t.name, pct: Number(t.templateMatch?.matchPercentage ?? 0), start: Number(t.templateMatch?.documentStartPage ?? 1), end: Number(t.templateMatch?.documentEndPage ?? 1) }))
+    .filter((t) => t.pct >= MIN_MATCH).sort((a, b) => b.pct - a.pct)
+  const picked: Match[] = []
+  for (const t of all) if (!picked.some((p) => p.documentId === t.documentId && !(t.end < p.start || t.start > p.end))) picked.push(t)
+  return picked
+}
+const recycle = (id: string) => api('/folders/recyclebin', { method: 'PUT', body: JSON.stringify({ envelopeIds: [id] }) }).catch(() => {})
+
+// firm side, after an upload: which templates DocuSign matches (a draft envelope, deleted right after); saved on the documents
+async function preview(db: DB, filingId: string) {
+  const { docs, ids } = await loadDocs(db, filingId)
+  if (!docs.length) return []
+  const e = await api('/envelopes', { method: 'POST', body: JSON.stringify({ status: 'created', emailSubject: 'Template check', documents: docs }) })
+  try {
+    const m = await matches(e.envelopeId)
+    for (let i = 0; i < ids.length; i++) {
+      const mine = m.filter((x) => x.documentId === String(i + 1)).sort((a, b) => a.start - b.start)
+      await db.from('filing_documents').update({ ds_template_id: mine[0]?.templateId ?? null, ds_template_name: mine.length ? mine.map((x) => `${x.name} (${x.pct}%)`).join(', ') : 'no match' }).eq('id', ids[i])
+    }
+    return m
+  } finally { await recycle(e.envelopeId) }
 }
 
 // ---------- status ----------
@@ -109,35 +145,21 @@ async function start(db: DB, token: string) {
   if (!email) throw new Error('We couldn’t find who signs. Please call our office.')
   const { data: rc } = await db.from('email_recipients').select('name').eq('entity_id', f.entity_id).eq('email', email).maybeSingle()
   const name = rc?.name || client
-  const signer = { email, name, roleName: 'Signer', recipientId: '1', clientUserId: '1', routingOrder: '1' }
 
   let envelopeId = f.sign_status === 'sent' ? f.ds_envelope_id : null
-  if (!envelopeId) {
-    const { data: docs } = await db.from('filing_documents').select('id, kind, name, path, ds_template_id').eq('filing_id', f.id).order('kind', { ascending: false }).order('created_at')
-    const auth = (docs ?? []).filter((d) => d.kind === 'authorization')
-    if (!auth.length) throw new Error('Your documents aren’t ready yet. We’ll email you when they are.')
-    if (auth.some((d) => !d.ds_template_id)) throw new Error('Your documents aren’t ready yet. Please call our office.')
-    const composite = []
-    let n = 0
-    for (const d of auth) {
-      const { data: file, error } = await db.storage.from('filing-docs').download(d.path)
-      if (error || !file) throw new Error('A document could not be loaded. Please call our office.')
-      const bytes = new Uint8Array(await file.arrayBuffer())
-      let bin = ''; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
-      n++
-      // the signature boxes come from the template's client role; a template without them can't be signed
-      const role = await templateRole(d.ds_template_id)
-      if (!role) throw new Error(`DocuSign template for ${d.name} has no signature box for the client.`)
-      const doc = { documentId: String(n), name: d.name.replace(/\.pdf$/i, ''), fileExtension: 'pdf', documentBase64: btoa(bin) }
-      // an authorization form uses its template (the signature boxes); return pages are just to read
-      composite.push(d.kind === 'authorization'
-        ? { compositeTemplateId: String(n), serverTemplates: [{ sequence: '1', templateId: d.ds_template_id }], inlineTemplates: [{ sequence: '2', recipients: { signers: [{ ...signer, roleName: role.roleName }] } }], document: doc }
-        : { compositeTemplateId: String(n), inlineTemplates: [{ sequence: '1', recipients: { signers: [signer] }, documents: [doc] }] })
-    }
+  let recipientId = '1'
+  if (envelopeId) {
+    const rs = await api(`/envelopes/${envelopeId}/recipients`)
+    recipientId = ((rs.signers ?? []) as { recipientId: string; clientUserId?: string }[]).find((x) => x.clientUserId === '1')?.recipientId ?? '1'
+  } else {
+    const { docs } = await loadDocs(db, f.id)
+    if (!docs.length) throw new Error('Your documents aren’t ready yet. We’ll email you when they are.')
+    // 1. a draft with the forms, 2. DocuSign matches them to the firm's templates, 3. the templates put the signature boxes,
+    // 4. the client takes the template's signer role, 5. send
     const e = await api('/envelopes', {
       method: 'POST', body: JSON.stringify({
+        status: 'created', documents: docs,
         emailSubject: `${l.test ? '[TEST] ' : ''}${client}: ${f.tax_year} ${f.stage === 'extension' ? 'tax extension' : 'tax return'}, e-file authorization`,
-        status: 'sent', compositeTemplates: composite,
         customFields: { textCustomFields: [{ name: 'filing_id', value: f.id, show: 'false' }] },
         eventNotification: {
           url: `${FN}?hook=1`, loggingEnabled: 'true', requireAcknowledgment: 'true', includeDocuments: 'false',
@@ -146,13 +168,36 @@ async function start(db: DB, token: string) {
         },
       }),
     })
-    envelopeId = e.envelopeId as string
+    const id = e.envelopeId as string
+    try {
+      const m = await matches(id)
+      for (const d of docs) if (!m.some((x) => x.documentId === d.documentId)) throw new Error(`DocuSign: no template matches ${d.name}.`)
+      for (const d of docs) {
+        const mine = m.filter((x) => x.documentId === d.documentId)
+        await api(`/envelopes/${id}/documents/${d.documentId}/templates`, { method: 'POST', body: JSON.stringify({ documentTemplates: mine.map((x) => ({ templateId: x.templateId, documentId: d.documentId, documentStartPage: String(x.start), documentEndPage: String(x.end) })) }) })
+      }
+      const rs = await api(`/envelopes/${id}/recipients?include_tabs=true`)
+      type R = { recipientId: string; routingOrder?: string; email?: string; tabs?: { signHereTabs?: unknown[] } }
+      const signers = ((rs.signers ?? []) as R[]).filter((x) => (x.tabs?.signHereTabs?.length ?? 0) > 0).sort((a, b) => Number(a.routingOrder ?? 1) - Number(b.routingOrder ?? 1))
+      if (!signers.length) throw new Error('DocuSign: the matched template has no signature box for the client.')
+      recipientId = signers[0].recipientId
+      await api(`/envelopes/${id}/recipients`, { method: 'PUT', body: JSON.stringify({ signers: [{ recipientId, email, name, clientUserId: '1' }] }) })
+      // other empty roles from the templates (no email) are removed
+      const rest: Record<string, { recipientId: string }[]> = {}
+      for (const [k, v] of Object.entries(rs)) if (Array.isArray(v)) {
+        const empty = (v as R[]).filter((x) => x.recipientId && x.recipientId !== recipientId && !x.email).map((x) => ({ recipientId: x.recipientId }))
+        if (empty.length) rest[k] = empty
+      }
+      if (Object.keys(rest).length) await api(`/envelopes/${id}/recipients`, { method: 'DELETE', body: JSON.stringify(rest) })
+      await api(`/envelopes/${id}`, { method: 'PUT', body: JSON.stringify({ status: 'sent' }) })
+    } catch (err) { await recycle(id); throw err }
+    envelopeId = id
     await db.from('filings').update({ ds_envelope_id: envelopeId, sign_status: 'sent', sign_sent_at: new Date().toISOString(), sign_error: null }).eq('id', f.id)
     await db.from('activity_log').insert({ filing_id: f.id, entity_id: f.entity_id, action: 'signing_sent', details: { to: email, test: l.test } })
   }
   // signing on DocuSign's page, then back to the portal
   const v = await api(`/envelopes/${envelopeId}/views/recipient`, {
-    method: 'POST', body: JSON.stringify({ authenticationMethod: 'none', email: signer.email, userName: signer.name, clientUserId: '1', recipientId: '1', returnUrl: `${SITE}/c/${token}?signed=1`,
+    method: 'POST', body: JSON.stringify({ authenticationMethod: 'none', email, userName: name, clientUserId: '1', recipientId, returnUrl: `${SITE}/c/${token}?signed=1`,
       // focused view: signing inside the portal page
       frameAncestors: [SITE, 'https://apps.docusign.com'], messageOrigins: ['https://apps.docusign.com'] }),
   })
@@ -207,7 +252,7 @@ Deno.serve(async (req) => {
       const r = await api('/templates?count=200&order_by=name')
       return json({ templates: (r.envelopeTemplates ?? []).map((t: { templateId: string; name: string }) => ({ id: t.templateId, name: t.name })) })
     }
-    if (body.action === 'check_template') return json({ role: await templateRole(body.template_id) })
+    if (body.action === 'match') return json({ matches: await preview(db, body.filing_id) })
     if (body.action === 'status') return json({ status: await refresh(db, body.filing_id) })
     return json({ error: 'Unknown action' }, 400)
   } catch (e) {

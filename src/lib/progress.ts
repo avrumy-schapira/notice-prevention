@@ -46,6 +46,23 @@ const fixQueued = (f: Filing): null | 'enter' | 'pull' => {
 
 // Status of a return and the next step, in a few words
 export function progress(f: Filing): Progress {
+  const p = progress0(f)
+  if (f.status === 'filed') return p
+  // the newest client link: expired or cancelled while we wait on the client
+  const link = [...(f.client_links ?? [])].sort((a, b) => b.created_at.localeCompare(a.created_at))[0]
+  if (f.status === 'emailed_waiting' && link && !link.used_at && (link.cancelled_at || link.expires_at < new Date().toISOString()))
+    return { status: link.cancelled_at ? 'Link cancelled' : 'Link expired', next: 'Renew link', tone: 'red', list: 'waiting' }
+  // returns: signing
+  if (f.stage !== 'return' || !f.email_sent_at || !f.sign_status) return p
+  if (f.sign_status === 'error') return { status: 'DocuSign problem', next: 'Check signing', tone: 'red', list: p.list }
+  if (f.sign_status === 'declined') return { status: 'Client declined to sign', next: 'Call client', tone: 'red', list: p.list }
+  if (f.status === 'emailed_waiting') return f.sign_status === 'signed' ? { ...p, status: 'Signed · payments not confirmed' } : p
+  if (f.sign_status !== 'signed' && p.list === 'after')
+    return { ...p, status: p.status.replace('Client confirmed', 'Payments confirmed') + ' · not signed', next: p.next.startsWith('File') ? 'Wait for signature' : p.next }
+  return p
+}
+
+function progress0(f: Filing): Progress {
   const open = (f.flags ?? []).filter((x) => x.status === 'open' && !turnOnPending(f, x)).length
   const fix = open ? null : fixQueued(f)
   if (f.status === 'filed') return { status: 'Filed', next: '—', tone: 'zinc', list: 'filed' }

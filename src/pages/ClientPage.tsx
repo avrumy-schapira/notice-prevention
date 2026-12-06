@@ -12,6 +12,7 @@ type SavedBank = { id: string; last4: string; type: string }
 type Data = {
   state: 'open' | 'used' | 'expired' | 'cancelled' | 'filed' | 'not_found'; purpose: 'review' | 'paid_check'; client: string; return_type: string | null
   tax_year: number; stage: string; update?: boolean; lines: Line[]; banks?: SavedBank[]
+  sign_status?: string; signed_at?: string | null; docs?: { name: string; kind: 'return' | 'authorization' }[]
 }
 type Answer = {
   action?: 'confirm' | 'modify'; method: 'efw' | 'credit_card' | 'check' | ''
@@ -130,7 +131,10 @@ export function ClientPage() {
 
   // ---- Review portal: Task 1 payments, Task 2 signatures, one panel ----
   const paymentsDone = d.state === 'used' || done || !lines.length
-  const signDone = false // DocuSign is connected in a later step
+  const docs = d.docs ?? []
+  // an extension has nothing to sign
+  const nothingToSign = d.stage !== 'return' && !docs.length
+  const signDone = d.sign_status === 'signed' || nothingToSign
   const doneCount = (paymentsDone ? 1 : 0) + (signDone ? 1 : 0)
   const bankOf = (l: Line) => fixedBank(l) ?? l.last4
 
@@ -379,10 +383,36 @@ export function ClientPage() {
         ) : (
           <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
             <FileSignature className="h-6 w-6 text-zinc-500" />
-            <h2 className="mt-3 font-semibold">Documents to sign</h2>
-            <p className="mt-1 max-w-sm text-sm text-zinc-600">Your authorization forms will be here. When you start, you’ll be taken from one signature to the next.</p>
-            <button disabled className="mt-5 h-11 rounded-lg bg-zinc-900 px-6 text-sm font-semibold text-white opacity-40">Start Signing</button>
-            <p className="mt-2 text-xs text-zinc-400">Not available yet</p>
+            {d.sign_status === 'signed' ? (
+              <>
+                <h2 className="mt-3 font-semibold">Thank you, everything is signed</h2>
+                {d.signed_at && <p className="mt-1 text-sm text-zinc-600">Signed {short(d.signed_at.slice(0, 10))}</p>}
+              </>
+            ) : nothingToSign ? (
+              <>
+                <h2 className="mt-3 font-semibold">Nothing to sign</h2>
+                <p className="mt-1 max-w-sm text-sm text-zinc-600">There are no documents to sign for this {d.stage === 'extension' ? 'extension' : 'return'}.</p>
+              </>
+            ) : !docs.length ? (
+              <>
+                <h2 className="mt-3 font-semibold">Documents to sign</h2>
+                <p className="mt-1 max-w-sm text-sm text-zinc-600">Your documents aren’t ready yet. We’ll email you when they are.</p>
+              </>
+            ) : (
+              <>
+                <h2 className="mt-3 font-semibold">Documents to sign</h2>
+                <div className="mt-3 w-full max-w-sm divide-y divide-zinc-100 rounded-lg border border-zinc-200 text-left text-sm">
+                  {docs.map((x, i) => (
+                    <div key={i} className="flex items-center gap-3 px-3 py-2">
+                      <span className="min-w-0 flex-1 truncate text-zinc-800">{x.name.replace(/\.pdf$/i, '')}</span>
+                      <span className="text-xs text-zinc-500">{x.kind === 'authorization' ? 'Sign' : 'Read'}</span>
+                    </div>
+                  ))}
+                </div>
+                <button disabled className="mt-5 h-11 rounded-lg bg-zinc-900 px-6 text-sm font-semibold text-white opacity-40">Start Signing</button>
+                <p className="mt-2 text-xs text-zinc-400">Signing opens soon</p>
+              </>
+            )}
           </div>
         )}
       </div>

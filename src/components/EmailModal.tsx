@@ -25,6 +25,9 @@ export function EmailModal({ filingId, entityId, stage, openFlags, update = fals
 }) {
   const kind = update ? 'update' : 'review'
   const [to, setTo] = useState<string[]>([])
+  const [signer, setSigner] = useState<string | null>(null)
+  const [prep, setPrep] = useState<string | null>(null)
+  const [ccPrep, setCcPrep] = useState(true)
   const [typed, setTyped] = useState('')
   const [file, setFile] = useState<{ name: string; type: string; base64: string } | null>(null)
   const [tpl, setTpl] = useState<Tpl | null>(null)
@@ -46,9 +49,14 @@ export function EmailModal({ filingId, entityId, stage, openFlags, update = fals
     })
     supabase.from('email_templates').select('subject, body').eq('kind', kind).single().then(({ data }) => { setTpl(data); setOrig(data) })
     ;(async () => {
-      const { data: saved } = await supabase.from('email_recipients').select('email').eq('entity_id', entityId)
-      const { data: e } = await supabase.from('entities').select('email, name, client_group_id').eq('id', entityId).single()
-      const rows: { email: string | null; name?: string }[] = [...(saved ?? [])]
+      const { data: saved } = await supabase.from('email_recipients').select('email, is_signer').eq('entity_id', entityId)
+      const { data: e } = await supabase.from('entities').select('email, name, client_group_id, assigned_preparer').eq('id', entityId).single()
+      // the preparer is CC'd on the copy (assigned in Karbon)
+      const pe = e?.assigned_preparer?.trim().toLowerCase()
+      setPrep(pe && isEmail(pe) ? pe : null)
+      const sg = saved?.find((x) => x.is_signer)?.email
+      if (sg) setSigner(sg)
+      const rows: { email: string | null; name?: string }[] = [...(saved ?? []).map((x) => ({ email: x.email }))]
       if (e) rows.push(e)
       if (e?.client_group_id) {
         const { data: g } = await supabase.from('entities').select('email, name').eq('client_group_id', e.client_group_id).neq('id', entityId).not('email', 'is', null)
@@ -92,14 +100,16 @@ export function EmailModal({ filingId, entityId, stage, openFlags, update = fals
     if (!list.length) return setErr('Add at least one email address.')
     setBusy(true); setErr(null)
     try {
-      const r = await callSendEmail({ filing_id: filingId, kind, to: list, test: false, subject: tpl?.subject, body: tpl?.body, attachments: file ? [file] : [] })
-      setDone(`Sent to ${r.to.join(', ')}`); onSent()
+      const sg = signer && list.includes(signer) ? signer : list[0]
+      const r = await callSendEmail({ filing_id: filingId, kind, to: list, signer: sg, cc: ccPrep && prep ? [prep] : [], test: false, subject: tpl?.subject, body: tpl?.body, attachments: file ? [file] : [] })
+      setDone(update ? `Sent to ${r.to.join(', ')}` : `Sent to ${r.to.join(', ')}${r.copy?.length ? `; copy to ${r.copy.join(', ')}` : ''}`); onSent()
     } catch (e) { setErr((e as Error).message) } finally { setBusy(false) }
   }
 
   const blocked = !update && openFlags > 0
   const edited = tpl && orig && (tpl.subject !== orig.subject || tpl.body !== orig.body)
   const more = suggest.filter((s) => !to.includes(s.email))
+  const sgNow = signer && to.includes(signer) ? signer : to[0]
 
   if (done) return (
     <Modal title={update ? 'Send update' : 'Email client'} onClose={onClose}>
@@ -119,12 +129,20 @@ export function EmailModal({ filingId, entityId, stage, openFlags, update = fals
             <span className="text-sm text-zinc-500">To</span>
             {to.map((e) => (
               <span key={e} className="inline-flex h-6 items-center gap-1 rounded-md bg-zinc-100 pl-2 pr-1 text-xs">
-                {e}<button onClick={() => setTo(to.filter((x) => x !== e))} className="text-zinc-400 hover:text-zinc-900"><X className="h-3 w-3" /></button>
+                {!update && <button type="button" title="Signer: gets the email with the button" onClick={() => setSigner(e)}
+                  className={`mr-0.5 h-3 w-3 rounded-full border ${e === sgNow ? 'border-zinc-900 bg-zinc-900' : 'border-zinc-400 bg-white hover:border-zinc-900'}`} />}
+                {e}{!update && e === sgNow && <span className="font-medium">· signer</span>}<button onClick={() => setTo(to.filter((x) => x !== e))} className="text-zinc-400 hover:text-zinc-900"><X className="h-3 w-3" /></button>
               </span>
             ))}
             <input className="min-w-40 flex-1 bg-transparent text-sm outline-none" value={typed} placeholder={to.length ? '' : 'name@example.com'}
               onChange={(e) => setTyped(e.target.value)} onBlur={() => add()} onKeyDown={(e) => { if (['Enter', ',', ';', ' '].includes(e.key)) { e.preventDefault(); add() } }} />
           </div>
+          {!update && to.length > 1 && <p className="mt-1.5 text-xs text-zinc-500">The signer gets the email with the button. Everyone else gets a copy without it. Tap the circle to pick the signer.</p>}
+          {prep && (
+            <label className="mt-1.5 flex items-center gap-2 text-xs text-zinc-600">
+              <input type="checkbox" checked={ccPrep} onChange={(e) => setCcPrep(e.target.checked)} />CC preparer {prep}
+            </label>
+          )}
           {more.length > 0 && (
             <div className="mt-2 flex flex-wrap gap-1.5">
               {more.map((s) => (
@@ -138,7 +156,7 @@ export function EmailModal({ filingId, entityId, stage, openFlags, update = fals
         {/* Preview / Edit */}
         <div className="overflow-hidden rounded-lg border border-zinc-200">
           <div className="flex h-10 items-center gap-4 border-b border-zinc-200 bg-zinc-50 px-3 text-sm">
-            {(['preview', 'edit'] as const).map((t) => (
+            {(update ? ['preview'] as const : ['preview', 'edit'] as const).map((t) => (
               <button key={t} onClick={() => setTab(t)} className={`h-10 border-b-2 font-medium ${tab === t ? 'border-zinc-900 text-zinc-900' : 'border-transparent text-zinc-500 hover:text-zinc-900'}`}>
                 {t === 'preview' ? 'Preview' : 'Edit'}
               </button>

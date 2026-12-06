@@ -55,7 +55,7 @@ type Tpl = { subject: string; body: string }
 const pName = (l: Line) => DEPT[l.department] ?? l.department
 
 // Fills a template. Block placeholders ({payments}, {pay_yourself}, {reminder_notes}, {button}, {attachment}, {docusign}) must be on their own line.
-function build(kind: string, tpl: Tpl, client: string, year: number, stage: string, lines: Line[], link: string, hasAttachment: boolean, onlyDate?: string | null) {
+function build(kind: string, tpl: Tpl, client: string, year: number, stage: string, lines: Line[], link: string, hasAttachment: boolean, onlyDate?: string | null, copyFor?: string) {
   const due0 = lines.filter((l) => l.direction === 'due')
   const refunds = kind === 'review' || kind === 'update' ? lines.filter((l) => l.direction === 'refund') : []
   const filing = stage === 'extension' ? `${year} tax extension` : `${year} tax return`
@@ -136,6 +136,8 @@ function build(kind: string, tpl: Tpl, client: string, year: number, stage: stri
   }
   const label = kind === 'paid_check' ? 'Let us know if these payments went through' : kind === 'update' ? 'Review the update' : 'Review your payment information'
   blocks.button = kind === 'reminder' ? { html: '', text: '' } : { html: plain ? btn(link, label) : buttonCard(link, kind === 'paid_check' ? 'Confirm payments' : 'Review update'), text: `${label}: ${link}` }
+  // the copy to everyone but the signer: no button, just who has it
+  if (copyFor) blocks.button = { html: P(`<i>This is a copy. The link to review and confirm was sent to ${esc(copyFor)}.</i>`), text: `This is a copy. The link to review and confirm was sent to ${copyFor}.` }
   // return only: e-file authorization by DocuSign, copy on the portal
   blocks.docusign = stage === 'return' && kind === 'review'
     ? { html: P('<b>You will receive a DocuSign shortly for your e-file authorization. Please make sure to complete it within the next 2 days so we can file your return.</b>') + P('A copy of the return will be available on our portal for your records.'),
@@ -160,6 +162,20 @@ function build(kind: string, tpl: Tpl, client: string, year: number, stage: stri
   return { subject: inline(tpl.subject), html: (plain ? shell : shellCard)(htmlParts.join('\n')), text: textParts.join('\n\n'), lines: due }
 }
 
+// the update email: one informational line, no button (sending it counts as the client being told)
+function buildUpdate(year: number, stage: string, lines: Line[]) {
+  const filing = stage === 'extension' ? `${year} tax extension` : `${year} tax return`
+  const one = (l: Line) => {
+    const what = l.direction === 'refund' ? `${pName(l)} refund` : `${pName(l)} payment`
+    const how = l.direction === 'refund' ? (l.bank_last4 ? `, deposited to your account ending ${l.bank_last4}` : ', mailed to you as a check')
+      : l.method === 'efw' ? ` by direct debit from your account ending ${l.bank_last4 ?? '—'}${l.payment_date ? ` on ${fmtDate(l.payment_date)}` : ' when the return is filed'}`
+      : `, which you pay yourself${l.payment_date ? ` by ${fmtDate(l.payment_date)}` : ''}`
+    return l.sent_amount == null ? `there is a new ${what} of ${money(l.amount)}${how}` : `the ${what} is now ${money(l.amount)}${how}`
+  }
+  const text = `Quick update on your ${filing}: ${lines.map(one).join('; ')}.`
+  return { html: shellCard(P(esc(text))), text }
+}
+
 const b64 = (s: string) => btoa(unescape(encodeURIComponent(s)))
 const wrap = (s: string) => s.replace(/(.{76})/g, '$1\r\n')
 function mime(from: string, to: string[], subject: string, html: string, text: string, atts: { name: string; type: string; base64: string }[], extra: string[] = []) {
@@ -182,7 +198,7 @@ function mime(from: string, to: string[], subject: string, html: string, text: s
 type DB = ReturnType<typeof createClient>
 const LINE_COLS = 'id, department, tax_type, direction, amount, method, bank_last4, payment_date, payment_status, sent_amount, sent_payment_date, response, sent_method, efw_on_requested_at'
 
-type Thread = { threadId?: string | null; inReplyTo?: string | null }
+type Thread = { threadId?: string | null; inReplyTo?: string | null; cc?: string[] }
 async function gmailSend(db: DB, role: 'review' | 'auto', to: string[], subject: string, html: string, text: string, atts: { name: string; type: string; base64: string }[], thread: Thread = {}) {
   const { data: snd } = await db.rpc('mail_sender_token', { p_role: role })
   const sender = (snd as { email: string; refresh_token: string }[] | null)?.[0]
@@ -195,7 +211,7 @@ async function gmailSend(db: DB, role: 'review' | 'auto', to: string[], subject:
   if (!tr.ok) throw new Error(`Gmail sign-in for ${sender.email} expired. Connect it again in Settings.`)
   // our own Message-ID, so a later update can reply in the same thread in the client's mail app too
   const messageId = `<${crypto.randomUUID()}@schapiracpa.com>`
-  const extra = [`Message-ID: ${messageId}`, ...(thread.inReplyTo ? [`In-Reply-To: ${thread.inReplyTo}`, `References: ${thread.inReplyTo}`] : [])]
+  const extra = [`Message-ID: ${messageId}`, ...(thread.cc?.length ? [`Cc: ${thread.cc.join(', ')}`] : []), ...(thread.inReplyTo ? [`In-Reply-To: ${thread.inReplyTo}`, `References: ${thread.inReplyTo}`] : [])]
   const send = (threadId?: string | null) => fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
     method: 'POST', headers: { Authorization: `Bearer ${at.access_token}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ raw: mime(sender.email, to, subject, html, text, atts, extra), ...(threadId ? { threadId } : {}) }),
@@ -326,6 +342,32 @@ Deno.serve(async (req) => {
     const reSubject = prev ? 'Re: ' + prev.subject.replace(/^(Re: )+/, '') : null
     const client = (f.entities as unknown as { name: string }).name
     const atts = (body.attachments ?? []) as { name: string; type: string; base64: string }[]
+    // the signer gets the email with the button; everyone else (and the preparer, CC) a copy without it
+    const cc = ((body.cc ?? []) as string[]).map((x) => x.trim().toLowerCase()).filter((x) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x) && !to.includes(x))
+    const signer = client_ ? (typeof body.signer === 'string' && to.includes(body.signer.trim().toLowerCase()) ? body.signer.trim().toLowerCase() : to[0]) : null
+    const others = signer ? to.filter((x) => x !== signer) : []
+
+    // update: one informational line, no button, to everyone (preparer CC), in the signer's thread
+    if (kind === 'update') {
+      const m = buildUpdate(f.tax_year, f.stage, lines)
+      if (body.preview) return json({ subject: reSubject ?? (test ? '[TEST] ' : '') + `Update: your ${f.tax_year} ${f.stage === 'extension' ? 'tax extension' : 'tax return'}`, html: m.html, template: null, to: prev?.sent_to ?? null, threaded: !!prev })
+      if (!to.length) return json({ error: 'Add at least one recipient.' }, 400)
+      const subject = reSubject ?? (test ? '[TEST] ' : '') + `Update: your ${f.tax_year} ${f.stage === 'extension' ? 'tax extension' : 'tax return'}`
+      const s = await gmailSend(db, 'review', to, subject, m.html, m.text, [], { cc, ...(prev ? { threadId: prev.thread_id ?? prev.gmail_id, inReplyTo: prev.message_id } : {}) })
+      await db.from('email_log').insert({ filing_id: f.id, kind, sent_to: [...to, ...cc], subject, sender: s.sender, sent_by: u.user.id, gmail_id: s.gmailId, thread_id: s.threadId, message_id: s.messageId, link_token: null, test })
+      await db.from('activity_log').insert({ filing_id: f.id, entity_id: f.entity_id, actor: u.user.id, action: 'update_sent', details: { to: to.join(', '), ...(cc.length ? { cc: cc.join(', ') } : {}), from: s.sender, test, payments: lines.map((l) => `${l.department} ${l.tax_type} ${money(l.amount)}`).join(', ') } })
+      // the client is told: the changes count as seen. A payment still waiting on the client stays waiting;
+      // a new payment counts as confirmed once the client has answered the review.
+      const { data: fr } = await db.from('filings').select('client_responded_at').eq('id', f.id).single()
+      for (const l of lines) {
+        const patch: Record<string, unknown> = { sent_amount: l.amount, sent_method: l.method, sent_bank_last4: l.bank_last4, sent_payment_date: l.payment_date }
+        if (l.sent_amount == null && fr?.client_responded_at) { patch.response = 'confirmed'; patch.responded_at = new Date().toISOString() }
+        await db.from('payment_lines').update(patch).eq('id', l.id)
+      }
+      if (!test) for (const e of to) await db.from('email_recipients').upsert({ entity_id: f.entity_id, email: e }, { onConflict: 'entity_id,email', ignoreDuplicates: true })
+      return json({ ok: true, to: [...to, ...cc], subject, from: s.sender, link: null })
+    }
+
     const saved = await getTpl(db, kind)
     const tpl: Tpl = { subject: typeof body.subject === 'string' ? body.subject : saved.subject, body: typeof body.body === 'string' ? body.body : saved.body }
 
@@ -335,27 +377,36 @@ Deno.serve(async (req) => {
     }
     if (!to.length) return json({ error: 'Add at least one recipient.' }, 400)
 
-    // the update link opens the changed payments, plus any the client hasn't answered yet
-    const linkIds = kind === 'update' ? all.filter((l) => changed(l) || l.response === 'waiting').map((l) => l.id) : null
-    const token = kind === 'reminder' ? null : await newLink(db, f.id, client_ ? 'review' : 'paid_check', test, linkIds)
+    const token = kind === 'reminder' ? null : await newLink(db, f.id, client_ ? 'review' : 'paid_check', test, null)
     const m = build(kind, tpl, client, f.tax_year, f.stage, lines, `${SITE}/c/${token}`, atts.length > 0)
     const subject = reSubject ?? (test ? '[TEST] ' : '') + m.subject
-    const s = await gmailSend(db, client_ ? 'review' : 'auto', to, subject, m.html, m.text, atts, prev ? { threadId: prev.thread_id ?? prev.gmail_id, inReplyTo: prev.message_id } : {})
+    const s = await gmailSend(db, client_ ? 'review' : 'auto', signer ? [signer] : to, subject, m.html, m.text, atts)
 
     const now = new Date().toISOString()
-    await db.from('email_log').insert({ filing_id: f.id, kind, sent_to: to, subject, sender: s.sender, sent_by: u.user.id, gmail_id: s.gmailId, thread_id: s.threadId, message_id: s.messageId, link_token: token, test })
-    await db.from('activity_log').insert({ filing_id: f.id, entity_id: f.entity_id, actor: u.user.id, action: kind === 'review' ? 'email_sent' : kind === 'update' ? 'update_sent' : kind === 'reminder' ? 'reminder_sent' : 'payment_check_sent', details: { to: to.join(', '), from: s.sender, test, ...(kind === 'update' ? { payments: lines.map((l) => `${l.department} ${l.tax_type} ${money(l.amount)}`).join(', ') } : {}) } })
-    if (kind === 'update') {
-      for (const l of lines) await db.from('payment_lines').update({ sent_amount: l.amount, sent_method: l.method, sent_bank_last4: l.bank_last4, sent_payment_date: l.payment_date, response: 'waiting', responded_at: null, new_method: null, new_bank_id: null, new_routing_enc: null, new_account_enc: null, new_account_type: null, new_last4: null }).eq('id', l.id)
-      await db.from('filings').update({ email_sent_at: now, email_sent_by: u.user.id, client_responded_at: null, ...(f.status === 'filed' ? {} : { status: 'emailed_waiting' }) }).eq('id', f.id)
+    await db.from('email_log').insert({ filing_id: f.id, kind, sent_to: signer ? [signer] : to, subject, sender: s.sender, sent_by: u.user.id, gmail_id: s.gmailId, thread_id: s.threadId, message_id: s.messageId, link_token: token, test })
+    // the copy: everyone else, preparer on CC (if there is no one else, the preparer gets it directly)
+    let copyTo: string[] = []
+    if (signer && (others.length || cc.length)) {
+      const c = build(kind, tpl, client, f.tax_year, f.stage, lines, `${SITE}/c/${token}`, atts.length > 0, null, signer)
+      copyTo = others.length ? others : cc
+      const cs = await gmailSend(db, 'review', copyTo, subject, c.html, c.text, atts, { cc: others.length ? cc : [] })
+      await db.from('email_log').insert({ filing_id: f.id, kind: kind + '_copy', sent_to: [...others, ...cc], subject, sender: cs.sender, sent_by: u.user.id, gmail_id: cs.gmailId, thread_id: cs.threadId, message_id: cs.messageId, link_token: null, test })
     }
+    await db.from('activity_log').insert({ filing_id: f.id, entity_id: f.entity_id, actor: u.user.id, action: kind === 'review' ? 'email_sent' : kind === 'reminder' ? 'reminder_sent' : 'payment_check_sent',
+      details: { to: signer ?? to.join(', '), ...(signer && others.length ? { copy: others.join(', ') } : {}), ...(signer && cc.length ? { cc: cc.join(', ') } : {}), from: s.sender, test } })
     if (kind === 'review') {
       for (const l of lines) await db.from('payment_lines').update({ sent_amount: l.amount, sent_method: l.method, sent_bank_last4: l.bank_last4, sent_payment_date: l.payment_date, response: 'waiting', responded_at: null, new_method: null, new_bank_id: null, new_routing_enc: null, new_account_enc: null, new_account_type: null, new_last4: null }).eq('id', l.id)
       await db.from('filings').update({ email_sent_at: now, email_sent_by: u.user.id, client_responded_at: null, status: ['not_started', 'pulled_flags_open', 'ready_to_email', 'emailed_waiting', 'client_confirmed', 'client_modified_ach', 'client_modified_method'].includes(f.status) ? 'emailed_waiting' : f.status }).eq('id', f.id)
     }
-    // every address a real review / update goes to is saved to the client's recipients
-    if (client_ && !test) for (const e of to) await db.from('email_recipients').upsert({ entity_id: f.entity_id, email: e }, { onConflict: 'entity_id,email', ignoreDuplicates: true })
-    return json({ ok: true, to, subject, from: s.sender, link: token ? `${SITE}/c/${token}` : null })
+    // every address a real review goes to is saved to the client's recipients, and who signs
+    if (client_ && !test) {
+      for (const e of to) await db.from('email_recipients').upsert({ entity_id: f.entity_id, email: e }, { onConflict: 'entity_id,email', ignoreDuplicates: true })
+      if (signer) {
+        await db.from('email_recipients').update({ is_signer: false }).eq('entity_id', f.entity_id).neq('email', signer)
+        await db.from('email_recipients').update({ is_signer: true }).eq('entity_id', f.entity_id).eq('email', signer)
+      }
+    }
+    return json({ ok: true, to: signer ? [signer] : to, copy: [...copyTo, ...(others.length ? cc : [])], subject, from: s.sender, link: token ? `${SITE}/c/${token}` : null })
   } catch (e) {
     return json({ error: String((e as Error)?.message ?? e) }, 500)
   }

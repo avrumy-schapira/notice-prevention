@@ -12,6 +12,7 @@ import { EmailModal } from './EmailModal'
 import { Modal } from './Modal'
 import { OtherStates, type OtherState } from './OtherStates'
 import { ClientLink } from './ClientLink'
+import { SigningSection } from './SigningSection'
 
 type Flag = { id: string; payment_line_id: string | null; check_code: string; message: string; status: string; preparer_name: string | null; approved_at: string | null; box: string | null; box_dept: string | null; box_kind: string | null }
 type Change = { field: string; from?: string | null; to?: string | null }
@@ -526,6 +527,8 @@ export function FilingPanel({ filingId }: { filingId: string }) {
       )}
 
       <ClientLink filingId={filingId} filed={filed} isAdmin={isAdmin} refreshKey={log} onChanged={load} />
+
+      {f.stage === 'return' && <SigningSection filingId={filingId} signStatus={f.sign_status} signedAt={f.signed_at} canEdit={isAdmin && !filed} />}
 
       <section>
         <SectionTitle right={isAdmin && /^TEST[0-9A-Z]+$/.test(f.entities.client_id ?? '') ? <Button disabled={!!active} onClick={restartTest}>Restart test</Button> : undefined}>Activity</SectionTitle>

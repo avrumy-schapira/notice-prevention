@@ -109,7 +109,7 @@ async function start(db: DB, token: string) {
     if (auth.some((d) => !d.ds_template_id)) throw new Error('Your documents aren’t ready yet. Please call our office.')
     const composite = []
     let n = 0
-    for (const d of docs ?? []) {
+    for (const d of auth) {
       const { data: file, error } = await db.storage.from('filing-docs').download(d.path)
       if (error || !file) throw new Error('A document could not be loaded. Please call our office.')
       const bytes = new Uint8Array(await file.arrayBuffer())

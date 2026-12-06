@@ -189,7 +189,8 @@ export function ClientPage() {
 
   // ---- Review portal: Task 1 payments, Task 2 signatures, one panel ----
   const paymentsDone = d.state === 'used' || done || !lines.length
-  const docs = d.docs ?? []
+  // only the forms to sign (the return itself goes by email)
+  const docs = (d.docs ?? []).filter((x) => x.kind === 'authorization')
   // an extension has nothing to sign
   const nothingToSign = d.stage !== 'return' && !docs.length
   const signDone = d.sign_status === 'signed' || nothingToSign
@@ -467,7 +468,6 @@ export function ClientPage() {
                   {docs.map((x, i) => (
                     <div key={i} className="flex items-center gap-3 px-3 py-2">
                       <span className="min-w-0 flex-1 truncate text-zinc-800">{x.name.replace(/\.pdf$/i, '')}</span>
-                      <span className="text-xs text-zinc-500">{x.kind === 'authorization' ? 'Sign' : 'Read'}</span>
                     </div>
                   ))}
                 </div>

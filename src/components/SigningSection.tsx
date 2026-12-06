@@ -148,12 +148,11 @@ export function SigningSection({ filingId, signStatus, signedAt, signError, canE
       <SectionTitle>Signing</SectionTitle>
       <Card>
         <div className="flex items-center gap-3 px-4 py-3 text-sm">
-          <span className="flex-1 text-zinc-600">{status}{signStatus !== 'signed' && !docs.some((d) => d.kind === 'authorization') && ' · add the authorization forms, the client can’t sign without them'}{docs.some((d) => d.kind === 'authorization' && !d.ds_template_id) && ' · pick a template for each form'}</span>
+          <span className="flex-1 text-zinc-600">{status}{signStatus !== 'signed' && !docs.some((d) => d.kind === 'authorization') && ' · add the forms to sign'}{docs.some((d) => d.kind === 'authorization' && !d.ds_template_id) && ' · pick a template for each form'}</span>
           {signStatus && signStatus !== 'not_sent' && <Button onClick={refresh} disabled={!!busy}>{busy === 'status' ? 'Checking…' : 'Check DocuSign'}</Button>}
         </div>
         <div className="divide-y divide-zinc-100 border-t border-zinc-100">
-          {group('return', 'Return pages (the client reads them)', 'Add pages')}
-          {group('authorization', 'Authorization forms (the client signs them)', 'Add forms')}
+          {group('authorization', 'Forms to sign', 'Add forms')}
         </div>
         {signStatus === 'error' && signError && <div className="border-t border-zinc-100 px-4 py-2 text-xs text-zinc-600">{signError}</div>}
         {tplErr && <div className="border-t border-zinc-100 px-4 py-2 text-xs text-zinc-600">Templates: {tplErr}</div>}

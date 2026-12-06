@@ -178,7 +178,9 @@ export function ClientPage() {
   const ORDER = ['IRS', 'NYS', 'NYC', 'NJ']
   const rank = (r: { l: Line }) => (ORDER.indexOf(r.l.department) + 1 || 9) * 10 + (r.l.direction === 'refund' ? 5 : 0)
   const rows = combine(lines).sort((a, b) => rank(a) - rank(b))
-  const name = (l: Line) => (DEPT[l.department] ?? l.department).replace(' (federal)', '') + (l.owner ? (l.owner === 'T' ? ' (taxpayer)' : ' (spouse)') : '')
+  // taxpayer / spouse only when the same department has payments for both
+  const both = (l: Line) => !!l.owner && lines.some((o) => o.department === l.department && o.owner && o.owner !== l.owner)
+  const name = (l: Line) => (DEPT[l.department] ?? l.department).replace(' (federal)', '') + (both(l) ? (l.owner === 'T' ? ' (taxpayer)' : ' (spouse)') : '')
 
   // what the client picked for a row: keep / a saved account / a new account / card / check
   type Pick = 'keep' | 'new' | 'credit_card' | 'check' | `bank:${string}`
@@ -311,8 +313,9 @@ export function ClientPage() {
     const err1 = tried && p !== 'keep' ? problem(ans[r.ids[0]]) : null
     return (
       <div key={r.key} className="py-3">
-        <div className="flex items-center gap-4">
-          <div className="min-w-0 flex-1 sm:grid sm:grid-cols-[1.3fr_1fr_1.6fr] sm:items-center sm:gap-4">
+        {/* one fixed grid for every row on desktop, so the columns line up */}
+        <div className="flex items-center gap-4 sm:grid sm:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1.5fr)_8.5rem_72px] sm:gap-4">
+          <div className="min-w-0 flex-1 sm:contents">
             <div className="text-[15px] text-zinc-900">{name(l)}</div>
             <div className="hidden text-sm text-zinc-500 sm:block">{date}</div>
             <div className="text-sm">{how}</div>
@@ -321,9 +324,9 @@ export function ClientPage() {
             <div className={`text-[15px] font-semibold tabular-nums ${l.direction === 'refund' ? 'text-emerald-700' : 'text-zinc-900'}`}>{money(r.amount)}</div>
             <div className="text-sm text-zinc-500 sm:hidden">{date}</div>
           </div>
-          {!(l.direction === 'refund' && fixedBank(l)) && (
+          {!(l.direction === 'refund' && fixedBank(l)) ? (
             <button type="button" onClick={() => { setEditing(open ? null : r.key); setOtherAcct(null) }} className="h-9 w-[72px] shrink-0 rounded-lg border border-zinc-300 text-sm font-medium text-zinc-800 hover:bg-zinc-50">{open ? 'Close' : 'Change'}</button>
-          )}
+          ) : <div className="hidden w-[72px] sm:block" />}
         </div>
         {err1 && !open && <p className="mt-1 text-sm text-red-600">{err1}</p>}
         {open && <div className="mt-3">{editor(r)}</div>}

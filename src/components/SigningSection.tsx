@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { date } from '../lib/format'
 import { Button, Card, SectionTitle } from './ui'
-import { inputCls } from './Modal'
 
 type Doc = { id: string; name: string; path: string; created_at: string }
 
@@ -15,44 +14,20 @@ export async function callDs(body: object) {
   }
   return data
 }
-const cap = (w: string) => w.toLowerCase().replace(/(^|[\s'-])\p{L}/gu, (c) => c.toUpperCase())
-// "KLEIN, SHIMON & YIDES" -> ["Shimon Klein", "Yides Klein"]
-const peopleOf = (name: string) => {
-  const m = name.match(/^\s*([^,]+),\s*([^&]+?)\s*&\s*(.+?)\s*$/)
-  if (m) return [`${cap(m[2])} ${cap(m[1])}`, `${cap(m[3])} ${cap(m[1])}`]
-  const one = name.match(/^\s*([^,&]+),\s*([^,&]+?)\s*$/)
-  return one ? [`${cap(one[2])} ${cap(one[1])}`] : [name]
-}
 type Person = { name: string; email: string }
-type Tpl = { id: string; name: string; client: string[]; firm: string[] }
-let tplCache: Tpl[] | null = null
-// the usual template for the return, when this client has none from before
-const guess = (list: Tpl[], returnType: string, n: number) => {
-  const fit = list.filter((t) => t.client.length === n)
-  const has = (re: RegExp) => fit.find((t) => re.test(t.name) && !/test/i.test(t.name))
-  if (returnType === '1040') return n === 2 ? has(/joint/i) : has(/single/i)
-  if (returnType === '1065') return has(/8879-?PE/i)
-  if (returnType === '1120-S') return has(/8879-?S\b/i)
-  if (returnType === '1120') return has(/8879-?C\b/i)
-  return undefined
-}
 
-// Returns only. 1) upload the forms to sign, 2) set who signs (taxpayer, and spouse on a joint 1040) and the template,
-// 3) Prepare: DocuSign's own screen opens with the forms, the signers and the template's boxes; check them and press Send
-// (the client gets nothing from DocuSign), 4) the review email can go out, 5) the client signs on the site.
-export function SigningSection({ filingId, entityId, clientName, returnType, signStatus, signedAt, signError, canEdit, onChanged }: {
-  filingId: string; entityId: string; clientName: string; returnType: string | null; signStatus?: string; signedAt?: string | null; signError?: string | null; canEdit: boolean; onChanged?: () => void
+// Returns only. 1) upload the forms to sign; who signs (names from the work item, the client's email) and the template are automatic,
+// 2) Prepare: DocuSign's own screen opens with the forms, the signers and the template's boxes; check them and press Send
+// (the client gets nothing from DocuSign), 3) the review email can go out, 4) the client signs on the site.
+export function SigningSection({ filingId, signStatus, signedAt, signError, canEdit, onChanged }: {
+  filingId: string; signStatus?: string; signedAt?: string | null; signError?: string | null; canEdit: boolean; onChanged?: () => void
 }) {
   const [docs, setDocs] = useState<Doc[]>([])
   const [busy, setBusy] = useState<string | null>(null)
   const [err, setErr] = useState<string | null>(null)
-  const [people, setPeople] = useState<Person[]>([])
-  const [tpls, setTpls] = useState<Tpl[] | null>(tplCache)
-  const [tpl, setTpl] = useState<string>('')          // '' = none (place the boxes in DocuSign)
-  const [usedTpl, setUsedTpl] = useState<string | null>(null)
+  const [who, setWho] = useState<{ signers: Person[]; template: string | null; problem: string | null } | null>(null)
   const st = signStatus ?? 'not_sent'
   const locked = st !== 'not_sent' && st !== 'voided'
-  const is1040 = returnType === '1040'
 
   const load = useCallback(async () => {
     const { data } = await supabase.from('filing_documents').select('id, name, path, created_at').eq('filing_id', filingId).eq('kind', 'authorization').order('created_at')
@@ -60,29 +35,18 @@ export function SigningSection({ filingId, entityId, clientName, returnType, sig
   }, [filingId])
   useEffect(() => { load() }, [load])
 
-  // who signs: saved on this work; else from this client's last prepared return; else from the client name and the signer's email
+  // who signs and the template: automatic (names from the work item, the client's email). Prepared: what was used.
   useEffect(() => {
     (async () => {
-      const { data: mine } = await supabase.from('filings').select('signers, ds_template_id, ds_template_name').eq('id', filingId).single()
-      const { data: prev } = await supabase.from('filings').select('signers, ds_template_id').eq('entity_id', entityId).neq('id', filingId).not('signers', 'is', null).order('tax_year', { ascending: false }).limit(1)
-      setUsedTpl((mine?.ds_template_name as string) ?? null)
-      const saved = (mine?.signers ?? prev?.[0]?.signers) as Person[] | null
-      if (saved?.length) { setPeople(saved); setTpl((mine?.signers ? mine?.ds_template_id : prev?.[0]?.ds_template_id) ?? ''); return }
-      const { data: r } = await supabase.from('email_recipients').select('email, is_signer').eq('entity_id', entityId)
-      const email = (r ?? []).find((x) => x.is_signer)?.email ?? (r ?? [])[0]?.email ?? ''
-      const names = peopleOf(clientName)
-      setPeople((is1040 ? names : names.slice(0, 1)).map((name) => ({ name, email })))
-      setTpl('-')                                    // pick the usual one once the list is in
+      if (locked) {
+        const { data } = await supabase.from('filings').select('signers, ds_template_name').eq('id', filingId).single()
+        setWho(data?.signers ? { signers: data.signers as Person[], template: (data.ds_template_name as string) ?? null, problem: null } : null)
+      } else if (canEdit) {
+        try { const r = await callDs({ action: 'plan', filing_id: filingId }); setWho({ signers: r.signers, template: r.template?.name ?? null, problem: r.problem }) }
+        catch (e) { setErr((e as Error).message) }
+      }
     })()
-  }, [filingId, entityId, clientName, is1040])
-  useEffect(() => {
-    if (!canEdit || locked || tpls) return
-    callDs({ action: 'templates' }).then((r) => { tplCache = r.templates; setTpls(r.templates) }).catch((e) => setErr((e as Error).message))
-  }, [canEdit, locked, tpls])
-  useEffect(() => {
-    if (tpl !== '-' || !tpls || !people.length) return
-    setTpl(guess(tpls, returnType ?? '', people.length)?.id ?? '')
-  }, [tpl, tpls, people.length, returnType])
+  }, [filingId, locked, canEdit, signStatus])
 
   const refresh = useCallback(async () => {
     try { await callDs({ action: 'status', filing_id: filingId }); onChanged?.() } catch (e) { setErr((e as Error).message) }
@@ -126,13 +90,6 @@ export function SigningSection({ filingId, entityId, clientName, returnType, sig
     load()
   }
 
-  const setSpouse = (on: boolean) => {
-    const p = on ? [people[0], { name: is1040 ? peopleOf(clientName)[1] ?? '' : '', email: people[0]?.email ?? '' }] : people.slice(0, 1)
-    setPeople(p)
-    if (tpls) setTpl(guess(tpls, returnType ?? '', p.length)?.id ?? '')
-  }
-  const edit = (i: number, k: keyof Person, v: string) =>
-    setPeople(people.map((p, j) => (j === i ? { ...p, [k]: v } : k === 'email' && i === 0 && p.email === people[0].email ? { ...p, email: v } : p)))
   const open = async (body: object) => {
     setErr(null); setBusy('prepare')
     const w = window.open('', 'ds-prepare', 'width=1200,height=850')
@@ -143,8 +100,6 @@ export function SigningSection({ filingId, entityId, clientName, returnType, sig
     } catch (e) { w?.close(); setErr((e as Error).message) }
     setBusy(null)
   }
-  const chosen = tpls?.find((t) => t.id === tpl)
-  const mismatch = chosen && chosen.client.length !== people.length
   const redo = async () => {
     if (!confirm('Start the DocuSign over? The prepared envelope is cancelled.')) return
     setErr(null); setBusy('redo')
@@ -196,46 +151,20 @@ export function SigningSection({ filingId, entityId, clientName, returnType, sig
           )}
         </div>
 
-        <div className="border-t border-zinc-100 px-4 py-3 text-sm">
-          <div className="font-medium text-zinc-900">Who signs</div>
-          {!canEdit || locked ? (
-            <div className="mt-1 space-y-0.5 text-zinc-700">
-              {people.map((p, i) => <div key={i}>{people.length > 1 ? (is1040 ? (i === 0 ? 'Taxpayer: ' : 'Spouse: ') : `Signer ${i + 1}: `) : ''}{p.name} · <span className="text-zinc-500">{p.email}</span></div>)}
-              {usedTpl && <div className="text-zinc-500">Template: {usedTpl}</div>}
-            </div>
-          ) : (
-            <div className="mt-2 space-y-2">
-              {people.map((p, i) => (
-                <div key={i} className="grid grid-cols-[5.5rem_1fr_1fr] items-center gap-2">
-                  <span className="text-zinc-600">{is1040 ? (i === 0 ? 'Taxpayer' : 'Spouse') : people.length > 1 ? `Signer ${i + 1}` : 'Signer'}</span>
-                  <input className={inputCls} value={p.name} placeholder="Full name" onChange={(e) => edit(i, 'name', e.target.value)} />
-                  <input className={inputCls} value={p.email} placeholder="Email" onChange={(e) => edit(i, 'email', e.target.value)} />
-                </div>
-              ))}
-              <label className="flex items-center gap-2 text-zinc-700">
-                <input type="checkbox" checked={people.length === 2} onChange={(e) => setSpouse(e.target.checked)} />
-                {is1040 ? 'Joint return: the spouse signs too' : 'A second person signs'}
-              </label>
-              <div className="grid grid-cols-[5.5rem_1fr] items-center gap-2">
-                <span className="text-zinc-600">Template</span>
-                <select className={inputCls} value={tpl === '-' ? '' : tpl} onChange={(e) => setTpl(e.target.value)} disabled={!tpls}>
-                  <option value="">{tpls ? 'None: I’ll place the boxes in DocuSign' : 'Loading…'}</option>
-                  {(tpls ?? []).filter((t) => t.client.length === people.length || t.id === tpl).map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-                </select>
+        {who && (
+          <div className="border-t border-zinc-100 px-4 py-3 text-sm">
+            <div className="flex items-start gap-3">
+              <div className="flex-1 space-y-0.5 text-zinc-700">
+                <div>Signs: {who.signers.map((p) => p.name).join(' and ')}{who.signers[0]?.email ? <span className="text-zinc-500"> · {who.signers[0].email}</span> : null}</div>
+                <div className="text-zinc-500">Template: {who.template ?? 'none (place the boxes in DocuSign)'}</div>
               </div>
-              {chosen && !mismatch && (
-                <div className="pl-[6rem] text-xs text-zinc-500">
-                  {chosen.client.map((r, i) => `${r}: ${people[i]?.name || '—'}`).join(' · ')}{chosen.firm.length ? ` · then ${chosen.firm.join(', ')}` : ''}
-                </div>
+              {canEdit && !locked && (
+                <Button variant="primary" disabled={!docs.length || !!busy || !!who.problem} onClick={() => open({})}>{busy === 'prepare' ? 'Opening…' : 'Prepare in DocuSign'}</Button>
               )}
-              {mismatch && <div className="pl-[6rem] text-xs text-red-600">This template is for {chosen!.client.length} signer{chosen!.client.length === 1 ? '' : 's'}.</div>}
-              <div className="flex justify-end pt-1">
-                <Button variant="primary" disabled={!docs.length || !!busy || !!mismatch || people.some((p) => !p.name.trim() || !p.email.trim())}
-                  onClick={() => open({ signers: people, template: tpl === '-' ? '' : tpl })}>{busy === 'prepare' ? 'Opening…' : 'Prepare in DocuSign'}</Button>
-              </div>
             </div>
-          )}
-        </div>
+            {who.problem && <div className="mt-1 text-xs text-red-600">{who.problem}</div>}
+          </div>
+        )}
 
         {st === 'error' && signError && <div className="border-t border-zinc-100 px-4 py-2 text-xs text-zinc-600">{signError}</div>}
         {err && <div className="border-t border-zinc-100 px-4 py-2 text-xs text-red-600">{err}</div>}

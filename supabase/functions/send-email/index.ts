@@ -321,7 +321,7 @@ Deno.serve(async (req) => {
     // Reminder and "did it go through" go out automatically; by hand only as a test
     const test = client_ ? !!body.test : true
     const to = ((body.to ?? []) as string[]).map((s) => s.trim().toLowerCase()).filter((s) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(s))
-    const { data: f } = await db.from('filings').select('id, tax_year, stage, status, entity_id, email_sent_at, entities(name)').eq('id', body.filing_id).single()
+    const { data: f } = await db.from('filings').select('id, tax_year, stage, status, entity_id, email_sent_at, sign_status, entities(name)').eq('id', body.filing_id).single()
     if (!f) return json({ error: 'Filing not found' }, 404)
     const { data: lines0 } = await db.from('payment_lines').select(LINE_COLS).eq('filing_id', f.id).order('department')
     if (!lines0?.length) return json({ error: 'There are no payments on this filing yet. Pull from UltraTax first.' }, 400)
@@ -376,6 +376,9 @@ Deno.serve(async (req) => {
       return json({ subject: reSubject ?? (test ? '[TEST] ' : '') + m.subject, html: m.html, template: saved, to: prev?.sent_to ?? null, threaded: !!prev })
     }
     if (!to.length) return json({ error: 'Add at least one recipient.' }, 400)
+    // a return's review email goes out only after its DocuSign is prepared
+    if (kind === 'review' && f.stage === 'return' && !['ready', 'signed'].includes(f.sign_status ?? ''))
+      return json({ error: 'Prepare the DocuSign first (Signing section on the filing).' }, 400)
 
     const token = kind === 'reminder' ? null : await newLink(db, f.id, client_ ? 'review' : 'paid_check', test, null)
     const m = build(kind, tpl, client, f.tax_year, f.stage, lines, `${SITE}/c/${token}`, atts.length > 0)

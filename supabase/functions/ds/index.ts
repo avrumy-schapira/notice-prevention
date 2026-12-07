@@ -1,0 +1,229 @@
+// DocuSign for client signing (JWT grant, the firm's own account). Verify JWT must be OFF (DocuSign's webhook has no Supabase key).
+// The preparer prepares the envelope on DocuSign's own screen (opened from the filing); the client signs on the site.
+// Admin:   { action: 'prepare', filing_id, email, names }  -> draft envelope with the forms and the client(s); returns DocuSign's preparing screen
+//          { action: 'status', filing_id }                  -> re-check with DocuSign (prepared? signed?)
+//          { action: 'redo', filing_id }                    -> cancel the envelope, start over
+// Portal:  { action: 'signers' | 'start' | 'returned', token, who? }
+// Connect: POST ?hook=1
+import { createClient } from 'npm:@supabase/supabase-js@2'
+
+const SITE = 'https://notice-prevention.avrumy.workers.dev'
+const URL_ = Deno.env.get('SUPABASE_URL')!
+const FN = `${URL_}/functions/v1/ds`
+const IK = 'b75d707e-af36-41b3-b77f-8fa9fefcc109'          // integration key (not secret)
+const USER = '06a99a9b-181f-4690-856a-d2e37ed9c0bd'        // the DocuSign user envelopes are sent as
+const ACCOUNT = 'ae4c527b-1607-4e84-a203-26143d735889'     // API account id
+const AUTH = 'account.docusign.com'                         // production
+const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type' }
+const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { ...cors, 'Content-Type': 'application/json' } })
+type DB = ReturnType<typeof createClient>
+
+// ---------- JWT grant ----------
+const b64url = (b: Uint8Array | string) => {
+  const bytes = typeof b === 'string' ? new TextEncoder().encode(b) : b
+  let s = ''; for (const x of bytes) s += String.fromCharCode(x)
+  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+}
+const derLen = (n: number) => n < 128 ? [n] : n < 256 ? [0x81, n] : n < 65536 ? [0x82, n >> 8, n & 255] : [0x83, n >> 16, (n >> 8) & 255, n & 255]
+// DocuSign gives a PKCS#1 key ("BEGIN RSA PRIVATE KEY"); WebCrypto wants PKCS#8: wrap it
+function pkcs8(pem: string): Uint8Array {
+  const body = pem.replace(/-----[^-]+-----/g, '').replace(/\s+/g, '')
+  const der = Uint8Array.from(atob(body), (c) => c.charCodeAt(0))
+  if (!pem.includes('BEGIN RSA PRIVATE KEY')) return der
+  const algo = [0x30, 0x0d, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01, 0x05, 0x00]
+  const oct = [0x04, ...derLen(der.length)]
+  const inner = [0x02, 0x01, 0x00, ...algo, ...oct]
+  const total = inner.length + der.length
+  const out = new Uint8Array([0x30, ...derLen(total), ...inner, ...der])
+  return out
+}
+let cached: { token: string; base: string; until: number } | null = null
+async function ds(): Promise<{ token: string; base: string }> {
+  if (cached && cached.until > Date.now()) return cached
+  const pem = Deno.env.get('DOCUSIGN_PRIVATE_KEY')
+  if (!pem) throw new Error('DocuSign key is missing in Supabase secrets (DOCUSIGN_PRIVATE_KEY).')
+  const key = await crypto.subtle.importKey('pkcs8', pkcs8(pem), { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['sign'])
+  const now = Math.floor(Date.now() / 1000)
+  const head = b64url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }))
+  const claims = b64url(JSON.stringify({ iss: IK, sub: USER, aud: AUTH, iat: now, exp: now + 3600, scope: 'signature impersonation' }))
+  const sig = new Uint8Array(await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, new TextEncoder().encode(`${head}.${claims}`)))
+  const tr = await fetch(`https://${AUTH}/oauth/token`, {
+    method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: `${head}.${claims}.${b64url(sig)}` }),
+  })
+  const t = await tr.json()
+  if (!tr.ok) throw new Error(t.error === 'consent_required' ? 'DocuSign needs the one-time Allow (consent) first.' : `DocuSign sign-in failed: ${t.error ?? tr.status}`)
+  const ur = await fetch(`https://${AUTH}/oauth/userinfo`, { headers: { Authorization: `Bearer ${t.access_token}` } })
+  const ui = await ur.json()
+  const acct = (ui.accounts ?? []).find((a: { account_id: string }) => a.account_id === ACCOUNT)
+  if (!acct) throw new Error('This DocuSign user has no access to the firm account.')
+  cached = { token: t.access_token, base: `${acct.base_uri}/restapi/v2.1/accounts/${ACCOUNT}`, until: Date.now() + (Number(t.expires_in ?? 3600) - 300) * 1000 }
+  return cached
+}
+async function api(path: string, init: RequestInit = {}) {
+  const { token, base } = await ds()
+  const r = await fetch(base + path, { ...init, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', ...(init.headers ?? {}) } })
+  const b = r.status === 204 ? {} : await r.json()
+  if (!r.ok) throw new Error(`DocuSign: ${b.message ?? b.errorCode ?? r.status}`)
+  return b
+}
+
+
+// ---------- signers and status ----------
+const cap = (w: string) => w.toLowerCase().replace(/(^|[\s'-])\p{L}/gu, (c) => c.toUpperCase())
+// "KLEIN, SHIMON & YIDES" -> ["Shimon Klein", "Yides Klein"]
+function people(name: string): string[] {
+  const m = name.match(/^\s*([^,]+),\s*([^&]+?)\s*&\s*(.+?)\s*$/)
+  if (m) return [`${cap(m[2])} ${cap(m[1])}`, `${cap(m[3])} ${cap(m[1])}`]
+  const one = name.match(/^\s*([^,&]+),\s*([^,&]+?)\s*$/)
+  return one ? [`${cap(one[2])} ${cap(one[1])}`] : [name]
+}
+// the client's signers (embedded: they sign on the site, DocuSign never emails them), in order, with their signature boxes
+type Who = { recipientId: string; clientUserId: string; name: string; email: string; status: string; order: number; boxes: number }
+async function signersOf(envelopeId: string): Promise<Who[]> {
+  const rs = await api(`/envelopes/${envelopeId}/recipients?include_tabs=true`)
+  return ((rs.signers ?? []) as Record<string, unknown>[]).filter((x) => x.clientUserId)
+    .map((x) => ({ recipientId: String(x.recipientId), clientUserId: String(x.clientUserId), name: String(x.name ?? ''), email: String(x.email ?? ''), status: String(x.status ?? ''),
+      order: Number(x.routingOrder ?? 1), boxes: (((x.tabs ?? {}) as Record<string, unknown[]>).signHereTabs ?? []).length }))
+    .sort((a, b) => a.order - b.order || Number(a.recipientId) - Number(b.recipientId))
+}
+// not_sent -> preparing (draft on DocuSign) -> ready (prepared, waiting for the client) -> signed; or declined / voided / error
+async function refresh(db: DB, filingId: string) {
+  const { data: f } = await db.from('filings').select('id, entity_id, ds_envelope_id, sign_status').eq('id', filingId).single()
+  if (!f?.ds_envelope_id) return f?.sign_status ?? 'not_sent'
+  const e = await api(`/envelopes/${f.ds_envelope_id}`)
+  const mine = await signersOf(f.ds_envelope_id)
+  let st = 'preparing', err: string | null = null
+  if (e.status === 'declined') st = 'declined'
+  else if (e.status === 'voided') st = 'voided'
+  else if (e.status === 'completed' || (mine.length > 0 && mine.every((x) => x.status === 'completed'))) st = 'signed'
+  else if (e.status === 'sent' || e.status === 'delivered') {
+    const none = mine.filter((x) => x.boxes === 0)
+    if (!mine.length || none.length) { st = 'error'; err = `No signature box was placed for ${none.map((x) => x.name).join(' and ') || 'the client'}. Press Redo and prepare it again.` }
+    else st = 'ready'
+  }
+  if (st !== f.sign_status) {
+    await db.from('filings').update({ sign_status: st, signed_at: st === 'signed' ? (e.completedDateTime ?? new Date().toISOString()) : null, sign_error: err,
+      ...(st === 'ready' ? { sign_sent_at: new Date().toISOString() } : {}) }).eq('id', f.id)
+    const act: Record<string, string> = { ready: 'signing_prepared', signed: 'client_signed', declined: 'client_declined_signing', voided: 'signing_voided', error: 'signing_problem' }
+    if (act[st]) await db.from('activity_log').insert({ filing_id: f.id, entity_id: f.entity_id, action: act[st], details: err ? { error: err } : {} })
+  }
+  return st
+}
+
+// ---------- prepare (firm) ----------
+async function prepare(db: DB, filingId: string, email: string, names: string[]) {
+  const { data: f } = await db.from('filings').select('id, entity_id, stage, tax_year, status, ds_envelope_id, sign_status, entities(name)').eq('id', filingId).single()
+  if (!f) throw new Error('Filing not found.')
+  if (f.status === 'filed') throw new Error('This return was already filed.')
+  let id = f.sign_status === 'preparing' ? f.ds_envelope_id : null
+  if (!id) {
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new Error('Enter the signer’s email.')
+    names = names.map((n) => n.trim()).filter(Boolean)
+    if (!names.length) throw new Error('Enter who signs.')
+    if (f.ds_envelope_id && ['ready', 'error'].includes(f.sign_status)) throw new Error('This return was already prepared. Press Redo first.')
+    const { data: rows } = await db.from('filing_documents').select('name, path').eq('filing_id', f.id).eq('kind', 'authorization').order('created_at')
+    if (!rows?.length) throw new Error('Upload the forms to sign first.')
+    const documents: unknown[] = []
+    for (const [i, d] of rows.entries()) {
+      const { data: file, error } = await db.storage.from('filing-docs').download(d.path)
+      if (error || !file) throw new Error(`${d.name} could not be loaded.`)
+      const b = new Uint8Array(await file.arrayBuffer())
+      let bin = ''; for (let j = 0; j < b.length; j += 0x8000) bin += String.fromCharCode(...b.subarray(j, j + 0x8000))
+      documents.push({ documentId: String(i + 1), name: d.name.replace(/\.pdf$/i, ''), fileExtension: 'pdf', documentBase64: btoa(bin) })
+    }
+    const client = (f.entities as unknown as { name: string }).name
+    const e = await api('/envelopes', { method: 'POST', body: JSON.stringify({
+      status: 'created', documents,
+      emailSubject: `${client}: ${f.tax_year} ${f.stage === 'extension' ? 'tax extension' : 'tax return'}, e-file authorization`,
+      // the client signs on the site (clientUserId): DocuSign sends the client nothing
+      recipients: { signers: names.map((n, i) => ({ recipientId: String(i + 1), routingOrder: String(i + 1), email, name: n, clientUserId: String(i + 1) })) },
+      customFields: { textCustomFields: [{ name: 'filing_id', value: f.id, show: 'false' }] },
+      eventNotification: {
+        url: `${FN}?hook=1`, loggingEnabled: 'true', requireAcknowledgment: 'true', includeDocuments: 'false',
+        eventData: { version: 'restv2.1', format: 'json' },
+        envelopeEvents: [{ envelopeEventStatusCode: 'sent' }, { envelopeEventStatusCode: 'completed' }, { envelopeEventStatusCode: 'declined' }, { envelopeEventStatusCode: 'voided' }],
+        recipientEvents: [{ recipientEventStatusCode: 'Completed' }, { recipientEventStatusCode: 'Declined' }],
+      },
+    }) })
+    id = e.envelopeId as string
+    await db.from('filings').update({ ds_envelope_id: id, sign_status: 'preparing', sign_error: null, signed_at: null }).eq('id', f.id)
+    await db.from('activity_log').insert({ filing_id: f.id, entity_id: f.entity_id, action: 'signing_preparing', details: { signers: names.join(', '), email } })
+  }
+  // DocuSign's preparing screen: place the boxes (or apply a matching template), then Send
+  const v = await api(`/envelopes/${id}/views/sender`, { method: 'POST', body: JSON.stringify({ returnUrl: `${SITE}/ds-prepared` }) })
+  return v.url as string
+}
+async function redo(db: DB, filingId: string) {
+  const { data: f } = await db.from('filings').select('id, entity_id, ds_envelope_id, sign_status').eq('id', filingId).single()
+  if (!f) throw new Error('Filing not found.')
+  if (f.sign_status === 'signed') throw new Error('The client already signed.')
+  if (f.ds_envelope_id) {
+    const e = await api(`/envelopes/${f.ds_envelope_id}`).catch(() => null)
+    if (e?.status === 'created') await api('/folders/recyclebin', { method: 'PUT', body: JSON.stringify({ envelopeIds: [f.ds_envelope_id] }) }).catch(() => {})
+    else if (e && !['voided', 'completed', 'declined'].includes(e.status)) await api(`/envelopes/${f.ds_envelope_id}`, { method: 'PUT', body: JSON.stringify({ status: 'voided', voidedReason: 'Prepared again' }) })
+  }
+  await db.from('filings').update({ ds_envelope_id: null, sign_status: 'not_sent', sign_error: null, sign_sent_at: null, signed_at: null }).eq('id', f.id)
+  await db.from('activity_log').insert({ filing_id: f.id, entity_id: f.entity_id, action: 'signing_redo', details: {} })
+}
+
+// ---------- client signing ----------
+async function start(db: DB, token: string, who?: string) {
+  const { data: l } = await db.from('client_links').select('filing_id, purpose, expires_at, cancelled_at').eq('token', token).single()
+  if (!l || l.purpose !== 'review') throw new Error('This link isn’t valid.')
+  if (l.cancelled_at) throw new Error('This link is no longer active. Please call our office.')
+  if (new Date(l.expires_at) < new Date()) throw new Error('This link has expired. Please call our office.')
+  const st = await refresh(db, l.filing_id)
+  const { data: f } = await db.from('filings').select('ds_envelope_id, status').eq('id', l.filing_id).single()
+  if (f?.status === 'filed') throw new Error('This return was already filed.')
+  if (st === 'signed') throw new Error('Everything is already signed. Thank you.')
+  if (st !== 'ready' || !f?.ds_envelope_id) throw new Error('Your documents aren’t ready yet. We’ll email you when they are.')
+  const open = (await signersOf(f.ds_envelope_id)).filter((x) => x.status !== 'completed')
+  const s = open.find((x) => x.clientUserId === who) ?? open[0]
+  if (!s) throw new Error('Everything is already signed. Thank you.')
+  const v = await api(`/envelopes/${f.ds_envelope_id}/views/recipient`, { method: 'POST', body: JSON.stringify({
+    authenticationMethod: 'none', email: s.email, userName: s.name, clientUserId: s.clientUserId, recipientId: s.recipientId, returnUrl: `${SITE}/c/${token}?signed=1`,
+    frameAncestors: [SITE, 'https://apps.docusign.com'], messageOrigins: ['https://apps.docusign.com'] }) })
+  return v.url as string
+}
+
+Deno.serve(async (req) => {
+  if (req.method === 'OPTIONS') return new Response('ok', { headers: cors })
+  const db = createClient(URL_, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!)
+  if (new URL(req.url).searchParams.get('hook')) {
+    // re-read the envelope from DocuSign (the body is not trusted); always 200
+    try {
+      const b = await req.json()
+      const id = b?.data?.envelopeId ?? b?.envelopeId
+      if (id) { const { data: f } = await db.from('filings').select('id').eq('ds_envelope_id', id).maybeSingle(); if (f) await refresh(db, f.id) }
+    } catch (e) { console.error('hook', e) }
+    return new Response('ok')
+  }
+  try {
+    const body = await req.json()
+    if (body.action === 'signers' || body.action === 'start' || body.action === 'returned') {
+      const { data: l } = await db.from('client_links').select('filing_id').eq('token', String(body.token)).maybeSingle()
+      if (!l) return json({ error: 'Link not found' }, 404)
+      if (body.action === 'start') {
+        try { return json({ url: await start(db, String(body.token), body.who), ik: IK }) }
+        catch (e) { const m = String((e as Error).message); return json({ error: m.startsWith('DocuSign') ? 'Signing isn’t available right now. Please try again later or call our office.' : m }, 400) }
+      }
+      const status = await refresh(db, l.filing_id)
+      if (body.action === 'returned') return json({ status })
+      const { data: f } = await db.from('filings').select('ds_envelope_id').eq('id', l.filing_id).single()
+      const list = f?.ds_envelope_id && ['ready', 'signed'].includes(status) ? await signersOf(f.ds_envelope_id) : []
+      return json({ status, signers: list.map((x) => ({ id: x.clientUserId, name: x.name, signed: x.status === 'completed' })) })
+    }
+    // firm
+    const asUser = createClient(URL_, Deno.env.get('SUPABASE_ANON_KEY')!, { global: { headers: { Authorization: req.headers.get('Authorization') ?? '' } } })
+    const { data: role } = await asUser.rpc('my_role')
+    if (role !== 'admin') return json({ error: 'Only the admin can do this.' }, 403)
+    if (body.action === 'prepare') return json({ url: await prepare(db, String(body.filing_id), String(body.email ?? '').trim().toLowerCase(), (body.names ?? []) as string[]) })
+    if (body.action === 'status') return json({ status: await refresh(db, String(body.filing_id)) })
+    if (body.action === 'redo') { await redo(db, String(body.filing_id)); return json({ ok: true }) }
+    if (body.action === 'people') return json({ names: people(String(body.name ?? '')) })
+    return json({ error: 'Unknown action' }, 400)
+  } catch (e) {
+    return json({ error: String((e as Error)?.message ?? e) }, 500)
+  }
+})

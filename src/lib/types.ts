@@ -79,7 +79,7 @@ export type Filing = {
   payment_lines: PaymentLine[]
   flags?: { status: string; check_code: string; payment_line_id: string | null; box?: string | null }[]
   box_fix_requests?: { box: string; requested_at?: string }[]
-  sign_status?: 'not_sent' | 'sent' | 'signed' | 'declined' | 'voided' | 'error'
+  sign_status?: 'not_sent' | 'preparing' | 'ready' | 'sent' | 'signed' | 'declined' | 'voided' | 'error'
   signed_at?: string | null
   sign_error?: string | null
   client_links?: { created_at: string; expires_at: string; used_at: string | null; cancelled_at: string | null }[]

@@ -20,8 +20,8 @@ export async function callSendEmail(body: object) {
 type Tpl = { subject: string; body: string }
 
 // Review email to the client (or, with `update`, a reply in the same thread with only the changed payments)
-export function EmailModal({ filingId, entityId, stage, openFlags, update = false, onClose, onSent }: {
-  filingId: string; entityId: string; stage: string; openFlags: number; update?: boolean; onClose: () => void; onSent: () => void
+export function EmailModal({ filingId, entityId, stage, openFlags, signReady = true, update = false, onClose, onSent }: {
+  filingId: string; entityId: string; stage: string; openFlags: number; signReady?: boolean; update?: boolean; onClose: () => void; onSent: () => void
 }) {
   const kind = update ? 'update' : 'review'
   const [to, setTo] = useState<string[]>([])
@@ -106,7 +106,9 @@ export function EmailModal({ filingId, entityId, stage, openFlags, update = fals
     } catch (e) { setErr((e as Error).message) } finally { setBusy(false) }
   }
 
-  const blocked = !update && openFlags > 0
+  // a return's review email waits for its DocuSign to be prepared
+  const notPrepared = !update && stage === 'return' && !signReady
+  const blocked = (!update && openFlags > 0) || notPrepared
   const edited = tpl && orig && (tpl.subject !== orig.subject || tpl.body !== orig.body)
   const more = suggest.filter((s) => !to.includes(s.email))
   const sgNow = signer && to.includes(signer) ? signer : to[0]
@@ -177,7 +179,8 @@ export function EmailModal({ filingId, entityId, stage, openFlags, update = fals
           )}
         </div>
 
-        {blocked && <p className="text-sm text-amber-700">Clear the {openFlags} open check{openFlags > 1 ? 's' : ''} first.</p>}
+        {!update && openFlags > 0 && <p className="text-sm text-amber-700">Clear the {openFlags} open check{openFlags > 1 ? 's' : ''} first.</p>}
+        {notPrepared && <p className="text-sm text-amber-700">Prepare the DocuSign first (Signing section on the filing). The email can go out once it’s prepared.</p>}
         {err && <p className="text-sm text-red-600">{err}</p>}
 
         <div className="flex items-center gap-3">

@@ -349,7 +349,7 @@ export function FilingPanel({ filingId }: { filingId: string }) {
           </div>
         </Modal>
       )}
-      {emailing && <EmailModal filingId={filingId} entityId={f.entities.id} stage={f.stage} openFlags={openBlocking.length} update={emailing === 'update'} onClose={() => setEmailing(false)} onSent={load} />}
+      {emailing && <EmailModal filingId={filingId} entityId={f.entities.id} stage={f.stage} openFlags={openBlocking.length} signReady={['ready', 'signed'].includes(f.sign_status ?? '')} update={emailing === 'update'} onClose={() => setEmailing(false)} onSent={load} />}
       <Card>
         <div className="flex h-16 items-center justify-between border-b border-zinc-100 px-5">
           <ProgressLabel p={progress(f)} wide />
@@ -528,7 +528,7 @@ export function FilingPanel({ filingId }: { filingId: string }) {
 
       <ClientLink filingId={filingId} filed={filed} isAdmin={isAdmin} refreshKey={log} onChanged={load} />
 
-      {f.stage === 'return' && <SigningSection filingId={filingId} signStatus={f.sign_status} signedAt={f.signed_at} signError={f.sign_error} canEdit={isAdmin && !filed} onChanged={load} />}
+      {f.stage === 'return' && <SigningSection filingId={filingId} entityId={f.entities.id} clientName={f.entities.name} signStatus={f.sign_status} signedAt={f.signed_at} signError={f.sign_error} canEdit={isAdmin && !filed} onChanged={load} />}
 
       <section>
         <SectionTitle right={isAdmin && /^TEST[0-9A-Z]+$/.test(f.entities.client_id ?? '') ? <Button disabled={!!active} onClick={restartTest}>Restart test</Button> : undefined}>Activity</SectionTitle>

@@ -79,7 +79,7 @@ export function ClientPage() {
   const [signing, setSigning] = useState(false)
   const [signMsg, setSignMsg] = useState<string | null>(null)
   const callDs = async (body: object) => {
-    const { data, error } = await supabase.functions.invoke('docusign', { body })
+    const { data, error } = await supabase.functions.invoke('ds', { body })
     if (error) {
       let msg = error.message
       try { msg = (await (error as { context?: Response }).context?.json())?.error ?? msg } catch { /* keep */ }
@@ -92,7 +92,7 @@ export function ClientPage() {
   // who signs: from DocuSign once the envelope exists; before that from the name ("KLEIN, SHIMON & YIDES" = two)
   const [signers, setSigners] = useState<{ id: string; name: string; signed: boolean }[]>([])
   const loadSigners = () => callDs({ action: 'signers', token }).then((r) => { setSigners(r.signers ?? []); if (r.status === 'signed') load() }).catch(() => {})
-  useEffect(() => { if (tab === 2 && d && 'sign_status' in d && d.sign_status === 'sent') loadSigners() }, [tab, d && 'sign_status' in d ? d.sign_status : null]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (tab === 2 && d && 'sign_status' in d && ['ready', 'sent'].includes(d.sign_status ?? '')) loadSigners() }, [tab, d && 'sign_status' in d ? d.sign_status : null]) // eslint-disable-line react-hooks/exhaustive-deps
   const afterSigning = (ev?: string) => {
     setFocused(false); setSigning(false)
     if (ev === 'decline') setSignMsg('You declined to sign. If this was a mistake, please call our office.')
@@ -466,7 +466,7 @@ export function ClientPage() {
                 <h2 className="mt-3 font-semibold">Nothing to sign</h2>
                 <p className="mt-1 max-w-sm text-sm text-zinc-600">There are no documents to sign for this {d.stage === 'extension' ? 'extension' : 'return'}.</p>
               </>
-            ) : !docs.some((x) => x.kind === 'authorization') ? (
+            ) : !['ready', 'sent'].includes(d.sign_status ?? '') ? (
               <>
                 <h2 className="mt-3 font-semibold">Documents to sign</h2>
                 <p className="mt-1 max-w-sm text-sm text-zinc-600">Your documents aren’t ready yet. We’ll email you when they are.</p>

@@ -52,12 +52,19 @@ function Routed() {
   )
 }
 
+// DocuSign's preparing screen comes back here (in the pop-up): tell the filing page, then close
+function DsPrepared() {
+  useEffect(() => { try { window.opener?.postMessage('ds-prepared', '*') } catch { /* no opener */ } const t = setTimeout(() => window.close(), 400); return () => clearTimeout(t) }, [])
+  return <div className="mx-auto max-w-md p-10 text-center text-sm text-zinc-700"><h1 className="mb-2 text-lg font-semibold text-zinc-900">Done in DocuSign</h1>You can close this window.</div>
+}
+
 export default function App() {
   return (
     <AuthProvider>
       <BrowserRouter>
         <Routes>
           <Route path="/c/:token" element={<ClientPage />} />
+          <Route path="/ds-prepared" element={<DsPrepared />} />
           <Route path="/ds-template-done" element={<div className="mx-auto max-w-md p-10 text-center text-sm text-zinc-700"><h1 className="mb-2 text-lg font-semibold text-zinc-900">Template saved</h1>You can close this tab and go back to the filing.</div>} />
           <Route path="/ds-consent" element={<div className="mx-auto max-w-md p-10 text-center text-sm text-zinc-700"><h1 className="mb-2 text-lg font-semibold text-zinc-900">DocuSign is connected</h1>You can close this page.</div>} />
           <Route path="*" element={<Routed />} />

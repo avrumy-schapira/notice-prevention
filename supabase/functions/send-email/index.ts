@@ -134,14 +134,16 @@ function build(kind: string, tpl: Tpl, client: string, year: number, stage: stri
     text: [...banks.map((b) => `Please make sure the funds are available in your account ending ${b}.`),
       ...self.map((l) => `${pName(l)}, ${money(l.amount)}: please make sure to pay this by ${dateTxt} at ${payAt(l)}.`)].join('\n'),
   }
-  const label = kind === 'paid_check' ? 'Let us know if these payments went through' : kind === 'update' ? 'Review the update' : 'Review your payment information'
-  blocks.button = kind === 'reminder' ? { html: '', text: '' } : { html: plain ? btn(link, label) : buttonCard(link, kind === 'paid_check' ? 'Confirm payments' : 'Review update'), text: `${label}: ${link}` }
+  // a return: the client confirms the payments and signs on the same page
+  const signToo = stage === 'return' && kind === 'review'
+  const label = kind === 'paid_check' ? 'Let us know if these payments went through' : kind === 'update' ? 'Review the update' : signToo ? 'Confirm Payments & Sign' : 'Review your payment information'
+  blocks.button = kind === 'reminder' ? { html: '', text: '' } : { html: plain ? btn(link, label) : buttonCard(link, kind === 'paid_check' ? 'Confirm payments' : signToo ? 'Confirm Payments & Sign' : 'Review update'), text: `${label}: ${link}` }
   // the copy to everyone but the signer: no button, just who has it
   if (copyFor) blocks.button = { html: P(`<i>This is a copy. The link to review and confirm was sent to ${esc(copyFor)}.</i>`), text: `This is a copy. The link to review and confirm was sent to ${copyFor}.` }
   // return only: e-file authorization by DocuSign, copy on the portal
   blocks.docusign = stage === 'return' && kind === 'review'
-    ? { html: P('<b>You will receive a DocuSign shortly for your e-file authorization. Please make sure to complete it within the next 2 days so we can file your return.</b>') + P('A copy of the return will be available on our portal for your records.'),
-        text: 'You will receive a DocuSign shortly for your e-file authorization. Please make sure to complete it within the next 2 days so we can file your return.\n\nA copy of the return will be available on our portal for your records.' }
+    ? { html: P('<b>Please make sure to complete it within the next 2 days so we can file your return.</b>') + P('A copy of the return will be available on our portal for your records.'),
+        text: 'Please make sure to complete it within the next 2 days so we can file your return.\n\nA copy of the return will be available on our portal for your records.' }
     : { html: '', text: '' }
   blocks.attachment = hasAttachment ? { html: P('Please find attached a copy of your tax return for your review.'), text: 'Please find attached a copy of your tax return for your review.' } : { html: '', text: '' }
 
@@ -294,7 +296,7 @@ Deno.serve(async (req) => {
     if (body.kind === 'resend') {
       const { data: l } = await db.from('client_links').select('token, filing_id, purpose, expires_at, used_at, cancelled_at, test').eq('token', body.token).eq('filing_id', body.filing_id).single()
       if (!l) return json({ error: 'Link not found.' }, 404)
-      const { data: lf } = await db.from('filings').select('id, status, entity_id').eq('id', l.filing_id).single()
+      const { data: lf } = await db.from('filings').select('id, status, entity_id, stage').eq('id', l.filing_id).single()
       if (!lf) return json({ error: 'Filing not found' }, 404)
       if (lf.status === 'filed') return json({ error: 'This return was already filed.' }, 400)
       if (l.used_at) return json({ error: 'The client already answered this link.' }, 400)
@@ -306,7 +308,7 @@ Deno.serve(async (req) => {
       const until = renew ? new Date(Date.now() + 30 * 864e5).toISOString() : l.expires_at as string
       const untilTxt = new Date(until).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'America/New_York' })
       const href = `${SITE}/c/${l.token}`
-      const label = l.purpose === 'paid_check' ? 'Confirm payments' : 'Review your payments'
+      const label = l.purpose === 'paid_check' ? 'Confirm payments' : lf.stage === 'return' ? 'Confirm Payments & Sign' : 'Review your payments'
       const html = shellCard(P('Here is your link again.') + buttonCard(href, label) + `<p style="margin:0;color:#71717a;font-size:13px;">This link works until ${untilTxt}.</p>`)
       const text = `Here is your link again.\n\n${label}: ${href}\n\nThis link works until ${untilTxt}.`
       const subject = 'Re: ' + first.subject.replace(/^(Re: )+/, '')

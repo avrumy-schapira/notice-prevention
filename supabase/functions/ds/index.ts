@@ -1,6 +1,7 @@
 // DocuSign for client signing (JWT grant, the firm's own account). Verify JWT must be OFF (DocuSign's webhook has no Supabase key).
 // The preparer prepares the envelope on DocuSign's own screen (opened from the filing); the client signs on the site.
-// Admin:   { action: 'prepare', filing_id, email, names }  -> draft envelope with the forms and the client(s); returns DocuSign's preparing screen
+// Admin:   { action: 'prepare', filing_id, signers, template } -> draft envelope (from the template, roles filled in); returns DocuSign's preparing screen
+//          { action: 'templates' }                          -> the firm's DocuSign templates with their client roles
 //          { action: 'status', filing_id }                  -> re-check with DocuSign (prepared? signed?)
 //          { action: 'redo', filing_id }                    -> cancel the envelope, start over
 // Portal:  { action: 'signers' | 'start' | 'returned', token, who? }
@@ -70,14 +71,6 @@ async function api(path: string, init: RequestInit = {}) {
 
 
 // ---------- signers and status ----------
-const cap = (w: string) => w.toLowerCase().replace(/(^|[\s'-])\p{L}/gu, (c) => c.toUpperCase())
-// "KLEIN, SHIMON & YIDES" -> ["Shimon Klein", "Yides Klein"]
-function people(name: string): string[] {
-  const m = name.match(/^\s*([^,]+),\s*([^&]+?)\s*&\s*(.+?)\s*$/)
-  if (m) return [`${cap(m[2])} ${cap(m[1])}`, `${cap(m[3])} ${cap(m[1])}`]
-  const one = name.match(/^\s*([^,&]+),\s*([^,&]+?)\s*$/)
-  return one ? [`${cap(one[2])} ${cap(one[1])}`] : [name]
-}
 // the client's signers (embedded: they sign on the site, DocuSign never emails them), in order, with their signature boxes
 type Who = { recipientId: string; clientUserId: string; name: string; email: string; status: string; order: number; boxes: number }
 async function signersOf(envelopeId: string): Promise<Who[]> {
@@ -111,33 +104,87 @@ async function refresh(db: DB, filingId: string) {
   return st
 }
 
+// ---------- templates ----------
+// a template's roles: the firm's role has a firm email set in the template (e.g. Primary CPA, Mendel) and stays as is;
+// the other roles are the client's, in order of their number (Tax Payer 1 = taxpayer / officer, Tax Payer 2 = spouse)
+const FIRM = /@schapiracpa\.com$/i
+type Role = { recipientId: string; roleName: string; order: string; name: string; email: string }
+const num = (r: Role) => Number(r.roleName.match(/(\d+)\s*$/)?.[1] ?? NaN)
+function rolesOf(t: Record<string, unknown>) {
+  const all: Role[] = ((((t.recipients ?? {}) as Record<string, unknown[]>).signers ?? []) as Record<string, unknown>[])
+    .map((x) => ({ recipientId: String(x.recipientId), roleName: String(x.roleName ?? ''), order: String(x.routingOrder ?? '1'), name: String(x.name ?? ''), email: String(x.email ?? '') }))
+  const client = all.filter((x) => !FIRM.test(x.email))
+    .sort((a, b) => (num(a) - num(b)) || Number(a.order) - Number(b.order) || Number(a.recipientId) - Number(b.recipientId))
+  return { client, firm: all.filter((x) => FIRM.test(x.email)) }
+}
+async function templates() {
+  const r = await api('/templates?count=200&order_by=name&include=recipients')
+  return ((r.envelopeTemplates ?? []) as Record<string, unknown>[]).map((t) => {
+    const { client, firm } = rolesOf(t)
+    return { id: String(t.templateId), name: String(t.name ?? '').trim(), client: client.map((x) => x.roleName), firm: firm.map((x) => x.name || x.roleName) }
+  }).filter((t) => t.name)
+}
+
 // ---------- prepare (firm) ----------
-async function prepare(db: DB, filingId: string, email: string, names: string[]) {
+// signers: [{ name, email }] — the taxpayer (or officer) first, then the spouse. template: a DocuSign template id or '' (place the boxes yourself)
+type Person = { name: string; email: string }
+async function prepare(db: DB, filingId: string, signers: Person[], template: string) {
   const { data: f } = await db.from('filings').select('id, entity_id, stage, tax_year, status, ds_envelope_id, sign_status, entities(name)').eq('id', filingId).single()
   if (!f) throw new Error('Filing not found.')
   if (f.status === 'filed') throw new Error('This return was already filed.')
-  let id = f.sign_status === 'preparing' ? f.ds_envelope_id : null
-  if (!id) {
-    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new Error('Enter the signer’s email.')
-    names = names.map((n) => n.trim()).filter(Boolean)
-    if (!names.length) throw new Error('Enter who signs.')
-    if (f.ds_envelope_id && ['ready', 'error'].includes(f.sign_status)) throw new Error('This return was already prepared. Press Redo first.')
-    const { data: rows } = await db.from('filing_documents').select('name, path').eq('filing_id', f.id).eq('kind', 'authorization').order('created_at')
-    if (!rows?.length) throw new Error('Upload the forms to sign first.')
-    const documents: unknown[] = []
-    for (const [i, d] of rows.entries()) {
-      const { data: file, error } = await db.storage.from('filing-docs').download(d.path)
-      if (error || !file) throw new Error(`${d.name} could not be loaded.`)
-      const b = new Uint8Array(await file.arrayBuffer())
-      let bin = ''; for (let j = 0; j < b.length; j += 0x8000) bin += String.fromCharCode(...b.subarray(j, j + 0x8000))
-      documents.push({ documentId: String(i + 1), name: d.name.replace(/\.pdf$/i, ''), fileExtension: 'pdf', documentBase64: btoa(bin) })
-    }
-    const client = (f.entities as unknown as { name: string }).name
-    const e = await api('/envelopes', { method: 'POST', body: JSON.stringify({
-      status: 'created', documents,
-      emailSubject: `${client}: ${f.tax_year} ${f.stage === 'extension' ? 'tax extension' : 'tax return'}, e-file authorization`,
-      // the client signs on the site (clientUserId): DocuSign sends the client nothing
-      recipients: { signers: names.map((n, i) => ({ recipientId: String(i + 1), routingOrder: String(i + 1), email, name: n, clientUserId: String(i + 1) })) },
+  // already a draft: open it again
+  if (f.sign_status === 'preparing' && f.ds_envelope_id) return senderView(f.ds_envelope_id)
+  if (f.ds_envelope_id && ['ready', 'error', 'declined'].includes(f.sign_status)) throw new Error('This return was already prepared. Press Redo first.')
+
+  signers = (signers ?? []).map((p) => ({ name: String(p?.name ?? '').replace(/\s+/g, ' ').trim(), email: String(p?.email ?? '').trim().toLowerCase() }))
+  if (!signers.length || signers.length > 2) throw new Error('Enter who signs.')
+  for (const [i, p] of signers.entries()) {
+    const who = i === 0 ? 'the taxpayer' : 'the spouse'
+    if (!p.name) throw new Error(`Enter the name of ${who}.`)
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(p.email)) throw new Error(`Enter the email of ${who}.`)
+  }
+  if (signers.length === 2 && signers[0].name.toLowerCase() === signers[1].name.toLowerCase()) throw new Error('The taxpayer and the spouse have the same name.')
+
+  const { data: rows } = await db.from('filing_documents').select('name, path').eq('filing_id', f.id).eq('kind', 'authorization').order('created_at')
+  if (!rows?.length) throw new Error('Upload the forms to sign first.')
+  const documents: Record<string, string>[] = []
+  for (const [i, d] of rows.entries()) {
+    const { data: file, error } = await db.storage.from('filing-docs').download(d.path)
+    if (error || !file) throw new Error(`${d.name} could not be loaded.`)
+    const b = new Uint8Array(await file.arrayBuffer())
+    let bin = ''; for (let j = 0; j < b.length; j += 0x8000) bin += String.fromCharCode(...b.subarray(j, j + 0x8000))
+    documents.push({ documentId: String(i + 1), name: d.name.replace(/\.pdf$/i, ''), fileExtension: 'pdf', documentBase64: btoa(bin) })
+  }
+
+  // the client signs on the site (clientUserId): DocuSign sends the client nothing
+  let tplName: string | null = null
+  let clientSigners: Record<string, string>[]
+  let content: Record<string, unknown>
+  if (template) {
+    const t = await api(`/templates/${encodeURIComponent(template)}?include=recipients`)
+    tplName = String(t.name ?? '').trim()
+    const roles = rolesOf(t).client
+    if (roles.length !== signers.length)
+      throw new Error(`The template “${tplName}” is set up for ${roles.length} client signer${roles.length === 1 ? '' : 's'} and this return has ${signers.length}. Pick another template.`)
+    clientSigners = roles.map((r, i) => ({ recipientId: r.recipientId, roleName: r.roleName, routingOrder: r.order, name: signers[i].name, email: signers[i].email, clientUserId: `c${i + 1}` }))
+    // the template's boxes go on the uploaded form (first file); more files are added after it
+    content = { compositeTemplates: documents.map((d, i) => ({
+      compositeTemplateId: String(i + 1),
+      ...(i === 0 ? { serverTemplates: [{ sequence: '1', templateId: template }] } : {}),
+      inlineTemplates: [{ sequence: '2', recipients: { signers: clientSigners } }],
+      document: d,
+    })) }
+  } else {
+    clientSigners = signers.map((p, i) => ({ recipientId: String(i + 1), routingOrder: String(i + 1), name: p.name, email: p.email, clientUserId: `c${i + 1}` }))
+    content = { documents, recipients: { signers: clientSigners } }
+  }
+
+  const client = (f.entities as unknown as { name: string }).name
+  let e: Record<string, unknown>
+  try {
+    e = await api('/envelopes', { method: 'POST', body: JSON.stringify({
+      status: 'created', ...content,
+      emailSubject: `${client}: ${f.tax_year} ${f.stage === 'extension' ? 'tax extension' : 'tax return'}, e-file authorization`.slice(0, 100),
       customFields: { textCustomFields: [{ name: 'filing_id', value: f.id, show: 'false' }] },
       eventNotification: {
         url: `${FN}?hook=1`, loggingEnabled: 'true', requireAcknowledgment: 'true', includeDocuments: 'false',
@@ -146,11 +193,20 @@ async function prepare(db: DB, filingId: string, email: string, names: string[])
         recipientEvents: [{ recipientEventStatusCode: 'Completed' }, { recipientEventStatusCode: 'Declined' }],
       },
     }) })
-    id = e.envelopeId as string
-    await db.from('filings').update({ ds_envelope_id: id, sign_status: 'preparing', sign_error: null, signed_at: null }).eq('id', f.id)
-    await db.from('activity_log').insert({ filing_id: f.id, entity_id: f.entity_id, action: 'signing_preparing', details: { signers: names.join(', '), email } })
+  } catch (x) {
+    const m = String((x as Error).message)
+    if (/page/i.test(m) && template) throw new Error(`The template “${tplName}” has boxes on pages the uploaded form doesn’t have. Pick another template or none. (${m})`)
+    throw x
   }
-  // DocuSign's preparing screen: place the boxes (or apply a matching template), then Send
+  const id = String(e.envelopeId)
+  await db.from('filings').update({ ds_envelope_id: id, sign_status: 'preparing', sign_error: null, signed_at: null,
+    signers, ds_template_id: template || null, ds_template_name: tplName }).eq('id', f.id)
+  await db.from('activity_log').insert({ filing_id: f.id, entity_id: f.entity_id, action: 'signing_preparing',
+    details: { signers: signers.map((p) => p.name).join(', '), email: signers[0].email, ...(tplName ? { template: tplName } : {}) } })
+  return senderView(id)
+}
+// DocuSign's preparing screen: check the boxes, then Send
+async function senderView(id: string) {
   const v = await api(`/envelopes/${id}/views/sender`, { method: 'POST', body: JSON.stringify({ returnUrl: `${SITE}/ds-prepared` }) })
   return v.url as string
 }
@@ -218,10 +274,10 @@ Deno.serve(async (req) => {
     const asUser = createClient(URL_, Deno.env.get('SUPABASE_ANON_KEY')!, { global: { headers: { Authorization: req.headers.get('Authorization') ?? '' } } })
     const { data: role } = await asUser.rpc('my_role')
     if (role !== 'admin') return json({ error: 'Only the admin can do this.' }, 403)
-    if (body.action === 'prepare') return json({ url: await prepare(db, String(body.filing_id), String(body.email ?? '').trim().toLowerCase(), (body.names ?? []) as string[]) })
+    if (body.action === 'prepare') return json({ url: await prepare(db, String(body.filing_id), (body.signers ?? []) as Person[], String(body.template ?? '')) })
+    if (body.action === 'templates') return json({ templates: await templates() })
     if (body.action === 'status') return json({ status: await refresh(db, String(body.filing_id)) })
     if (body.action === 'redo') { await redo(db, String(body.filing_id)); return json({ ok: true }) }
-    if (body.action === 'people') return json({ names: people(String(body.name ?? '')) })
     return json({ error: 'Unknown action' }, 400)
   } catch (e) {
     return json({ error: String((e as Error)?.message ?? e) }, 500)

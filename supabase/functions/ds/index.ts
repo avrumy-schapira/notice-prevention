@@ -1,7 +1,7 @@
 // DocuSign for client signing (JWT grant, the firm's own account). Verify JWT must be OFF (DocuSign's webhook has no Supabase key).
 // The preparer prepares the envelope on DocuSign's own screen (opened from the filing); the client signs on the site.
 // Admin:   { action: 'plan', filing_id }                    -> who signs (names from the work item, the client's email) and the template, automatic
-//          { action: 'set_signer', filing_id, name }        -> who signs for a business (kept on the client)
+//          { action: 'set_signers', filing_id, signers }    -> who signs, edited on the work
 //          { action: 'prepare', filing_id }                 -> draft envelope from that template, roles filled in; returns DocuSign's preparing screen
 //          { action: 'templates' }                          -> the firm's DocuSign templates with their client roles
 //          { action: 'status', filing_id }                  -> re-check with DocuSign (prepared? signed?)
@@ -145,7 +145,7 @@ const statesIn = (s: string) => {
 }
 type Plan = { signers: Person[]; template: { id: string; name: string } | null; problem: string | null; business: boolean; needName: boolean }
 async function plan(db: DB, filingId: string): Promise<Plan> {
-  const { data: f } = await db.from('filings').select('id, entity_id, states_filed, entities(name, return_type, signer_name, client_group_id), payment_lines(department)').eq('id', filingId).single()
+  const { data: f } = await db.from('filings').select('id, entity_id, states_filed, signers, entities(name, return_type, signer_name, client_group_id), payment_lines(department)').eq('id', filingId).single()
   if (!f) throw new Error('Filing not found.')
   const ent = f.entities as unknown as { name: string; return_type: string | null; signer_name: string | null; client_group_id: string | null }
   const rt = ent.return_type ?? ''
@@ -168,8 +168,11 @@ async function plan(db: DB, filingId: string): Promise<Plan> {
     if (ppl?.length === 1) { names = namesOf(ppl[0].name).slice(0, 1); if (!email) email = await emailOf(ppl[0].id) }
     else { names = []; needName = true }
   }
-  const signers = names.map((name) => ({ name, email }))
-  const problem = needName ? `Who signs for ${ent.name}?` : !email ? 'This client has no email. Add it on the client first.' : null
+  let signers = names.map((name) => ({ name, email }))
+  // edited on the work: those win
+  const saved = (f.signers ?? []) as Person[]
+  if (saved.length) { signers = saved; needName = false }
+  const problem = needName ? `Who signs for ${ent.name}?` : signers.some((x) => !x.email) ? 'Enter the email (Edit).' : null
 
   // the template: the one this client used last time; else the firm's template for the return type and number of signers
   const all = signers.length ? (await templates()).filter((t) => !/test/i.test(t.name) && t.client.length === signers.length) : []
@@ -328,13 +331,16 @@ Deno.serve(async (req) => {
     if (role !== 'admin') return json({ error: 'Only the admin can do this.' }, 403)
     if (body.action === 'prepare') return json({ url: await prepare(db, String(body.filing_id)) })
     if (body.action === 'plan') return json(await plan(db, String(body.filing_id)))
-    // who signs for a business, kept on the client
-    if (body.action === 'set_signer') {
-      const name = String(body.name ?? '').replace(/\s+/g, ' ').trim()
-      if (!name) return json({ error: 'Enter the name.' }, 400)
-      const { data: f } = await db.from('filings').select('entity_id').eq('id', String(body.filing_id)).single()
+    // who signs, edited on the work (names, email); a business's signer is also kept on the client for next year
+    if (body.action === 'set_signers') {
+      const list = ((body.signers ?? []) as Person[]).map((x) => ({ name: String(x?.name ?? '').replace(/\s+/g, ' ').trim(), email: String(x?.email ?? '').trim().toLowerCase() }))
+      if (!list.length || list.length > 2 || list.some((x) => !x.name)) return json({ error: 'Enter the name.' }, 400)
+      if (list.some((x) => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x.email))) return json({ error: 'Enter a valid email.' }, 400)
+      const { data: f } = await db.from('filings').select('entity_id, sign_status, entities(return_type)').eq('id', String(body.filing_id)).single()
       if (!f) return json({ error: 'Filing not found.' }, 404)
-      await db.from('entities').update({ signer_name: name }).eq('id', f.entity_id)
+      if (!['not_sent', 'voided'].includes(f.sign_status)) return json({ error: 'Already prepared. Press Redo first.' }, 400)
+      await db.from('filings').update({ signers: list }).eq('id', String(body.filing_id))
+      if ((f.entities as unknown as { return_type: string | null }).return_type !== '1040') await db.from('entities').update({ signer_name: list[0].name }).eq('id', f.entity_id)
       return json(await plan(db, String(body.filing_id)))
     }
     if (body.action === 'templates') return json({ templates: await templates() })

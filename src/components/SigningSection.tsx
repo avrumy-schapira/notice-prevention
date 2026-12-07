@@ -29,7 +29,7 @@ export function SigningSection({ filingId, signStatus, signedAt, signError, canE
   const [err, setErr] = useState<string | null>(null)
   type Who = { signers: Person[]; template: string | null; problem: string | null; business?: boolean; needName?: boolean }
   const [who, setWho] = useState<Who | null>(null)
-  const [name, setName] = useState<string | null>(null)   // typing who signs for a business
+  const [edit, setEdit] = useState<{ names: string[]; email: string } | null>(null)   // editing who signs
   const st = signStatus ?? 'not_sent'
   const locked = st !== 'not_sent' && st !== 'voided'
 
@@ -104,10 +104,14 @@ export function SigningSection({ filingId, signStatus, signedAt, signError, canE
     } catch (e) { w?.close(); setErr((e as Error).message) }
     setBusy(null)
   }
-  const saveName = async () => {
-    if (!name?.trim()) return
-    setErr(null); setBusy('name')
-    try { setWho(toWho(await callDs({ action: 'set_signer', filing_id: filingId, name }))); setName(null) } catch (e) { setErr((e as Error).message) }
+  const startEdit = () => setEdit({ names: who?.signers.length ? who.signers.map((p) => p.name) : [''], email: who?.signers[0]?.email ?? '' })
+  const saveEdit = async () => {
+    if (!edit) return
+    setErr(null); setBusy('edit')
+    try {
+      const signers = edit.names.map((n) => n.trim()).filter(Boolean).map((name) => ({ name, email: edit.email }))
+      setWho(toWho(await callDs({ action: 'set_signers', filing_id: filingId, signers }))); setEdit(null)
+    } catch (e) { setErr((e as Error).message) }
     setBusy(null)
   }
   const redo = async () => {
@@ -163,27 +167,41 @@ export function SigningSection({ filingId, signStatus, signedAt, signError, canE
 
         {who && (
           <div className="border-t border-zinc-100 px-4 py-3 text-sm">
-            <div className="flex items-start gap-3">
-              <div className="flex-1 space-y-0.5 text-zinc-700">
-                {who.needName || name !== null ? (
-                  <div className="flex items-center gap-2">
-                    <span>Who signs{who.business ? ' for the business' : ''}:</span>
-                    <input autoFocus className="h-8 w-56 rounded-lg border border-zinc-300 px-2 text-sm" placeholder="Full name" value={name ?? ''} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') saveName() }} />
-                    <Button disabled={!name?.trim() || !!busy} onClick={saveName}>Save</Button>
-                    {!who.needName && <button type="button" className="text-xs text-zinc-500 hover:text-zinc-900" onClick={() => setName(null)}>Cancel</button>}
+            {edit ? (
+              <div className="space-y-2">
+                {edit.names.map((n, i) => (
+                  <div key={i} className="flex items-center gap-2">
+                    <span className="w-20 text-zinc-600">{who.business ? 'Signs' : i === 0 ? 'Taxpayer' : 'Spouse'}</span>
+                    <input autoFocus={i === 0} className="h-8 w-64 rounded-lg border border-zinc-300 px-2 text-sm" placeholder="Full name" value={n}
+                      onChange={(e) => setEdit({ ...edit, names: edit.names.map((x, j) => (j === i ? e.target.value : x)) })} />
+                    {!who.business && i === 1 && <button type="button" className="text-xs text-zinc-500 hover:text-zinc-900" onClick={() => setEdit({ ...edit, names: edit.names.slice(0, 1) })}>Remove</button>}
                   </div>
-                ) : (
-                  <div>Signs: {who.signers.map((p) => p.name).join(' and ')}{who.signers[0]?.email ? <span className="text-zinc-500"> · {who.signers[0].email}</span> : null}
-                    {who.business && canEdit && !locked && <button type="button" className="ml-2 text-xs text-zinc-500 hover:text-zinc-900" onClick={() => setName(who.signers[0]?.name ?? '')}>Change</button>}
-                  </div>
+                ))}
+                {!who.business && edit.names.length === 1 && (
+                  <button type="button" className="ml-[5.5rem] text-xs text-zinc-500 hover:text-zinc-900" onClick={() => setEdit({ ...edit, names: [...edit.names, ''] })}>+ Spouse</button>
                 )}
-                <div className="text-zinc-500">Template: {who.template ?? 'none (place the boxes in DocuSign)'}</div>
+                <div className="flex items-center gap-2">
+                  <span className="w-20 text-zinc-600">Email</span>
+                  <input className="h-8 w-64 rounded-lg border border-zinc-300 px-2 text-sm" placeholder="name@example.com" value={edit.email}
+                    onChange={(e) => setEdit({ ...edit, email: e.target.value })} onKeyDown={(e) => { if (e.key === 'Enter') saveEdit() }} />
+                </div>
+                <div className="flex gap-2 pl-[5.5rem]">
+                  <Button variant="primary" disabled={!!busy || !edit.names[0]?.trim() || !edit.email.trim()} onClick={saveEdit}>{busy === 'edit' ? 'Saving…' : 'Save'}</Button>
+                  <Button disabled={!!busy} onClick={() => setEdit(null)}>Cancel</Button>
+                </div>
               </div>
-              {canEdit && !locked && (
-                <Button variant="primary" disabled={!docs.length || !!busy || !!who.problem || name !== null} onClick={() => open({})}>{busy === 'prepare' ? 'Opening…' : 'Prepare in DocuSign'}</Button>
-              )}
-            </div>
-            {who.problem && !who.needName && <div className="mt-1 text-xs text-red-600">{who.problem}</div>}
+            ) : (
+              <div className="flex items-center gap-3">
+                <div className="flex-1 text-zinc-700">
+                  {who.signers.length ? <>Signs: {who.signers.map((p) => p.name).join(' and ')}{who.signers[0]?.email ? <span className="text-zinc-500"> · {who.signers[0].email}</span> : null}</> : <span className="text-zinc-500">Who signs isn’t set</span>}
+                  {canEdit && !locked && <button type="button" className="ml-2 text-xs text-zinc-500 underline hover:text-zinc-900" onClick={startEdit}>Edit</button>}
+                </div>
+                {canEdit && !locked && (
+                  <Button variant="primary" disabled={!docs.length || !!busy || !!who.problem} onClick={() => open({})}>{busy === 'prepare' ? 'Opening…' : 'Prepare in DocuSign'}</Button>
+                )}
+              </div>
+            )}
+            {who.problem && !edit && <div className="mt-1 text-xs text-red-600">{who.problem}</div>}
           </div>
         )}
 

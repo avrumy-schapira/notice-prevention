@@ -19,13 +19,13 @@ export const staleEntry = (f: Pick<Filing, 'ultratax_entered_at' | 'status'>) =>
 export const changedLines = (f: Pick<Filing, 'email_sent_at' | 'payment_lines' | 'flags'>) =>
   !f.email_sent_at ? [] : f.payment_lines.filter((l) => l.sent_amount == null || Number(l.amount) !== Number(l.sent_amount)
     || (l.direction === 'due' && l.method === 'efw' && (l.payment_date ?? null) !== (l.sent_payment_date ?? null)
-        && !l.date_fix_requested_at && !(f.flags ?? []).some((x) => x.payment_line_id === l.id && x.check_code === 'final_date' && x.status === 'approved'))
+        && !(l.date_fix_requested_at && !l.date_fix_to) && !(f.flags ?? []).some((x) => x.payment_line_id === l.id && x.check_code === 'final_date' && x.status === 'approved'))
     || (!!l.efw_on_requested_at && l.sent_method !== 'efw'))
 
 // a suppressed payment the admin marked "Turn on in UltraTax": its check is handled (the next Enter in UltraTax turns it on)
 export const turnOnPending = (f: Pick<Filing, 'payment_lines' | 'box_fix_requests'>, x: { check_code: string; payment_line_id: string | null; box?: string | null }) =>
   (['not_efw', 'final_efw'].includes(x.check_code) && !!f.payment_lines.find((l) => l.id === x.payment_line_id)?.efw_on_requested_at)
-  || (x.check_code === 'final_date' && !!f.payment_lines.find((l) => l.id === x.payment_line_id)?.date_fix_requested_at)
+  || (['final_date', 'date_past'].includes(x.check_code) && !!f.payment_lines.find((l) => l.id === x.payment_line_id)?.date_fix_requested_at)
   || (x.check_code === 'efile_box' && !!f.box_fix_requests?.some((b) => b.box === x.box))
 
 // Fix in UT pressed on a check: the next step is Enter in UltraTax (then email, if not sent yet);
@@ -37,7 +37,7 @@ const fixQueued = (f: Filing): null | 'enter' | 'pull' => {
   for (const x of pending) {
     const l = f.payment_lines.find((p) => p.id === x.payment_line_id)
     const t = x.check_code === 'efile_box' ? f.box_fix_requests?.find((b) => b.box === x.box)?.requested_at
-      : x.check_code === 'final_date' ? l?.date_fix_requested_at : l?.efw_on_requested_at
+      : ['final_date', 'date_past'].includes(x.check_code) ? l?.date_fix_requested_at : l?.efw_on_requested_at
     if (t) times.push(t)
   }
   const last = times.sort().pop()

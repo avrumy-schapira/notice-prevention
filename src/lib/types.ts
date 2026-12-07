@@ -50,6 +50,7 @@ export type PaymentLine = {
   efile_suppressed: boolean
   efw_on_requested_at: string | null
   date_fix_requested_at: string | null
+  date_fix_to?: string | null
   manual_entry?: boolean
   sent_payment_date: string | null
   entered_in_ultratax_at: string | null

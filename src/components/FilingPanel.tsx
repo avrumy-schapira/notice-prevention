@@ -22,16 +22,19 @@ const AGENT_TYPES = ['1040', '1065', '1120', '1120-S', '1041']
 const UT_DEPT: Record<string, string> = { IRS: 'US', NYS: 'NY', NYC: 'NYC', NJ: 'NJ' }
 const DEPTS = ['US', 'NY', 'NYC', 'NJ']
 // Wording: every suppress-box check (federal ELF 2 / 3 / 4, a state's own e-file or payment box) gets Preparer approved + Fix in UT.
-// Blank required boxes (federal ELF 49, NYBank 34, NJBank 20, ELF 1 ...) too: Fix in UT checks them. 'Fix in UltraTax by hand' only for the 1120 NY extension CT-5 payment.
+// Blank required boxes (federal ELF 49, NYBank 34, NJBank 20, ELF 1 ...) too: Fix in UT checks them.
+// Payment dates (date_past, final_date) get Fix in UT on every return type. By hand: turning the 1120 NY extension CT-5 payment OFF.
 // checks the agent fixes with a plain Enter in UltraTax (bank, electronic withdrawal off, date filed)
 const AGENT_FIX = ['bank_mismatch', 'final_bank', 'final_still_efw']
 const fixHint = (code: string, l?: PaymentLine) =>
   AGENT_FIX.includes(code) ? 'Fix: press Enter in UltraTax'
+    : code === 'state_bank' && ['NYS', 'NYC', 'NJ'].includes(l?.department ?? '') ? 'Fix: press Enter in UltraTax'
     : code === 'state_bank' ? 'Fix: enter this bank on the state’s bank screen in UltraTax (numbers under Payments), then press Entered'
+    : code === 'final_still_efw' && l?.department === 'NYS' && l.tax_type.startsWith('CT-5') ? 'Fix: turn off the CT-5 payment in UltraTax by hand (the agent can’t turn it off), then pull again'
     : code === 'new_state' ? 'Fix: Enter payment manually or Nothing due, under Payments'
     : code === 'state_gone' ? 'Fix: check with the preparer, then Remove it under Payments'
     : code === 'final_new' ? 'Fix: send update to client'
-    : code === 'date_past' ? 'Fix: change the payment date in UltraTax, or send update to client'
+    : code === 'date_past' ? 'Fix: Fix in UT (new date), or send update to client'
     : code === 'diagnostic' ? 'Fix: clear this diagnostic in UltraTax, then pull again'
     : code === 'final_gone' ? 'Fix: check with the preparer, then pull again'
     : code === 'bank_changed' ? 'Fix: check the bank with the client or the preparer'
@@ -250,7 +253,7 @@ export function FilingPanel({ filingId }: { filingId: string }) {
     if (x.status !== 'open' || !lastEnter || !turnOnPending(f, x)) return false
     const l = lineOf(x)
     const t = x.check_code === 'efile_box' ? f.box_fix_requests?.find((b) => b.box === x.box)?.requested_at
-      : x.check_code === 'final_date' ? l?.date_fix_requested_at : l?.efw_on_requested_at
+      : ['final_date', 'date_past'].includes(x.check_code) ? l?.date_fix_requested_at : l?.efw_on_requested_at
     return !!t && new Date(t) < new Date(lastEnter)
   }
   const filed = f.status === 'filed'
@@ -415,15 +418,14 @@ export function FilingPanel({ filingId }: { filingId: string }) {
                 // Fix in UT: only what the admin marks goes to the agent at the next Enter in UltraTax (suppress box + withdrawal on, or the agreed date)
                 const l = lineOf(x)
                 const sup = x.check_code === 'not_efw' ? (l?.efile_suppressed ? 'efile' : 'payment') : x.check_code === 'final_efw' ? 'payment' : null
-                const isDate = x.check_code === 'final_date'
+                const isDate = x.check_code === 'final_date' || x.check_code === 'date_past'
                 // one flag for a federal ELF box that controls several departments (suppress → unchecked, required like ELF 49 → checked)
                 const isBox = x.check_code === 'efile_box'
-                // 1120 NY extension (CT-5): the agent can't change this payment yet
-                const agentCant = !!sup && l?.department === 'NYS' && l.tax_type.startsWith('CT-5') && f.stage === 'extension'
-                const dateFixable = isDate && l?.method === 'efw' && !!l?.sent_payment_date && l.sent_payment_date >= new Date().toLocaleDateString('en-CA')
+                // final_date: back to the agreed date while it's still ahead; date_past: a new date (always possible)
+                const dateFixable = isDate && l?.method === 'efw' && !l.manual_entry
+                  && (x.check_code === 'date_past' || (!!l?.sent_payment_date && l.sent_payment_date >= new Date().toLocaleDateString('en-CA')))
                 const pending = (!!sup && !!l?.efw_on_requested_at) || (isDate && !!l?.date_fix_requested_at) || (isBox && !!f.box_fix_requests?.some((b) => b.box === x.box))
                 const hint = pending ? 'Will be fixed in UltraTax'
-                  : agentCant ? 'Ask the preparer: approved, or fix in UltraTax by hand (the agent can’t change the CT-5 payment yet)'
                   : isBox && x.box_kind === 'manual' ? 'Ask the preparer: approved, or fix in UltraTax by hand'
                   : sup || isBox ? 'Ask the preparer: approved, or Fix in UT'
                   : hints[x.check_code] ? hints[x.check_code]
@@ -435,14 +437,14 @@ export function FilingPanel({ filingId }: { filingId: string }) {
                     {x.status === 'open'
                       ? isAdmin && (
                         <div className="flex shrink-0 gap-2">
-                          {x.check_code === 'state_bank' && <Button onClick={() => stateBankEntered(x)}>Entered</Button>}
+                          {x.check_code === 'state_bank' && !['NYS', 'NYC', 'NJ'].includes(l?.department ?? '') && <Button onClick={() => stateBankEntered(x)}>Entered</Button>}
                           {pending
                             ? <Button onClick={() => (isDate ? dateFix(x, false) : isBox ? boxFix(x, false) : turnOn(x, false))}>Undo</Button>
                             : <>
                               {(sup || isBox) && <Button onClick={() => approveFlag(x)}>Preparer approved</Button>}
                               {isBox && x.box_kind !== 'manual' && <Button onClick={() => boxFix(x, true)}>Fix in UT</Button>}
                               {x.check_code === 'final_date' && <Button onClick={() => skipFlag(x)}>Skip</Button>}
-                              {sup && !agentCant && <Button onClick={() => turnOn(x, true)}>Fix in UT</Button>}
+                              {sup && <Button onClick={() => turnOn(x, true)}>Fix in UT</Button>}
                               {dateFixable && <Button onClick={() => dateFix(x, true)}>Fix in UT</Button>}
                             </>}
                         </div>

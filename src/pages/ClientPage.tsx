@@ -93,11 +93,13 @@ export function ClientPage() {
   const [signers, setSigners] = useState<{ id: string; name: string; signed: boolean }[]>([])
   const loadSigners = () => callDs({ action: 'signers', token }).then((r) => { setSigners(r.signers ?? []); if (r.status === 'signed') load() }).catch(() => {})
   useEffect(() => { if (tab === 2 && d && 'sign_status' in d && ['ready', 'sent'].includes(d.sign_status ?? '')) loadSigners() }, [tab, d && 'sign_status' in d ? d.sign_status : null]) // eslint-disable-line react-hooks/exhaustive-deps
+  // after DocuSign: the DocuSign box goes away at once; a short "saving" until the status is back
+  const [finishing, setFinishing] = useState(false)
   const afterSigning = (ev?: string) => {
-    setFocused(false); setSigning(false)
+    setFocused(false); setSigning(false); setFinishing(true)
     if (ev === 'decline') setSignMsg('You declined to sign. If this was a mistake, please call our office.')
     else if (ev && ev !== 'signing_complete' && ev !== 'viewing_complete') setSignMsg('Signing wasn’t finished. You can start again when you’re ready.')
-    callDs({ action: 'returned', token }).catch(() => {}).finally(() => { load(); loadSigners() })
+    callDs({ action: 'returned', token }).catch(() => {}).then(() => Promise.all([load(), loadSigners()])).finally(() => setFinishing(false))
   }
   const loadDsJs = () => new Promise<void>((ok, bad) => {
     const w = window as unknown as { DocuSign?: unknown }
@@ -454,8 +456,14 @@ export function ClientPage() {
             </>
           )
         ) : (
-          focused ? <div id="ds-agreement" className="min-h-0 flex-1" /> :
-          <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
+          focused ? <div key="ds" id="ds-agreement" className="min-h-0 flex-1" /> :
+          finishing ? (
+            <div key="saving" className="flex flex-1 flex-col items-center justify-center p-8 text-center">
+              <Loader2 className="h-6 w-6 animate-spin text-zinc-400" />
+              <p className="mt-3 text-sm text-zinc-600">Saving your signature…</p>
+            </div>
+          ) :
+          <div key="panel" className="flex flex-1 flex-col items-center justify-center p-8 text-center">
             <FileSignature className="h-6 w-6 text-zinc-500" />
             {d.sign_status === 'signed' ? (
               <>

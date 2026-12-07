@@ -1,6 +1,7 @@
 // DocuSign for client signing (JWT grant, the firm's own account). Verify JWT must be OFF (DocuSign's webhook has no Supabase key).
 // The preparer prepares the envelope on DocuSign's own screen (opened from the filing); the client signs on the site.
 // Admin:   { action: 'plan', filing_id }                    -> who signs (names from the work item, the client's email) and the template, automatic
+//          { action: 'set_signer', filing_id, name }        -> who signs for a business (kept on the client)
 //          { action: 'prepare', filing_id }                 -> draft envelope from that template, roles filled in; returns DocuSign's preparing screen
 //          { action: 'templates' }                          -> the firm's DocuSign templates with their client roles
 //          { action: 'status', filing_id }                  -> re-check with DocuSign (prepared? signed?)
@@ -135,42 +136,58 @@ function namesOf(name: string): string[] {
   const one = name.match(/^\s*([^,&]+),\s*([^,&]+?)\s*$/)
   return [one ? `${cap(one[2])} ${cap(one[1])}` : name.trim()]
 }
+// NJ / NY in a department, a state list or a template name (IT-204, TR-579, NYC-… are New York forms)
 const statesIn = (s: string) => {
   const out = new Set<string>()
   if (/\bNJ\b|NEW JERSEY/i.test(s)) out.add('NJ')
-  if (/\bNY[SC]?\b|NEW YORK/i.test(s)) out.add('NY')
+  if (/\bNY[SC]?\b|NEW YORK|\bIT-\d|TR-579|NYC-\d/i.test(s)) out.add('NY')
   return out
 }
-type Plan = { signers: Person[]; template: { id: string; name: string } | null; problem: string | null }
+type Plan = { signers: Person[]; template: { id: string; name: string } | null; problem: string | null; business: boolean; needName: boolean }
 async function plan(db: DB, filingId: string): Promise<Plan> {
-  const { data: f } = await db.from('filings').select('id, entity_id, states_filed, entities(name, return_type), payment_lines(department)').eq('id', filingId).single()
+  const { data: f } = await db.from('filings').select('id, entity_id, states_filed, entities(name, return_type, signer_name, client_group_id), payment_lines(department)').eq('id', filingId).single()
   if (!f) throw new Error('Filing not found.')
-  const ent = f.entities as unknown as { name: string; return_type: string | null }
+  const ent = f.entities as unknown as { name: string; return_type: string | null; signer_name: string | null; client_group_id: string | null }
   const rt = ent.return_type ?? ''
+  const business = rt !== '1040'
   // the email: the client's signer email (else the first email on the client); both spouses use it
-  const { data: rec } = await db.from('email_recipients').select('email, is_signer').eq('entity_id', f.entity_id).order('created_at')
-  const email = String(((rec ?? []).find((x) => x.is_signer) ?? (rec ?? [])[0])?.email ?? '').trim().toLowerCase()
-  const names = rt === '1040' ? namesOf(ent.name) : namesOf(ent.name).slice(0, 1)
+  const emailOf = async (entityId: string) => {
+    const { data: rec } = await db.from('email_recipients').select('email, is_signer').eq('entity_id', entityId).order('created_at')
+    return String(((rec ?? []).find((x) => x.is_signer) ?? (rec ?? [])[0])?.email ?? '').trim().toLowerCase()
+  }
+  let email = await emailOf(f.entity_id)
+  let names: string[]
+  let needName = false
+  if (!business) names = namesOf(ent.name)
+  else if (ent.signer_name?.trim()) names = [ent.signer_name.trim()]
+  else {
+    // a business: the owner in the same client group (one person there: "SCHWARTZ, MOSES & CHAYA" -> Moses Schwartz)
+    const { data: ppl } = ent.client_group_id
+      ? await db.from('entities').select('id, name').eq('client_group_id', ent.client_group_id).neq('id', f.entity_id).like('name', '%,%')
+      : { data: [] as { id: string; name: string }[] }
+    if (ppl?.length === 1) { names = namesOf(ppl[0].name).slice(0, 1); if (!email) email = await emailOf(ppl[0].id) }
+    else { names = []; needName = true }
+  }
   const signers = names.map((name) => ({ name, email }))
-  const problem = !email ? 'This client has no email. Add it on the client first.' : null
+  const problem = needName ? `Who signs for ${ent.name}?` : !email ? 'This client has no email. Add it on the client first.' : null
 
   // the template: the one this client used last time; else the firm's template for the return type and number of signers
-  const all = (await templates()).filter((t) => !/test/i.test(t.name) && t.client.length === signers.length)
+  const all = signers.length ? (await templates()).filter((t) => !/test/i.test(t.name) && t.client.length === signers.length) : []
   const { data: prev } = await db.from('filings').select('ds_template_id').eq('entity_id', f.entity_id).neq('id', f.id).not('ds_template_id', 'is', null).order('tax_year', { ascending: false }).limit(1)
   let t = all.find((x) => x.id === prev?.[0]?.ds_template_id)
   if (!t) {
     const want: Record<string, RegExp> = { '1040': signers.length === 2 ? /joint/i : /single/i, '1065': /8879-?PE/i, '1120-S': /8879-?S\b/i, '1120': /8879-?C\b/i }
     const fits = all.filter((x) => want[rt]?.test(x.name) && (rt !== '1040' || /1040|8879/.test(x.name)))
-    // 1040: the template for the client's states (NJ / NY)
+    // the template for the client's states (NJ / NY)
     const mine = new Set([...statesIn((f.states_filed ?? []).join(' ')), ...((f.payment_lines ?? []) as { department: string }[]).flatMap((l) => [...statesIn(l.department ?? '')])])
     const score = (x: { name: string; firm: string[] }) => {
-      const st = rt === '1040' ? statesIn(x.name) : new Set<string>()
+      const st = statesIn(x.name)
       let n = 0; for (const s of st) n += mine.has(s) ? 2 : -3; for (const s of mine) if (!st.has(s)) n -= 1
       return n + (x.firm.length ? 0.5 : 0)
     }
     t = fits.sort((a, b) => score(b) - score(a))[0]
   }
-  return { signers, template: t ? { id: t.id, name: t.name } : null, problem }
+  return { signers, template: t ? { id: t.id, name: t.name } : null, problem, business, needName }
 }
 
 // ---------- prepare (firm) ----------
@@ -311,6 +328,15 @@ Deno.serve(async (req) => {
     if (role !== 'admin') return json({ error: 'Only the admin can do this.' }, 403)
     if (body.action === 'prepare') return json({ url: await prepare(db, String(body.filing_id)) })
     if (body.action === 'plan') return json(await plan(db, String(body.filing_id)))
+    // who signs for a business, kept on the client
+    if (body.action === 'set_signer') {
+      const name = String(body.name ?? '').replace(/\s+/g, ' ').trim()
+      if (!name) return json({ error: 'Enter the name.' }, 400)
+      const { data: f } = await db.from('filings').select('entity_id').eq('id', String(body.filing_id)).single()
+      if (!f) return json({ error: 'Filing not found.' }, 404)
+      await db.from('entities').update({ signer_name: name }).eq('id', f.entity_id)
+      return json(await plan(db, String(body.filing_id)))
+    }
     if (body.action === 'templates') return json({ templates: await templates() })
     if (body.action === 'status') return json({ status: await refresh(db, String(body.filing_id)) })
     if (body.action === 'redo') { await redo(db, String(body.filing_id)); return json({ ok: true }) }

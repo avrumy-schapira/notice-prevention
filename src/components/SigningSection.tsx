@@ -15,6 +15,8 @@ export async function callDs(body: object) {
   return data
 }
 type Person = { name: string; email: string }
+type PlanR = { signers: Person[]; template: { name: string } | null; problem: string | null; business: boolean; needName: boolean }
+const toWho = (r: PlanR) => ({ signers: r.signers, template: r.template?.name ?? null, problem: r.problem, business: r.business, needName: r.needName })
 
 // Returns only. 1) upload the forms to sign; who signs (names from the work item, the client's email) and the template are automatic,
 // 2) Prepare: DocuSign's own screen opens with the forms, the signers and the template's boxes; check them and press Send
@@ -25,7 +27,9 @@ export function SigningSection({ filingId, signStatus, signedAt, signError, canE
   const [docs, setDocs] = useState<Doc[]>([])
   const [busy, setBusy] = useState<string | null>(null)
   const [err, setErr] = useState<string | null>(null)
-  const [who, setWho] = useState<{ signers: Person[]; template: string | null; problem: string | null } | null>(null)
+  type Who = { signers: Person[]; template: string | null; problem: string | null; business?: boolean; needName?: boolean }
+  const [who, setWho] = useState<Who | null>(null)
+  const [name, setName] = useState<string | null>(null)   // typing who signs for a business
   const st = signStatus ?? 'not_sent'
   const locked = st !== 'not_sent' && st !== 'voided'
 
@@ -42,7 +46,7 @@ export function SigningSection({ filingId, signStatus, signedAt, signError, canE
         const { data } = await supabase.from('filings').select('signers, ds_template_name').eq('id', filingId).single()
         setWho(data?.signers ? { signers: data.signers as Person[], template: (data.ds_template_name as string) ?? null, problem: null } : null)
       } else if (canEdit) {
-        try { const r = await callDs({ action: 'plan', filing_id: filingId }); setWho({ signers: r.signers, template: r.template?.name ?? null, problem: r.problem }) }
+        try { setWho(toWho(await callDs({ action: 'plan', filing_id: filingId }))) }
         catch (e) { setErr((e as Error).message) }
       }
     })()
@@ -100,6 +104,12 @@ export function SigningSection({ filingId, signStatus, signedAt, signError, canE
     } catch (e) { w?.close(); setErr((e as Error).message) }
     setBusy(null)
   }
+  const saveName = async () => {
+    if (!name?.trim()) return
+    setErr(null); setBusy('name')
+    try { setWho(toWho(await callDs({ action: 'set_signer', filing_id: filingId, name }))); setName(null) } catch (e) { setErr((e as Error).message) }
+    setBusy(null)
+  }
   const redo = async () => {
     if (!confirm('Start the DocuSign over? The prepared envelope is cancelled.')) return
     setErr(null); setBusy('redo')
@@ -155,14 +165,25 @@ export function SigningSection({ filingId, signStatus, signedAt, signError, canE
           <div className="border-t border-zinc-100 px-4 py-3 text-sm">
             <div className="flex items-start gap-3">
               <div className="flex-1 space-y-0.5 text-zinc-700">
-                <div>Signs: {who.signers.map((p) => p.name).join(' and ')}{who.signers[0]?.email ? <span className="text-zinc-500"> · {who.signers[0].email}</span> : null}</div>
+                {who.needName || name !== null ? (
+                  <div className="flex items-center gap-2">
+                    <span>Who signs{who.business ? ' for the business' : ''}:</span>
+                    <input autoFocus className="h-8 w-56 rounded-lg border border-zinc-300 px-2 text-sm" placeholder="Full name" value={name ?? ''} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') saveName() }} />
+                    <Button disabled={!name?.trim() || !!busy} onClick={saveName}>Save</Button>
+                    {!who.needName && <button type="button" className="text-xs text-zinc-500 hover:text-zinc-900" onClick={() => setName(null)}>Cancel</button>}
+                  </div>
+                ) : (
+                  <div>Signs: {who.signers.map((p) => p.name).join(' and ')}{who.signers[0]?.email ? <span className="text-zinc-500"> · {who.signers[0].email}</span> : null}
+                    {who.business && canEdit && !locked && <button type="button" className="ml-2 text-xs text-zinc-500 hover:text-zinc-900" onClick={() => setName(who.signers[0]?.name ?? '')}>Change</button>}
+                  </div>
+                )}
                 <div className="text-zinc-500">Template: {who.template ?? 'none (place the boxes in DocuSign)'}</div>
               </div>
               {canEdit && !locked && (
-                <Button variant="primary" disabled={!docs.length || !!busy || !!who.problem} onClick={() => open({})}>{busy === 'prepare' ? 'Opening…' : 'Prepare in DocuSign'}</Button>
+                <Button variant="primary" disabled={!docs.length || !!busy || !!who.problem || name !== null} onClick={() => open({})}>{busy === 'prepare' ? 'Opening…' : 'Prepare in DocuSign'}</Button>
               )}
             </div>
-            {who.problem && <div className="mt-1 text-xs text-red-600">{who.problem}</div>}
+            {who.problem && !who.needName && <div className="mt-1 text-xs text-red-600">{who.problem}</div>}
           </div>
         )}
 

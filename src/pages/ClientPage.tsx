@@ -386,8 +386,9 @@ export function ClientPage() {
       <div className="mt-6 flex items-end justify-between border-b border-zinc-200">
         <div className="flex gap-6">
           {([[1, 'Payments', paymentsDone], [2, 'Signatures', signDone]] as const).map(([n, label, ok]) => (
-            <button key={n} type="button" onClick={() => setTab(n)}
-              className={`-mb-px flex items-center gap-2 border-b-2 pb-2.5 text-sm font-medium ${tab === n ? 'border-zinc-900 text-zinc-900' : 'border-transparent text-zinc-500 hover:text-zinc-800'}`}>
+            // signatures open only after the payments are confirmed
+            <button key={n} type="button" onClick={() => setTab(n)} disabled={n === 2 && !paymentsDone} title={n === 2 && !paymentsDone ? 'Confirm your payments first' : undefined}
+              className={`-mb-px flex items-center gap-2 border-b-2 pb-2.5 text-sm font-medium disabled:cursor-not-allowed disabled:text-zinc-400 ${tab === n ? 'border-zinc-900 text-zinc-900' : 'border-transparent text-zinc-500 hover:text-zinc-800'}`}>
               <span className={`flex h-5 w-5 items-center justify-center rounded-full text-[11px] ${ok ? 'bg-emerald-600 text-white' : tab === n ? 'bg-zinc-900 text-white' : 'bg-zinc-200 text-zinc-600'}`}>{ok ? <Check className="h-3 w-3" /> : n}</span>
               {label}
             </button>
@@ -398,7 +399,7 @@ export function ClientPage() {
 
       {/* one panel for both tabs: same size, so switching never moves the page */}
       <div className="mt-4 flex h-[calc(100vh-15rem)] min-h-[460px] flex-col overflow-hidden rounded-xl border border-zinc-200 bg-white sm:h-[560px]">
-        {tab === 1 ? (
+        {tab === 1 || !paymentsDone ? (
           !lines.length && !answered.length ? (
             <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
               <Check className="h-6 w-6 text-emerald-600" />

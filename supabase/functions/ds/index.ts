@@ -74,12 +74,13 @@ async function api(path: string, init: RequestInit = {}) {
 
 // ---------- signers and status ----------
 // the client's signers (embedded: they sign on the site, DocuSign never emails them), in order, with their signature boxes
-type Who = { recipientId: string; clientUserId: string; name: string; email: string; status: string; order: number; boxes: number }
+type Who = { recipientId: string; clientUserId: string; name: string; email: string; status: string; order: number; boxes: number; optional: number }
 async function signersOf(envelopeId: string): Promise<Who[]> {
   const rs = await api(`/envelopes/${envelopeId}/recipients?include_tabs=true`)
   return ((rs.signers ?? []) as Record<string, unknown>[]).filter((x) => x.clientUserId)
     .map((x) => ({ recipientId: String(x.recipientId), clientUserId: String(x.clientUserId), name: String(x.name ?? ''), email: String(x.email ?? ''), status: String(x.status ?? ''),
-      order: Number(x.routingOrder ?? 1), boxes: (((x.tabs ?? {}) as Record<string, unknown[]>).signHereTabs ?? []).length }))
+      order: Number(x.routingOrder ?? 1), boxes: (((x.tabs ?? {}) as Record<string, unknown[]>).signHereTabs ?? []).length,
+      optional: ((((x.tabs ?? {}) as Record<string, Record<string, string>[]>).signHereTabs ?? []).filter((t) => String(t.optional) === 'true')).length }))
     .sort((a, b) => a.order - b.order || Number(a.recipientId) - Number(b.recipientId))
 }
 // not_sent -> preparing (draft on DocuSign) -> ready (prepared, waiting for the client) -> signed; or declined / voided / error
@@ -94,7 +95,10 @@ async function refresh(db: DB, filingId: string) {
   else if (e.status === 'completed' || (mine.length > 0 && mine.every((x) => x.status === 'completed'))) st = 'signed'
   else if (e.status === 'sent' || e.status === 'delivered') {
     const none = mine.filter((x) => x.boxes === 0)
+    const optional = mine.filter((x) => x.optional > 0)
     if (!mine.length || none.length) { st = 'error'; err = `No signature box was placed for ${none.map((x) => x.name).join(' and ') || 'the client'}. Press Redo and prepare it again.` }
+    // an optional signature box could be skipped: not allowed
+    else if (optional.length) { st = 'error'; err = `A signature box for ${optional.map((x) => x.name).join(' and ')} is set as optional, so it could be skipped. Press Redo and make every signature box required.` }
     else st = 'ready'
   }
   if (st !== f.sign_status) {
@@ -280,10 +284,18 @@ async function redo(db: DB, filingId: string) {
 
 // ---------- client signing ----------
 async function start(db: DB, token: string, who?: string) {
-  const { data: l } = await db.from('client_links').select('filing_id, purpose, expires_at, cancelled_at').eq('token', token).single()
+  const { data: l } = await db.from('client_links').select('filing_id, purpose, expires_at, cancelled_at, used_at, line_ids').eq('token', token).single()
   if (!l || l.purpose !== 'review') throw new Error('This link isn’t valid.')
   if (l.cancelled_at) throw new Error('This link is no longer active. Please call our office.')
   if (new Date(l.expires_at) < new Date()) throw new Error('This link has expired. Please call our office.')
+  // the payments are confirmed first, then the signing
+  if (!l.used_at) {
+    const ids = (l.line_ids ?? []) as string[]
+    const { count } = ids.length
+      ? { count: ids.length }
+      : await db.from('payment_lines').select('id', { count: 'exact', head: true }).eq('filing_id', l.filing_id)
+    if (count) throw new Error('Please confirm your payments first.')
+  }
   const st = await refresh(db, l.filing_id)
   const { data: f } = await db.from('filings').select('ds_envelope_id, status').eq('id', l.filing_id).single()
   if (f?.status === 'filed') throw new Error('This return was already filed.')

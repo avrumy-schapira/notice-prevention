@@ -71,6 +71,10 @@ function progress0(f: Filing): Progress {
     return open ? { status: 'Flags open', next: 'Fix flags', tone: 'amber', list: 'before' }
       : fix === 'enter' ? { status: 'Will be fixed in UltraTax', next: 'Enter in UltraTax, then email client', tone: 'blue', list: 'before' }
       : fix === 'pull' ? { status: 'Fixed in UltraTax', next: 'Update (pull) to confirm, then email client', tone: 'blue', list: 'before' }
+      // a return: the email goes out only once the DocuSign is prepared
+      : f.stage === 'return' && f.sign_status === 'error' ? { status: 'DocuSign problem', next: 'Redo the DocuSign', tone: 'red', list: 'before' }
+      : f.stage === 'return' && f.sign_status === 'preparing' ? { status: 'DocuSign not sent yet', next: 'Open DocuSign, press Send', tone: 'blue', list: 'before' }
+      : f.stage === 'return' && !['ready', 'sent', 'signed'].includes(f.sign_status ?? '') ? { status: 'Prepare DocuSign', next: 'Prepare DocuSign', tone: 'blue', list: 'before' }
       : { status: 'Pulled', next: 'Email client', tone: 'blue', list: 'before' }
   const ch = changedLines(f)
   if (ch.length) return { status: ch.some((l) => l.sent_amount == null) ? 'New payment since email' : 'Payment changed since email', next: 'Send update', tone: 'amber', list: f.client_responded_at ? 'after' : 'before' }

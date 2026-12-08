@@ -29,7 +29,8 @@ export function SigningSection({ filingId, signStatus, signedAt, signError, canE
   const [err, setErr] = useState<string | null>(null)
   type Who = { signers: Person[]; template: string | null; problem: string | null; business?: boolean; needName?: boolean }
   const [who, setWho] = useState<Who | null>(null)
-  const [edit, setEdit] = useState<{ names: string[]; email: string } | null>(null)   // editing who signs
+  const [edit, setEdit] = useState<{ names: string[]; email: string; typing?: boolean } | null>(null)   // editing who signs
+  const [kEmails, setKEmails] = useState<{ email: string; from: string }[] | null>(null)   // the client's emails in Karbon
   const st = signStatus ?? 'not_sent'
   const locked = st !== 'not_sent' && st !== 'voided'
 
@@ -104,7 +105,11 @@ export function SigningSection({ filingId, signStatus, signedAt, signError, canE
     } catch (e) { w?.close(); setErr((e as Error).message) }
     setBusy(null)
   }
-  const startEdit = () => setEdit({ names: who?.signers.length ? who.signers.map((p) => p.name) : [''], email: who?.signers[0]?.email ?? '' })
+  const startEdit = () => {
+    setEdit({ names: who?.signers.length ? who.signers.map((p) => p.name) : [''], email: who?.signers[0]?.email ?? '' })
+    setKEmails(null)
+    callDs({ action: 'emails', filing_id: filingId }).then((r) => setKEmails(r.emails ?? [])).catch(() => setKEmails([]))
+  }
   const saveEdit = async () => {
     if (!edit) return
     setErr(null); setBusy('edit')
@@ -182,8 +187,23 @@ export function SigningSection({ filingId, signStatus, signedAt, signError, canE
                 )}
                 <div className="flex items-center gap-2">
                   <span className="w-20 text-zinc-600">Email</span>
-                  <input className="h-8 w-64 rounded-lg border border-zinc-300 px-2 text-sm" placeholder="name@example.com" value={edit.email}
-                    onChange={(e) => setEdit({ ...edit, email: e.target.value })} onKeyDown={(e) => { if (e.key === 'Enter') saveEdit() }} />
+                  {edit.typing ? (
+                    <>
+                      <input autoFocus className="h-8 w-64 rounded-lg border border-zinc-300 px-2 text-sm" placeholder="name@example.com" value={edit.email}
+                        onChange={(e) => setEdit({ ...edit, email: e.target.value })} onKeyDown={(e) => { if (e.key === 'Enter') saveEdit() }} />
+                      <button type="button" className="text-xs text-zinc-500 hover:text-zinc-900" onClick={() => setEdit({ ...edit, typing: false, email: who?.signers[0]?.email ?? '' })}>Back to list</button>
+                    </>
+                  ) : (
+                    // the client's emails in Karbon, or a new one
+                    <select className="h-8 w-64 rounded-lg border border-zinc-300 px-2 text-sm" value={edit.email} disabled={!kEmails}
+                      onChange={(e) => (e.target.value === '+new' ? setEdit({ ...edit, typing: true, email: '' }) : setEdit({ ...edit, email: e.target.value }))}>
+                      {!kEmails && <option value={edit.email}>Loading…</option>}
+                      {kEmails && edit.email && !kEmails.some((k) => k.email === edit.email) && <option value={edit.email}>{edit.email}</option>}
+                      {kEmails && !edit.email && <option value="">Choose an email</option>}
+                      {(kEmails ?? []).map((k) => <option key={k.email} value={k.email}>{k.email}{k.from !== 'Karbon' ? ` (${k.from})` : ''}</option>)}
+                      {kEmails && <option value="+new">+ Add a new email</option>}
+                    </select>
+                  )}
                 </div>
                 <div className="flex gap-2 pl-[5.5rem]">
                   <Button variant="primary" disabled={!!busy || !edit.names[0]?.trim() || !edit.email.trim()} onClick={saveEdit}>{busy === 'edit' ? 'Saving…' : 'Save'}</Button>

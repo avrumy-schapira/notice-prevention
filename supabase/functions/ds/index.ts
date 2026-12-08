@@ -2,6 +2,7 @@
 // The preparer prepares the envelope on DocuSign's own screen (opened from the filing); the client signs on the site.
 // Admin:   { action: 'plan', filing_id }                    -> who signs (names from the work item, the client's email) and the template, automatic
 //          { action: 'set_signers', filing_id, signers }    -> who signs, edited on the work
+//          { action: 'emails', filing_id }                  -> the client's emails in Karbon (to pick the signer's email)
 //          { action: 'prepare', filing_id }                 -> draft envelope from that template, roles filled in; returns DocuSign's preparing screen
 //          { action: 'templates' }                          -> the firm's DocuSign templates with their client roles
 //          { action: 'status', filing_id }                  -> re-check with DocuSign (prepared? signed?)
@@ -154,12 +155,15 @@ async function plan(db: DB, filingId: string): Promise<Plan> {
   const ent = f.entities as unknown as { name: string; return_type: string | null; signer_name: string | null; client_group_id: string | null }
   const rt = ent.return_type ?? ''
   const business = rt !== '1040'
-  // the email: the client's signer email (else the first email on the client); both spouses use it
+  // a client's saved email (from emails sent before); both spouses use the same email
   const emailOf = async (entityId: string) => {
-    const { data: rec } = await db.from('email_recipients').select('email, is_signer').eq('entity_id', entityId).order('created_at')
-    return String(((rec ?? []).find((x) => x.is_signer) ?? (rec ?? [])[0])?.email ?? '').trim().toLowerCase()
+    const { data: rec } = await db.from('email_recipients').select('email').eq('entity_id', entityId).order('created_at')
+    return String((rec ?? [])[0]?.email ?? '').trim().toLowerCase()
   }
-  let email = await emailOf(f.entity_id)
+  // the email: the one Karbon has for the entity, else the client's saved email
+  const { data: ke } = await db.from('entities').select('email').eq('id', f.entity_id).single()
+  let email = String(ke?.email ?? '').trim().toLowerCase()
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) email = await emailOf(f.entity_id)
   let names: string[]
   let needName = false
   if (!business) names = namesOf(ent.name)
@@ -169,7 +173,10 @@ async function plan(db: DB, filingId: string): Promise<Plan> {
     const { data: ppl } = ent.client_group_id
       ? await db.from('entities').select('id, name').eq('client_group_id', ent.client_group_id).neq('id', f.entity_id).like('name', '%,%')
       : { data: [] as { id: string; name: string }[] }
-    if (ppl?.length === 1) { names = namesOf(ppl[0].name).slice(0, 1); if (!email) email = await emailOf(ppl[0].id) }
+    if (ppl?.length === 1) {
+      names = namesOf(ppl[0].name).slice(0, 1)
+      if (!email) { const { data: oe } = await db.from('entities').select('email').eq('id', ppl[0].id).single(); email = String(oe?.email ?? '').trim().toLowerCase() || await emailOf(ppl[0].id) }
+    }
     else { names = []; needName = true }
   }
   let signers = names.map((name) => ({ name, email }))
@@ -195,6 +202,41 @@ async function plan(db: DB, filingId: string): Promise<Plan> {
     t = fits.sort((a, b) => score(b) - score(a))[0]
   }
   return { signers, template: t ? { id: t.id, name: t.name } : null, problem, business, needName }
+}
+
+// ---------- the client's emails in Karbon (for the signer's email) ----------
+const KB = 'https://api.karbonhq.com/v3'
+async function karbon(path: string) {
+  const r = await fetch(KB + path, { headers: { Authorization: 'Bearer ' + Deno.env.get('KARBON_BEARER_TOKEN'), AccessKey: Deno.env.get('KARBON_ACCESS_KEY') ?? '', Accept: 'application/json' } })
+  return r.ok ? r.json() : null
+}
+const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/
+// every email Karbon has on the entity (its own and its business cards), then the other entities in its client group, then emails used before
+async function emails(db: DB, filingId: string) {
+  const { data: f } = await db.from('filings').select('entity_id, entities(karbon_key, email, client_group_id)').eq('id', filingId).single()
+  if (!f) throw new Error('Filing not found.')
+  const ent = f.entities as unknown as { karbon_key: string | null; email: string | null; client_group_id: string | null }
+  const out: { email: string; from: string }[] = []
+  const add = (e: unknown, from: string) => { const x = String(e ?? '').trim().toLowerCase(); if (EMAIL.test(x) && !out.some((o) => o.email === x)) out.push({ email: x, from }) }
+  add(ent.email, 'Karbon')
+  if (ent.karbon_key) {
+    const k = encodeURIComponent(ent.karbon_key)
+    const j = (await karbon(`/Contacts/${k}?$expand=BusinessCards`)) ?? (await karbon(`/Organizations/${k}?$expand=BusinessCards`))
+    // any field named like Email(Address/es), anywhere in the record
+    const walk = (v: unknown, key = ''): void => {
+      if (Array.isArray(v)) v.forEach((x) => walk(x, key))
+      else if (v && typeof v === 'object') for (const [kk, vv] of Object.entries(v as Record<string, unknown>)) walk(vv, kk)
+      else if (/email/i.test(key)) add(v, 'Karbon')
+    }
+    if (j) walk(j)
+  }
+  if (ent.client_group_id) {
+    const { data: g } = await db.from('entities').select('email, name').eq('client_group_id', ent.client_group_id).neq('id', f.entity_id).not('email', 'is', null)
+    for (const x of g ?? []) add(x.email, `Karbon (${x.name})`)
+  }
+  const { data: rec } = await db.from('email_recipients').select('email').eq('entity_id', f.entity_id)
+  for (const x of rec ?? []) add(x.email, 'Used before')
+  return out
 }
 
 // ---------- prepare (firm) ----------
@@ -343,6 +385,7 @@ Deno.serve(async (req) => {
     if (role !== 'admin') return json({ error: 'Only the admin can do this.' }, 403)
     if (body.action === 'prepare') return json({ url: await prepare(db, String(body.filing_id)) })
     if (body.action === 'plan') return json(await plan(db, String(body.filing_id)))
+    if (body.action === 'emails') return json({ emails: await emails(db, String(body.filing_id)) })
     // who signs, edited on the work (names, email); a business's signer is also kept on the client for next year
     if (body.action === 'set_signers') {
       const list = ((body.signers ?? []) as Person[]).map((x) => ({ name: String(x?.name ?? '').replace(/\s+/g, ' ').trim(), email: String(x?.email ?? '').trim().toLowerCase() }))

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { AlertTriangle, Check, Download, Loader2, Mail, RefreshCw, Send, Upload } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../lib/auth'
@@ -141,6 +141,23 @@ export function FilingPanel({ filingId }: { filingId: string }) {
   // While a job is waiting or running, check every 3 seconds
   const active = job && (job.status === 'waiting' || job.status === 'running')
   useEffect(() => { if (!active) return; const t = setInterval(load, 3000); return () => clearInterval(t) }, [active, load])
+  // the job just finished: load once more, so the checks the pull made show with the status (no refresh needed)
+  const wasActive = useRef(false)
+  useEffect(() => {
+    if (wasActive.current && !active) { load(); const t = setTimeout(load, 1500); wasActive.current = false; return () => clearTimeout(t) }
+    wasActive.current = !!active
+  }, [active, load])
+  // DocuSign being prepared or waiting on the client: check every 15 seconds, so "prepared" and "signed" show on their own
+  const signWatch = f?.stage === 'return' && ['preparing', 'ready', 'sent'].includes(f?.sign_status ?? '')
+  useEffect(() => {
+    if (!signWatch) return
+    const t = setInterval(async () => {
+      if (document.hidden) return
+      if (isAdmin) await supabase.functions.invoke('ds', { body: { action: 'status', filing_id: filingId } }).catch(() => {})
+      load()
+    }, 15000)
+    return () => clearInterval(t)
+  }, [signWatch, isAdmin, filingId, load])
 
   const logAction = (action: string, details: object) =>
     supabase.from('activity_log').insert({ filing_id: filingId, entity_id: f?.entities.id, actor: session?.user.id, action, details })
@@ -257,6 +274,8 @@ export function FilingPanel({ filingId }: { filingId: string }) {
     return !!t && new Date(t) < new Date(lastEnter)
   }
   const filed = f.status === 'filed'
+  // a return's review email waits for the DocuSign
+  const dsNotReady = f.stage === 'return' && !['ready', 'signed'].includes(f.sign_status ?? '')
   const canAgent = !!f.entities.client_id && !f.entities.client_id.includes(' - ') && AGENT_TYPES.includes(f.entities.return_type ?? '')
   // after entering in UltraTax, the next pull is the final pull, but only once the client confirmed everything
   const answered = !!f.client_responded_at && !['not_started', 'pulled_flags_open', 'ready_to_email', 'emailed_waiting'].includes(f.status) && !changedLines(f).length
@@ -363,7 +382,7 @@ export function FilingPanel({ filingId }: { filingId: string }) {
                 : !filed && <Button disabled={!!active} onClick={() => pull('pull')}>{f.last_pull_at ? <RefreshCw /> : <Download />}{f.last_pull_at ? 'Update' : 'Pull'}</Button>}
               {!filed && (ch.length
                 ? <Button onClick={() => setEmailing('update')}><Mail />Send update</Button>
-                : <Button disabled={!f.payment_lines.length} title={f.payment_lines.length ? '' : 'Pull from UltraTax first'} onClick={() => setEmailing('email')}><Mail />Email client</Button>)}
+                : <Button disabled={!f.payment_lines.length || dsNotReady} title={!f.payment_lines.length ? 'Pull from UltraTax first' : dsNotReady ? 'Prepare the DocuSign first (Signing section)' : ''} onClick={() => setEmailing('email')}><Mail />Email client</Button>)}
               {!filed && <Button disabled={!!active} onClick={openEntry}><Upload />Enter in UltraTax</Button>}
               {!filed && <Button variant="primary" onClick={markFiled}><Send />Mark as filed</Button>}
             </div>

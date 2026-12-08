@@ -140,10 +140,13 @@ function build(kind: string, tpl: Tpl, client: string, year: number, stage: stri
   blocks.button = kind === 'reminder' ? { html: '', text: '' } : { html: plain ? btn(link, label) : buttonCard(link, kind === 'paid_check' ? 'Confirm payments' : signToo ? 'Confirm Payments & Sign' : 'Review update'), text: `${label}: ${link}` }
   // the copy to everyone but the signer: no button, just who has it
   if (copyFor) blocks.button = { html: P(`<i>This is a copy. The link to review and confirm was sent to ${esc(copyFor)}.</i>`), text: `This is a copy. The link to review and confirm was sent to ${copyFor}.` }
-  // return only: e-file authorization by DocuSign, copy on the portal
+  // return only: the signer is asked to complete it within 2 days; the copy (people who don't sign) only gets the portal line
+  const portalLine = 'A copy of the return will be available on our portal for your records.'
   blocks.docusign = stage === 'return' && kind === 'review'
-    ? { html: P('<b>Please make sure to complete it within the next 2 days so we can file your return.</b>') + P('A copy of the return will be available on our portal for your records.'),
-        text: 'Please make sure to complete it within the next 2 days so we can file your return.\n\nA copy of the return will be available on our portal for your records.' }
+    ? copyFor
+      ? { html: P(portalLine), text: portalLine }
+      : { html: P('<b>Please make sure to complete it within the next 2 days so we can file your return.</b>') + P(portalLine),
+          text: 'Please make sure to complete it within the next 2 days so we can file your return.\n\n' + portalLine }
     : { html: '', text: '' }
   blocks.attachment = hasAttachment ? { html: P('Please find attached a copy of your tax return for your review.'), text: 'Please find attached a copy of your tax return for your review.' } : { html: '', text: '' }
 
@@ -323,7 +326,7 @@ Deno.serve(async (req) => {
     // Reminder and "did it go through" go out automatically; by hand only as a test
     const test = client_ ? !!body.test : true
     const to = ((body.to ?? []) as string[]).map((s) => s.trim().toLowerCase()).filter((s) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(s))
-    const { data: f } = await db.from('filings').select('id, tax_year, stage, status, entity_id, email_sent_at, sign_status, entities(name)').eq('id', body.filing_id).single()
+    const { data: f } = await db.from('filings').select('id, tax_year, stage, status, entity_id, email_sent_at, sign_status, signers, entities(name)').eq('id', body.filing_id).single()
     if (!f) return json({ error: 'Filing not found' }, 404)
     const { data: lines0 } = await db.from('payment_lines').select(LINE_COLS).eq('filing_id', f.id).order('department')
     if (!lines0?.length) return json({ error: 'There are no payments on this filing yet. Pull from UltraTax first.' }, 400)
@@ -346,7 +349,11 @@ Deno.serve(async (req) => {
     const atts = (body.attachments ?? []) as { name: string; type: string; base64: string }[]
     // the signer gets the email with the button; everyone else (and the preparer, CC) a copy without it
     const cc = ((body.cc ?? []) as string[]).map((x) => x.trim().toLowerCase()).filter((x) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x) && !to.includes(x))
-    const signer = client_ ? (typeof body.signer === 'string' && to.includes(body.signer.trim().toLowerCase()) ? body.signer.trim().toLowerCase() : to[0]) : null
+    // a return's review: the DocuSign signer gets the email with the button (added if missing), everyone else a copy.
+    // an extension (nothing to sign) and updates: everyone gets the same email
+    const dsSigner = String(((f.signers ?? []) as { email?: string }[])[0]?.email ?? '').trim().toLowerCase() || null
+    const signer = kind === 'review' && f.stage === 'return' ? dsSigner : null
+    if (signer && !to.includes(signer)) to.unshift(signer)
     const others = signer ? to.filter((x) => x !== signer) : []
 
     // update: one informational line, no button, to everyone (preparer CC), in the signer's thread
@@ -385,10 +392,10 @@ Deno.serve(async (req) => {
     const token = kind === 'reminder' ? null : await newLink(db, f.id, client_ ? 'review' : 'paid_check', test, null)
     const m = build(kind, tpl, client, f.tax_year, f.stage, lines, `${SITE}/c/${token}`, atts.length > 0)
     const subject = reSubject ?? (test ? '[TEST] ' : '') + m.subject
-    const s = await gmailSend(db, client_ ? 'review' : 'auto', signer ? [signer] : to, subject, m.html, m.text, atts)
+    const s = await gmailSend(db, client_ ? 'review' : 'auto', signer ? [signer] : to, subject, m.html, m.text, atts, signer || !cc.length ? undefined : { cc })
 
     const now = new Date().toISOString()
-    await db.from('email_log').insert({ filing_id: f.id, kind, sent_to: signer ? [signer] : to, subject, sender: s.sender, sent_by: u.user.id, gmail_id: s.gmailId, thread_id: s.threadId, message_id: s.messageId, link_token: token, test })
+    await db.from('email_log').insert({ filing_id: f.id, kind, sent_to: signer ? [signer] : [...to, ...cc], subject, sender: s.sender, sent_by: u.user.id, gmail_id: s.gmailId, thread_id: s.threadId, message_id: s.messageId, link_token: token, test })
     // the copy: everyone else, preparer on CC (if there is no one else, the preparer gets it directly)
     let copyTo: string[] = []
     if (signer && (others.length || cc.length)) {
@@ -398,20 +405,16 @@ Deno.serve(async (req) => {
       await db.from('email_log').insert({ filing_id: f.id, kind: kind + '_copy', sent_to: [...others, ...cc], subject, sender: cs.sender, sent_by: u.user.id, gmail_id: cs.gmailId, thread_id: cs.threadId, message_id: cs.messageId, link_token: null, test })
     }
     await db.from('activity_log').insert({ filing_id: f.id, entity_id: f.entity_id, actor: u.user.id, action: kind === 'review' ? 'email_sent' : kind === 'reminder' ? 'reminder_sent' : 'payment_check_sent',
-      details: { to: signer ?? to.join(', '), ...(signer && others.length ? { copy: others.join(', ') } : {}), ...(signer && cc.length ? { cc: cc.join(', ') } : {}), from: s.sender, test } })
+      details: { to: signer ?? to.join(', '), ...(signer && others.length ? { copy: others.join(', ') } : {}), ...(cc.length ? { cc: cc.join(', ') } : {}), from: s.sender, test } })
     if (kind === 'review') {
       for (const l of lines) await db.from('payment_lines').update({ sent_amount: l.amount, sent_method: l.method, sent_bank_last4: l.bank_last4, sent_payment_date: l.payment_date, response: 'waiting', responded_at: null, new_method: null, new_bank_id: null, new_routing_enc: null, new_account_enc: null, new_account_type: null, new_last4: null }).eq('id', l.id)
       await db.from('filings').update({ email_sent_at: now, email_sent_by: u.user.id, client_responded_at: null, status: ['not_started', 'pulled_flags_open', 'ready_to_email', 'emailed_waiting', 'client_confirmed', 'client_modified_ach', 'client_modified_method'].includes(f.status) ? 'emailed_waiting' : f.status }).eq('id', f.id)
     }
-    // every address a real review goes to is saved to the client's recipients, and who signs
+    // every address a real review goes to is saved to the client's recipients
     if (client_ && !test) {
       for (const e of to) await db.from('email_recipients').upsert({ entity_id: f.entity_id, email: e }, { onConflict: 'entity_id,email', ignoreDuplicates: true })
-      if (signer) {
-        await db.from('email_recipients').update({ is_signer: false }).eq('entity_id', f.entity_id).neq('email', signer)
-        await db.from('email_recipients').update({ is_signer: true }).eq('entity_id', f.entity_id).eq('email', signer)
-      }
     }
-    return json({ ok: true, to: signer ? [signer] : to, copy: [...copyTo, ...(others.length ? cc : [])], subject, from: s.sender, link: token ? `${SITE}/c/${token}` : null })
+    return json({ ok: true, to: signer ? [signer] : to, copy: signer ? [...copyTo, ...(others.length ? cc : [])] : cc, subject, from: s.sender, link: token ? `${SITE}/c/${token}` : null })
   } catch (e) {
     return json({ error: String((e as Error)?.message ?? e) }, 500)
   }

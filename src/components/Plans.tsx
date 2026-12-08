@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { CalendarClock, Check, Plus, Trash2, X } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../lib/auth'
 import { date, money } from '../lib/format'
-import { buildSchedule, DEPARTMENTS, penaltySavings, suggestTarget, type Frequency, type Schedule } from '../lib/plans'
+import { buildSchedule, DEPARTMENTS, deptLabel, penaltySavings, type Frequency, type Schedule } from '../lib/plans'
 import { Badge, Button, Card, Empty, SectionTitle, Table, Td, Tr, control } from './ui'
 import { Field, inputCls, Modal } from './Modal'
 import { AddBankModal } from './BankInfo'
@@ -11,7 +11,8 @@ import { AddBankModal } from './BankInfo'
 export type PlanPayment = { id: string; seq: number; due_date: string; installment_deadline: string; amount: number; who_pays: 'richelle' | 'client'; status: 'scheduled' | 'made' | 'missed'; confirmation_received: boolean; completed_at: string | null; note: string | null }
 export type Plan = {
   id: string; entity_id: string; tax_year: number; department: string; schedule: Schedule; frequency: Frequency; pay_day: number
-  basis: string; target_amount: number; who_pays: 'richelle' | 'client'; bank_account_id: string | null; show_savings: boolean; notes: string | null
+  basis: string; target_amount: number; prepayments?: number; safe_harbor_min?: number | null; adjust_pct?: number | null; prior_year_from?: number | null
+  sh_new_min?: number | null; sh_new_from?: number | null; who_pays: 'richelle' | 'client'; bank_account_id: string | null; show_savings: boolean; notes: string | null
   entities?: { name: string }; bank_accounts?: { last4: string; label: string | null } | null; plan_payments: PlanPayment[]
 }
 type Bank = { id: string; last4: string; label: string | null; account_type: string }
@@ -19,7 +20,9 @@ type Bank = { id: string; last4: string; label: string | null; account_type: str
 export const PLAN_SELECT = '*, entities(name), bank_accounts(last4, label), plan_payments(*)'
 export const WHO: Record<string, string> = { richelle: 'Richelle', client: 'Client' }
 
-const today = () => new Date().toISOString().slice(0, 10)
+const today = () => new Date().toLocaleDateString('en-CA')
+// the plan (installments + prepayments) vs the safe harbor recomputed from the newer return: how much is missing
+export const shGap = (p: Plan) => p.sh_new_min == null ? 0 : Math.max(0, Math.round(Number(p.sh_new_min) - (Number(p.target_amount) + Number(p.prepayments ?? 0))))
 
 export function paymentState(p: PlanPayment) {
   if (p.status === 'made') return <Badge tone="green">Made</Badge>
@@ -78,7 +81,7 @@ export function PlansList({ entityIds, entityId, showEntity }: { entityIds?: str
               return (
                 <Tr key={p.id} onClick={() => setOpen(p.id)}>
                   {showEntity && <Td className="font-medium">{p.entities?.name}</Td>}
-                  <Td className="font-medium">{p.department}</Td>
+                  <Td className="font-medium">{deptLabel(p.department)}{shGap(p) > 0 && <span className="ml-2"><Badge tone="red">Below new safe harbor</Badge></span>}</Td>
                   <Td className="tabular-nums">{p.tax_year}</Td>
                   <Td right className="font-medium tabular-nums">{money(p.target_amount)}</Td>
                   <Td className="text-zinc-600 first-letter:uppercase">{p.frequency} · {WHO[p.who_pays]}</Td>
@@ -110,6 +113,14 @@ function PlanModal({ plan, rate, onClose, onChanged }: { plan: Plan; rate: numbe
 
   const act = async (p: PlanPayment, s: 'made' | 'missed' | 'scheduled') => { if (await markPayment(p, s, session?.user.id)) onChanged() }
   const setWho = async (p: PlanPayment, who: string) => { await supabase.from('plan_payments').update({ who_pays: who }).eq('id', p.id); onChanged() }
+  // the return before the plan year came in higher: raise the remaining payments
+  const gap = shGap(plan)
+  const raise = async () => {
+    if (!confirm(`Raise the remaining payments by ${money(gap)} in total, split evenly?`)) return
+    const { error } = await supabase.rpc('plan_raise_to_safe_harbor', { p_plan: plan.id })
+    if (error) return alert(error.message)
+    onChanged()
+  }
   const toggleSavings = async () => { await supabase.from('payment_plans').update({ show_savings: !plan.show_savings }).eq('id', plan.id); onChanged() }
   const del = async () => {
     if (!confirm('Delete this payment plan and all its scheduled payments? This can’t be undone.')) return
@@ -117,10 +128,20 @@ function PlanModal({ plan, rate, onClose, onChanged }: { plan: Plan; rate: numbe
   }
 
   return (
-    <Modal wide title={`${plan.department} · ${plan.tax_year} estimated payments`} onClose={onClose}>
+    <Modal wide title={`${deptLabel(plan.department)} · ${plan.tax_year} estimated payments`} onClose={onClose}>
       <div className="-mx-6 -mt-6 mb-0" />
+      {gap > 0 && (
+        <div className="mb-4 flex items-center gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm">
+          <div className="flex-1">
+            <div className="font-medium text-red-800">Plan below new safe harbor: raise remaining payments by {money(gap)}</div>
+            <div className="text-xs text-red-700">The {plan.sh_new_from} return makes the minimum {money(plan.sh_new_min ?? 0)}; this plan is {money(Number(plan.target_amount) + Number(plan.prepayments ?? 0))}{Number(plan.prepayments ?? 0) > 0 ? ' with prepayments' : ''}. Fix: update plan.</div>
+          </div>
+          <Button variant="primary" onClick={raise}>Update plan</Button>
+        </div>
+      )}
       <div className="mb-5 grid grid-cols-4 gap-4 rounded-lg border border-zinc-200 bg-zinc-50 p-4">
-        <div><div className="text-xs text-zinc-500">Total</div><div className="font-semibold tabular-nums">{money(plan.target_amount)}</div></div>
+        <div><div className="text-xs text-zinc-500">Total</div><div className="font-semibold tabular-nums">{money(plan.target_amount)}</div>
+          {plan.safe_harbor_min != null && <div className="text-xs text-zinc-500">Minimum {money(plan.safe_harbor_min)}{plan.prior_year_from ? ` (${plan.prior_year_from} return)` : ''}{Number(plan.prepayments ?? 0) > 0 ? ` · ${money(Number(plan.prepayments))} prepaid` : ''}</div>}</div>
         <div><div className="text-xs text-zinc-500">Schedule</div><div className="first-letter:uppercase">{plan.frequency}, day {plan.pay_day}</div></div>
         <div><div className="text-xs text-zinc-500">Paid from</div><div>{plan.bank_accounts ? `•••• ${plan.bank_accounts.last4}` : '—'}</div></div>
         <div>
@@ -161,191 +182,164 @@ function PlanModal({ plan, rate, onClose, onChanged }: { plan: Plan; rate: numbe
 }
 
 // ---------- create ----------
-function PlanEditor({ entityId, rate, onClose, onSaved }: { entityId: string; rate: number; onClose: () => void; onSaved: () => void }) {
+const Row = ({ label, children, sub }: { label: string; children: ReactNode; sub?: ReactNode }) => (
+  <div className="flex min-h-12 items-center gap-4 px-4 py-2">
+    <div className="w-48 shrink-0 text-sm text-zinc-600">{label}{sub && <div className="text-xs text-zinc-400">{sub}</div>}</div>
+    <div className="flex-1 text-sm">{children}</div>
+  </div>
+)
+// Per department: last year's tax (and which return), the safe-harbor % (110% only when last year's AGI is over the limit),
+// the minimum, Adjust % (raise only), Prepayments, the total to pay, the 4 installments and the bank.
+function PlanEditor({ entityId, onClose, onSaved }: { entityId: string; rate: number; onClose: () => void; onSaved: () => void }) {
   const { session } = useAuth()
-  const year = new Date().getFullYear()
+  const now = new Date()
   const [banks, setBanks] = useState<Bank[]>([])
-  const [returnType, setReturnType] = useState<string | null>(null)
   const [addingBank, setAddingBank] = useState(false)
-  const [f, setF] = useState({
-    tax_year: String(year + (new Date().getMonth() >= 9 ? 1 : 0)), department: 'IRS', other: '', schedule: 'individual' as Schedule,
-    priorTax: '', priorAgi: '', mfs: false, withholding: '', overpayment: '', currentEstimate: '', ptetElected: true, ptetStarting: false,
-    useCustom: false, custom: '', frequency: 'quarterly' as Frequency, payDay: '15', startMonth: '', who: 'richelle' as 'richelle' | 'client', bank: '', showSavings: true, notes: '',
-  })
+  const [year, setYear] = useState(String(now.getFullYear() + (now.getMonth() >= 9 ? 1 : 0)))
+  const [dept, setDept] = useState('IRS')
+  const [mfs, setMfs] = useState(false)
+  const [adjust, setAdjust] = useState('')
+  const [prepay, setPrepay] = useState('')
+  const [bank, setBank] = useState('')
+  // last year's numbers: from the loaded return; typed in only when nothing is loaded for this department
+  const [prior, setPrior] = useState<{ year: number; tax: number; agi: number | null } | null | undefined>(undefined)
+  const [typedTax, setTypedTax] = useState('')
+  const [typedAgi, setTypedAgi] = useState('')
   const [err, setErr] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((x) => ({ ...x, [k]: v }))
+  const d = DEPARTMENTS.find((x) => x.value === dept)!
 
   const loadBanks = useCallback(async () => {
-    const [b, e] = await Promise.all([
-      supabase.from('bank_accounts').select('id, last4, label, account_type').eq('entity_id', entityId).is('retired_at', null).order('created_at'),
-      supabase.from('entities').select('return_type').eq('id', entityId).single(),
-    ])
-    setBanks((b.data as Bank[]) ?? []); setReturnType(e.data?.return_type ?? null)
+    const { data } = await supabase.from('bank_accounts').select('id, last4, label, account_type').eq('entity_id', entityId).is('retired_at', null).order('created_at')
+    const list = (data as Bank[]) ?? []
+    setBanks(list); setBank((b) => b || (list.length === 1 ? list[0].id : ''))
   }, [entityId])
   useEffect(() => { loadBanks() }, [loadBanks])
 
-  // Schedule follows the department and the entity type
+  // the latest return before the plan year (2025 for a 2027 plan until the 2026 return is in)
   useEffect(() => {
-    const d = DEPARTMENTS.find((x) => x.value === f.department)
-    const corp = returnType === '1120' || returnType === '1120-S'
-    set('schedule', d?.schedule === 'ptet' ? 'ptet' : corp ? 'corporation' : 'individual')
-  }, [f.department, returnType])
-
-  // Prefill last year's tax (and AGI) from the UltraTax data mining: the year before the plan year,
-  // or the latest year before it while that return isn't filed yet (a 2027 plan uses 2025 until the 2026 return is in)
-  const [priorFrom, setPriorFrom] = useState<number | null>(null)
-  useEffect(() => {
-    const dept = f.department.startsWith('NYS') ? 'NYS' : f.department
-    setPriorFrom(null)
-    if (f.schedule !== 'individual' || !['IRS', 'NYS', 'NJ'].includes(dept)) return
-    supabase.from('prior_year_amounts').select('tax_year, department, tax_type, amount').eq('entity_id', entityId)
-      .lte('tax_year', Number(f.tax_year) - 1).in('tax_type', ['Total tax', 'AGI']).in('department', [dept, 'IRS'])
-      .order('tax_year', { ascending: false })
+    setPrior(undefined); setTypedTax(''); setTypedAgi('')
+    if (!d.data) { setPrior(null); return }
+    supabase.from('prior_year_amounts').select('tax_year, tax_type, amount').eq('entity_id', entityId).eq('department', d.data)
+      .lte('tax_year', Number(year) - 1).in('tax_type', ['Total tax', 'AGI']).order('tax_year', { ascending: false })
       .then(({ data }) => {
-        const rows = (data ?? []) as { tax_year: number; department: string; tax_type: string; amount: number }[]
-        const tax = rows.find((r) => r.department === dept && r.tax_type === 'Total tax')
-        if (!tax) return
-        setPriorFrom(tax.tax_year)
-        set('priorTax', String(Number(tax.amount)))
-        // the 110% test: federal AGI for IRS, NY AGI (IT-201 / IT-203) for NY; NJ has none
-        const agi = rows.find((r) => r.department === dept && r.tax_type === 'AGI' && r.tax_year === tax.tax_year)
-        if (dept !== 'NJ' && agi) set('priorAgi', String(Number(agi.amount)))
+        const rows = (data ?? []) as { tax_year: number; tax_type: string; amount: number }[]
+        const t = rows.find((r) => r.tax_type === 'Total tax')
+        if (!t) return setPrior(null)
+        const a = rows.find((r) => r.tax_type === 'AGI' && r.tax_year === t.tax_year)
+        setPrior({ year: t.tax_year, tax: Number(t.amount), agi: a ? Number(a.amount) : null })
       })
-  }, [entityId, f.tax_year, f.department, f.schedule])
+  }, [entityId, year, d.data])
 
-  const num = (s: string) => Number(String(s).replace(/[$,]/g, '')) || 0
-  const sug = suggestTarget({
-    department: f.department, schedule: f.schedule, priorTax: num(f.priorTax), priorAgi: num(f.priorAgi), marriedSeparate: f.mfs,
-    withholding: num(f.withholding), overpayment: num(f.overpayment), currentEstimate: num(f.currentEstimate), ptetElectedLastYear: f.ptetElected, ptetStarting: f.ptetStarting,
-  })
-  const target = f.useCustom ? num(f.custom) : sug.amount
-  const schedule = buildSchedule({ schedule: f.schedule, year: Number(f.tax_year), frequency: f.frequency, payDay: Number(f.payDay) || 15, target, startMonth: f.startMonth || undefined })
-  const savings = penaltySavings(schedule, f.schedule, Number(f.tax_year), rate)
-  const past = schedule.filter((p) => p.due_date < today()).length
+  const num = (s: string) => Number(String(s).replace(/[$,%\s]/g, '')) || 0
+  const tax = prior ? prior.tax : num(typedTax)
+  const agi = prior ? prior.agi : (typedAgi ? num(typedAgi) : null)
+  const limit = mfs ? 75_000 : 150_000
+  // 110% only for federal and New York, when last year's AGI is over the limit; New Jersey and PTET are 100%
+  const minPct = d.data === 'IRS' || d.data === 'NYS' ? ((agi ?? 0) > limit ? 110 : 100) : 100
+  const minimum = Math.max(0, Math.round(tax * minPct / 100))
+  // Adjust %: of the minimum, 100% by default; it can only raise the plan
+  const adj = num(adjust)
+  const belowMin = adj > 0 && adj < 100
+  const pct = adj > 100 ? adj : 100
+  const gross = Math.round(minimum * pct / 100)
+  const total = Math.max(0, gross - num(prepay))
+  const schedule = buildSchedule({ schedule: d.schedule, year: Number(year), frequency: 'quarterly', payDay: 15, target: total })
 
   const save = async () => {
-    const dept = f.department === 'Other' ? f.other.trim() : f.department
-    if (!dept) return setErr('Enter the state.')
-    if (target <= 0) return setErr('The total must be more than $0.')
-    if (f.who === 'richelle' && !f.bank) return setErr('Pick the bank account Richelle pays from (or add one).')
+    setErr(null)
+    if (!tax) return setErr('Enter last year’s tax.')
+    if (belowMin) return setErr(`Adjust % can only raise the plan: it can’t go below 100% (${money(minimum)}).`)
+    if (total <= 0) return setErr('Nothing left to pay after prepayments.')
+    if (!bank) return setErr('Choose the bank account (or add one).')
     setBusy(true)
     const { data, error } = await supabase.from('payment_plans').insert({
-      entity_id: entityId, tax_year: Number(f.tax_year), department: dept, schedule: f.schedule, frequency: f.frequency, pay_day: Number(f.payDay) || 15,
-      basis: f.useCustom ? 'custom' : sug.basis, prior_year_tax: num(f.priorTax) || null, prior_year_agi: num(f.priorAgi) || null, married_separate: f.mfs,
-      withholding: num(f.withholding), overpayment_applied: num(f.overpayment), current_year_estimate: num(f.currentEstimate) || null,
-      target_amount: target, who_pays: f.who, bank_account_id: f.bank || null, show_savings: f.showSavings, notes: f.notes || null, created_by: session?.user.id,
+      entity_id: entityId, tax_year: Number(year), department: dept, schedule: d.schedule, frequency: 'quarterly', pay_day: 15,
+      basis: pct > 100 ? 'adjusted' : minPct === 110 ? 'prior_110' : 'prior_100',
+      prior_year_tax: tax, prior_year_agi: agi, married_separate: mfs, prior_year_from: prior?.year ?? Number(year) - 1,
+      safe_harbor_min: minimum, adjust_pct: pct, prepayments: num(prepay), target_amount: total,
+      who_pays: 'richelle', bank_account_id: bank, show_savings: false, created_by: session?.user.id,
     }).select('id').single()
-    if (error) { setBusy(false); return setErr(error.message.includes('duplicate') ? `There is already a ${dept} plan for ${f.tax_year}.` : error.message) }
-    const { error: e2 } = await supabase.from('plan_payments').insert(schedule.map((p) => ({ ...p, plan_id: data.id, who_pays: f.who })))
-    await supabase.from('activity_log').insert({ entity_id: entityId, actor: session?.user.id, action: 'payment_plan_created', details: { department: dept, year: Number(f.tax_year), total: target } })
+    if (error) { setBusy(false); return setErr(error.message.includes('duplicate') ? `There is already a ${d.label} plan for ${year}.` : error.message) }
+    const { error: e2 } = await supabase.from('plan_payments').insert(schedule.map((p) => ({ ...p, plan_id: data.id, who_pays: 'richelle' })))
+    await supabase.from('activity_log').insert({ entity_id: entityId, actor: session?.user.id, action: 'payment_plan_created', details: { department: d.label, year: Number(year), total } })
     setBusy(false)
     if (e2) return setErr(e2.message)
     onSaved(); onClose()
   }
 
-  const money0 = (label: string, k: 'priorTax' | 'priorAgi' | 'withholding' | 'overpayment' | 'currentEstimate', hint?: string) => (
-    <Field label={label} hint={hint}><input className={inputCls} inputMode="decimal" value={f[k]} onChange={(e) => set(k, e.target.value)} placeholder="$0" /></Field>
-  )
+  const box = 'h-9 w-40 rounded-lg border border-zinc-300 bg-white px-3 text-right text-sm tabular-nums outline-none focus:border-zinc-900'
 
   return (
-    <Modal wide title="New estimated payment plan" onClose={onClose}>
-      <div className="space-y-6">
-        <div className="grid grid-cols-3 gap-4">
-          <Field label="Tax year"><input className={inputCls} value={f.tax_year} onChange={(e) => set('tax_year', e.target.value)} /></Field>
+    <Modal title="New payment plan" onClose={onClose}>
+      <div className="space-y-4">
+        <div className="grid grid-cols-[1fr_7rem] gap-3">
           <Field label="Department">
-            <select className={inputCls} value={f.department} onChange={(e) => set('department', e.target.value)}>
-              {DEPARTMENTS.map((d) => <option key={d.value}>{d.value}</option>)}<option>Other</option>
+            <select className={inputCls} value={dept} onChange={(e) => { setDept(e.target.value); setAdjust(''); setPrepay('') }}>
+              {DEPARTMENTS.map((x) => <option key={x.value} value={x.value}>{x.label}</option>)}
             </select>
           </Field>
-          {f.department === 'Other'
-            ? <Field label="State"><input className={inputCls} value={f.other} onChange={(e) => set('other', e.target.value)} placeholder="e.g. CT" /></Field>
-            : <Field label="Due dates">
-                <select className={inputCls} value={f.schedule} onChange={(e) => set('schedule', e.target.value as Schedule)}>
-                  <option value="individual">Individual (4/15, 6/15, 9/15, 1/15)</option>
-                  <option value="corporation">Corporation (4/15, 6/15, 9/15, 12/15)</option>
-                  <option value="ptet">PTET (3/15, 6/15, 9/15, 12/15)</option>
-                </select>
-              </Field>}
+          <Field label="Year"><input className={inputCls} inputMode="numeric" value={year} onChange={(e) => setYear(e.target.value)} /></Field>
         </div>
 
-        <div className="rounded-lg border border-zinc-200 p-4">
-          <div className="mb-3 text-sm font-semibold">Last year’s return{priorFrom && <span className="ml-2 font-normal text-zinc-500">from the {priorFrom} return{priorFrom < Number(f.tax_year) - 1 ? ` (${Number(f.tax_year) - 1} not filed yet)` : ''}</span>}</div>
-          <div className="grid grid-cols-3 gap-4">
-            {money0(f.schedule === 'ptet' ? 'Last year’s PTET' : 'Last year’s tax', 'priorTax')}
-            {f.schedule === 'individual' && f.department !== 'NJ' && money0(f.department === 'IRS' ? 'Last year’s AGI' : 'Last year’s NY AGI', 'priorAgi')}
-            {f.schedule === 'individual' && money0('Withholding this year', 'withholding')}
-            {money0('Overpayment applied from last year', 'overpayment')}
-            {f.schedule === 'ptet' && money0('This year’s expected PTET', 'currentEstimate')}
-          </div>
-          <div className="mt-3 flex flex-wrap gap-5 text-sm">
-            {f.schedule === 'individual' && f.department !== 'NJ' && <label className="flex items-center gap-2"><input type="checkbox" checked={f.mfs} onChange={(e) => set('mfs', e.target.checked)} />Married filing separately</label>}
-            {f.schedule === 'ptet' && <>
-              <label className="flex items-center gap-2"><input type="checkbox" checked={f.ptetElected} onChange={(e) => set('ptetElected', e.target.checked)} />Elected PTET last year</label>
-              <label className="flex items-center gap-2"><input type="checkbox" checked={f.ptetStarting} onChange={(e) => set('ptetStarting', e.target.checked)} />New to PTET (plan at 120%)</label>
-            </>}
-          </div>
-        </div>
-
-        <div className="rounded-lg border border-zinc-200 bg-zinc-50 p-4">
-          <div className="flex items-start justify-between gap-4">
-            <div>
-              <div className="text-xs font-medium text-zinc-500">Suggested total</div>
-              <div className="text-2xl font-semibold tabular-nums">{money(sug.amount)}</div>
-              <div className="mt-1 text-sm text-zinc-600">{sug.explain}</div>
-              {sug.warning && <div className="mt-1 text-sm text-amber-700">{sug.warning}</div>}
+        <div className="divide-y divide-zinc-100 rounded-lg border border-zinc-200">
+          <Row label="Last year’s tax" sub={prior ? `${prior.year} return` : prior === null ? 'not loaded: type it in' : undefined}>
+            {prior === undefined ? <span className="text-zinc-400">Loading…</span>
+              : prior ? <span className="font-medium tabular-nums">{money(prior.tax)}</span>
+              : <input className={box} inputMode="decimal" value={typedTax} onChange={(e) => setTypedTax(e.target.value)} placeholder="$0" />}
+          </Row>
+          {(d.data === 'IRS' || d.data === 'NYS') && (
+            <Row label="Safe harbor" sub={agi != null ? `${d.data === 'NYS' ? 'NY ' : ''}AGI ${money(agi)} ${agi > limit ? 'is over' : 'is not over'} ${money(limit)}` : undefined}>
+              <div className="flex items-center gap-4">
+                <span className="font-medium">{minPct}%</span>
+                {!prior && prior !== undefined && <input className={box} inputMode="decimal" value={typedAgi} onChange={(e) => setTypedAgi(e.target.value)} placeholder="Last year’s AGI" />}
+                <label className="flex items-center gap-2 text-xs text-zinc-500"><input type="checkbox" checked={mfs} onChange={(e) => setMfs(e.target.checked)} />Married filing separately ($75,000)</label>
+              </div>
+            </Row>
+          )}
+          {!(d.data === 'IRS' || d.data === 'NYS') && <Row label="Safe harbor"><span className="font-medium">100%</span></Row>}
+          <Row label="Safe-harbor minimum"><span className="font-semibold tabular-nums">{money(minimum)}</span></Row>
+          <Row label="Adjust %" sub="Can only raise the plan">
+            <div className="flex items-center gap-3">
+              <input className={box} inputMode="decimal" value={adjust} onChange={(e) => setAdjust(e.target.value)} placeholder="100%" />
+              {belowMin && <span className="text-xs text-red-600">Can’t go below 100%: the minimum is {money(minimum)}.</span>}
             </div>
-            <div className="w-56">
-              <label className="mb-1.5 flex items-center gap-2 text-sm"><input type="checkbox" checked={f.useCustom} onChange={(e) => set('useCustom', e.target.checked)} />Use my own amount</label>
-              {f.useCustom && <input className={inputCls} inputMode="decimal" value={f.custom} onChange={(e) => set('custom', e.target.value)} placeholder="$0" />}
+          </Row>
+          <Row label="Prepayments" sub="Withholding, overpayment, PTET">
+            <input className={box} inputMode="decimal" value={prepay} onChange={(e) => setPrepay(e.target.value)} placeholder="$0" />
+          </Row>
+          <div className="flex items-center gap-4 bg-zinc-50 px-4 py-3">
+            <div className="w-48 shrink-0 text-sm font-semibold">Total to pay</div>
+            <div className="flex-1">
+              <div className="text-lg font-semibold tabular-nums">{money(total)}</div>
+              {(pct > 100 || num(prepay) > 0) && <div className="text-xs text-zinc-500 tabular-nums">{money(minimum)} × {pct}%{num(prepay) > 0 ? ` − ${money(num(prepay))} prepayments` : ''}</div>}
             </div>
           </div>
         </div>
 
-        <div className="grid grid-cols-4 gap-4">
-          <Field label="How often">
-            <select className={inputCls} value={f.frequency} onChange={(e) => set('frequency', e.target.value as Frequency)}><option value="quarterly">Quarterly</option><option value="monthly">Monthly</option></select>
-          </Field>
-          <Field label="Day of month" hint="Weekends and holidays move to the next business day"><input className={inputCls} inputMode="numeric" value={f.payDay} onChange={(e) => set('payDay', e.target.value)} /></Field>
-          {f.frequency === 'monthly' && <Field label="First month"><input type="month" className={inputCls} value={f.startMonth} onChange={(e) => set('startMonth', e.target.value)} /></Field>}
-          <Field label="Who pays">
-            <select className={inputCls} value={f.who} onChange={(e) => set('who', e.target.value as 'richelle' | 'client')}><option value="richelle">Richelle, from the client’s bank</option><option value="client">The client himself</option></select>
-          </Field>
-          <Field label="Bank account">
-            <div className="flex gap-1">
-              <select className={inputCls} value={f.bank} onChange={(e) => set('bank', e.target.value)}>
-                <option value="">{banks.length ? 'Choose…' : 'None saved'}</option>
-                {banks.map((b) => <option key={b.id} value={b.id}>{b.label ?? 'Account'} •••• {b.last4}</option>)}
-              </select>
-              <button onClick={() => setAddingBank(true)} title="Add bank account" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-zinc-300 hover:bg-zinc-50"><Plus className="h-4 w-4" /></button>
-            </div>
-          </Field>
+        <div className="rounded-lg border border-zinc-200">
+          <Table cols={[['Due date'], ['Amount', '160px', 'right']]}>
+            {schedule.map((p) => (
+              <Tr key={p.seq} className={p.due_date < today() ? 'text-zinc-400' : ''}>
+                <Td className="tabular-nums">{date(p.due_date)}{p.due_date < today() && <span className="ml-2 text-xs">past</span>}</Td>
+                <Td right className="font-medium tabular-nums">{money(p.amount)}</Td>
+              </Tr>
+            ))}
+          </Table>
         </div>
 
-        <div>
-          <div className="mb-2 flex items-center justify-between">
-            <div className="flex items-center gap-2 text-sm font-semibold"><CalendarClock className="h-4 w-4" />{schedule.length} payments</div>
-            <label className="flex items-center gap-2 text-sm text-zinc-600">
-              <input type="checkbox" checked={f.showSavings} onChange={(e) => set('showSavings', e.target.checked)} />
-              Show the client he saves <b className="tabular-nums text-emerald-700">{money(savings)}</b> in penalties
-            </label>
+        <Field label="Paid from">
+          <div className="flex gap-2">
+            <select className={inputCls} value={bank} onChange={(e) => setBank(e.target.value)}>
+              <option value="">{banks.length ? 'Choose the bank account' : 'No bank saved'}</option>
+              {banks.map((b) => <option key={b.id} value={b.id}>{b.account_type === 'savings' ? 'Savings' : 'Checking'} •••• {b.last4}</option>)}
+            </select>
+            <button onClick={() => setAddingBank(true)} title="Add bank account" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-zinc-300 hover:bg-zinc-50"><Plus className="h-4 w-4" /></button>
           </div>
-          <div className="max-h-64 overflow-y-auto rounded-lg border border-zinc-200">
-            <Table cols={[['Date'], ['Counts for', '160px'], ['Amount', '140px', 'right']]}>
-              {schedule.map((p) => (
-                <Tr key={p.seq} className={p.due_date < today() ? 'text-zinc-400' : ''}>
-                  <Td className="tabular-nums">{date(p.due_date)}{p.due_date < today() && <span className="ml-2 text-xs">Already past</span>}</Td>
-                  <Td>{date(p.installment_deadline)}</Td>
-                  <Td right className="font-medium tabular-nums">{money(p.amount)}</Td>
-                </Tr>
-              ))}
-            </Table>
-          </div>
-          {past > 0 && <p className="mt-2 text-xs text-zinc-500">This plan starts late: {past} date{past > 1 ? 's are' : ' is'} already past. After saving, mark each one made or missed.</p>}
-        </div>
+        </Field>
 
-        {err && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{err}</p>}
-        <div className="flex justify-end gap-2"><Button onClick={onClose}>Cancel</Button><Button variant="primary" onClick={save} disabled={busy}>Save plan</Button></div>
+        {err && <p className="text-sm text-red-600">{err}</p>}
+        <div className="flex justify-end gap-2"><Button onClick={onClose}>Cancel</Button><Button variant="primary" disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Create plan'}</Button></div>
       </div>
       {addingBank && <AddBankModal entityId={entityId} onClose={() => setAddingBank(false)} onSaved={loadBanks} />}
     </Modal>

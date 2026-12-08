@@ -4,13 +4,14 @@
 export type Schedule = 'individual' | 'corporation' | 'ptet'
 export type Frequency = 'quarterly' | 'monthly'
 
-export const DEPARTMENTS: { value: string; schedule: Schedule }[] = [
-  { value: 'IRS', schedule: 'individual' },
-  { value: 'NYS (incl. NYC)', schedule: 'individual' },
-  { value: 'NJ', schedule: 'individual' },
-  { value: 'PTET NYS', schedule: 'ptet' },
-  { value: 'PTET NYC', schedule: 'ptet' },
+// One plan per department. New York = NYS + NYC together (one tax, one payment); PTET is one New York number too.
+export const DEPARTMENTS: { value: string; label: string; schedule: Schedule; data: 'IRS' | 'NYS' | 'NJ' | null }[] = [
+  { value: 'IRS', label: 'Federal', schedule: 'individual', data: 'IRS' },
+  { value: 'NY', label: 'New York', schedule: 'individual', data: 'NYS' },
+  { value: 'NJ', label: 'New Jersey', schedule: 'individual', data: 'NJ' },
+  { value: 'PTET NY', label: 'PTET (New York)', schedule: 'ptet', data: null },
 ]
+export const deptLabel = (v: string) => DEPARTMENTS.find((d) => d.value === v)?.label ?? v
 
 // ---------- dates ----------
 const iso = (d: Date) => d.toISOString().slice(0, 10)

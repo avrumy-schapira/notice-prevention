@@ -23,7 +23,8 @@ const METHOD: Record<string, string> = { efw: 'Direct debit', credit_card: 'Cred
 
 type Line = { id: string; department: string; tax_type: string; direction: string; amount: number; method: string | null; bank_last4: string | null; payment_date: string | null; payment_status: string; sent_amount?: number | null; sent_payment_date?: string | null; response?: string; sent_method?: string | null; efw_on_requested_at?: string | null }
 // a payment the client hasn't seen as it is now (same rule as line_changed() in the database)
-const changed = (l: Line) => l.sent_amount == null || Number(l.amount) !== Number(l.sent_amount) || (l.direction === 'due' && l.method === 'efw' && (l.payment_date ?? null) !== (l.sent_payment_date ?? null)) || (!!l.efw_on_requested_at && l.sent_method !== 'efw')
+// what the client is told about in an update: new payments, amounts, withdrawal turned on (a date change is not emailed)
+const changed = (l: Line) => l.sent_amount == null || Number(l.amount) !== Number(l.sent_amount) || (!!l.efw_on_requested_at && l.sent_method !== 'efw')
 
 function shell(inner: string) {
   return `<!doctype html><html><body style="margin:0;padding:0;"><div style="font-family:Georgia,'Times New Roman',serif;font-size:14px;line-height:1.55;color:#222222;">${inner}</div></body></html>`

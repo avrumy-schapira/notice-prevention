@@ -34,13 +34,13 @@ const fixHint = (code: string, l?: PaymentLine) =>
     : code === 'new_state' ? 'Fix: Enter payment manually or Nothing due, under Payments'
     : code === 'state_gone' ? 'Fix: check with the preparer, then Remove it under Payments'
     : code === 'final_new' ? 'Fix: send update to client'
-    : code === 'date_past' ? 'Fix: Fix in UT (new date), or send update to client'
+    : code === 'date_past' ? 'Fix: Fix in UT (moves it to the next business day)'
     : code === 'diagnostic' ? 'Fix: clear this diagnostic in UltraTax, then pull again'
     : code === 'final_gone' ? 'Fix: check with the preparer, then pull again'
     : code === 'bank_changed' ? 'Fix: check the bank with the client or the preparer'
       // a date the client agreed to that has passed can't be put back
-      : code === 'final_date' && l?.sent_payment_date && l.sent_payment_date < new Date().toLocaleDateString('en-CA') ? 'Fix: send update to client, or Skip'
-      : code === 'final_date' ? 'Fix: send update to client, Fix in UT (back to the agreed date), or Skip'
+      : code === 'final_date' && l?.sent_payment_date && l.sent_payment_date < new Date().toLocaleDateString('en-CA') ? 'Fix: Fix in UT (the agreed date passed, so the next business day), or Skip'
+      : code === 'final_date' ? 'Fix: Fix in UT (back to the agreed date), or Skip'
       : code === 'final_amount' ? 'Fix: send update to client, or change it back in UltraTax'
         : 'Fix: check it in UltraTax, then pull again'
 const DEPT_NAME: Record<string, string> = { US: 'Federal (US)', NY: 'New York State', NYC: 'New York City', NJ: 'New Jersey' }
@@ -440,9 +440,8 @@ export function FilingPanel({ filingId }: { filingId: string }) {
                 const isDate = x.check_code === 'final_date' || x.check_code === 'date_past'
                 // one flag for a federal ELF box that controls several departments (suppress → unchecked, required like ELF 49 → checked)
                 const isBox = x.check_code === 'efile_box'
-                // final_date: back to the agreed date while it's still ahead; date_past: a new date (always possible)
+                // a payment date: the agreed date while it's still ahead, else the next business day (no email to the client)
                 const dateFixable = isDate && l?.method === 'efw' && !l.manual_entry
-                  && (x.check_code === 'date_past' || (!!l?.sent_payment_date && l.sent_payment_date >= new Date().toLocaleDateString('en-CA')))
                 const pending = (!!sup && !!l?.efw_on_requested_at) || (isDate && !!l?.date_fix_requested_at) || (isBox && !!f.box_fix_requests?.some((b) => b.box === x.box))
                 const hint = pending ? 'Will be fixed in UltraTax'
                   : isBox && x.box_kind === 'manual' ? 'Ask the preparer: approved, or fix in UltraTax by hand'

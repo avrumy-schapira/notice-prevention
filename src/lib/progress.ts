@@ -15,11 +15,9 @@ export const staleEntry = (f: Pick<Filing, 'ultratax_entered_at' | 'status'>) =>
   !checksOff.has('stale_entry') && !!f.ultratax_entered_at && f.status !== 'filed' && dayNY(f.ultratax_entered_at) < todayNY()
 
 // payments added or changed after the review email (same rule as line_changed() in the database)
-// a date change the client doesn't mind (date check skipped) doesn't need an update
+// a payment date change is not emailed to the client: Fix in UT sets the date
 export const changedLines = (f: Pick<Filing, 'email_sent_at' | 'payment_lines' | 'flags'>) =>
   !f.email_sent_at ? [] : f.payment_lines.filter((l) => l.sent_amount == null || Number(l.amount) !== Number(l.sent_amount)
-    || (l.direction === 'due' && l.method === 'efw' && (l.payment_date ?? null) !== (l.sent_payment_date ?? null)
-        && !(l.date_fix_requested_at && !l.date_fix_to) && !(f.flags ?? []).some((x) => x.payment_line_id === l.id && x.check_code === 'final_date' && x.status === 'approved'))
     || (!!l.efw_on_requested_at && l.sent_method !== 'efw'))
 
 // a suppressed payment the admin marked "Turn on in UltraTax": its check is handled (the next Enter in UltraTax turns it on)

@@ -192,12 +192,26 @@ function PlanEditor({ entityId, rate, onClose, onSaved }: { entityId: string; ra
     set('schedule', d?.schedule === 'ptet' ? 'ptet' : corp ? 'corporation' : 'individual')
   }, [f.department, returnType])
 
-  // Prefill last year's tax from the data-mining import when available
+  // Prefill last year's tax (and federal AGI) from the UltraTax data mining: the year before the plan year,
+  // or the latest year before it while that return isn't filed yet (a 2027 plan uses 2025 until the 2026 return is in)
+  const [priorFrom, setPriorFrom] = useState<number | null>(null)
   useEffect(() => {
     const dept = f.department.startsWith('NYS') ? 'NYS' : f.department
-    supabase.from('prior_year_amounts').select('amount').eq('entity_id', entityId).eq('tax_year', Number(f.tax_year) - 1).eq('department', dept)
-      .then(({ data }) => { if (data?.length) set('priorTax', String(data.reduce((s, r) => s + Number(r.amount), 0))) })
-  }, [entityId, f.tax_year, f.department])
+    setPriorFrom(null)
+    if (f.schedule !== 'individual' || !['IRS', 'NYS', 'NJ'].includes(dept)) return
+    supabase.from('prior_year_amounts').select('tax_year, department, tax_type, amount').eq('entity_id', entityId)
+      .lte('tax_year', Number(f.tax_year) - 1).in('tax_type', ['Total tax', 'AGI']).in('department', [dept, 'IRS'])
+      .order('tax_year', { ascending: false })
+      .then(({ data }) => {
+        const rows = (data ?? []) as { tax_year: number; department: string; tax_type: string; amount: number }[]
+        const tax = rows.find((r) => r.department === dept && r.tax_type === 'Total tax')
+        if (!tax) return
+        setPriorFrom(tax.tax_year)
+        set('priorTax', String(Number(tax.amount)))
+        const agi = rows.find((r) => r.department === 'IRS' && r.tax_type === 'AGI' && r.tax_year === tax.tax_year)
+        if (dept === 'IRS' && agi) set('priorAgi', String(Number(agi.amount)))
+      })
+  }, [entityId, f.tax_year, f.department, f.schedule])
 
   const num = (s: string) => Number(String(s).replace(/[$,]/g, '')) || 0
   const sug = suggestTarget({
@@ -255,7 +269,7 @@ function PlanEditor({ entityId, rate, onClose, onSaved }: { entityId: string; ra
         </div>
 
         <div className="rounded-lg border border-zinc-200 p-4">
-          <div className="mb-3 text-sm font-semibold">Last year’s return</div>
+          <div className="mb-3 text-sm font-semibold">Last year’s return{priorFrom && <span className="ml-2 font-normal text-zinc-500">from the {priorFrom} return{priorFrom < Number(f.tax_year) - 1 ? ` (${Number(f.tax_year) - 1} not filed yet)` : ''}</span>}</div>
           <div className="grid grid-cols-3 gap-4">
             {money0(f.schedule === 'ptet' ? 'Last year’s PTET' : 'Last year’s tax', 'priorTax')}
             {f.schedule === 'individual' && f.department !== 'NJ' && money0(f.department === 'IRS' ? 'Last year’s AGI' : 'Last year’s NY AGI', 'priorAgi')}

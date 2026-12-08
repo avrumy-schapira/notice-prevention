@@ -20,8 +20,8 @@ export async function callSendEmail(body: object) {
 type Tpl = { subject: string; body: string }
 
 // Review email to the client (or, with `update`, a reply in the same thread with only the changed payments)
-export function EmailModal({ filingId, entityId, stage, openFlags, signReady = true, update = false, onClose, onSent }: {
-  filingId: string; entityId: string; stage: string; openFlags: number; signReady?: boolean; update?: boolean; onClose: () => void; onSent: () => void
+export function EmailModal({ filingId, entityId, stage, signing = stage === 'return', openFlags, signReady = true, update = false, onClose, onSent }: {
+  filingId: string; entityId: string; stage: string; signing?: boolean; openFlags: number; signReady?: boolean; update?: boolean; onClose: () => void; onSent: () => void
 }) {
   const kind = update ? 'update' : 'review'
   const [to, setTo] = useState<string[]>([])
@@ -53,7 +53,7 @@ export function EmailModal({ filingId, entityId, stage, openFlags, signReady = t
       const { data: saved } = await supabase.from('email_recipients').select('email').eq('entity_id', entityId)
       const { data: fs } = await supabase.from('filings').select('signers').eq('id', filingId).single()
       const ds = String(((fs?.signers ?? []) as { email?: string }[])[0]?.email ?? '').trim().toLowerCase()
-      const sg = !update && stage === 'return' && isEmail(ds) ? ds : null
+      const sg = !update && signing && isEmail(ds) ? ds : null
       setSigner(sg)
       const { data: e } = await supabase.from('entities').select('email, name, client_group_id, assigned_preparer').eq('id', entityId).single()
       // the preparer is CC'd on the copy (assigned in Karbon)
@@ -74,7 +74,7 @@ export function EmailModal({ filingId, entityId, stage, openFlags, signReady = t
       const start = [...new Set([...(sg ? [sg] : []), ...(saved ?? []).map((x) => x.email.trim().toLowerCase())])]
       if (start.length) setTo((t) => (t.length ? t : start))
     })()
-  }, [entityId, kind, filingId, stage, update])
+  }, [entityId, kind, filingId, signing, update])
 
   // live preview
   useEffect(() => {
@@ -111,7 +111,7 @@ export function EmailModal({ filingId, entityId, stage, openFlags, signReady = t
   }
 
   // a return's review email waits for its DocuSign to be prepared
-  const notPrepared = !update && stage === 'return' && !signReady
+  const notPrepared = !update && signing && !signReady
   const blocked = (!update && openFlags > 0) || notPrepared
   const edited = tpl && orig && (tpl.subject !== orig.subject || tpl.body !== orig.body)
   const more = suggest.filter((s) => !to.includes(s.email))

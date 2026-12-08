@@ -20,6 +20,9 @@ export const changedLines = (f: Pick<Filing, 'email_sent_at' | 'payment_lines' |
   !f.email_sent_at ? [] : f.payment_lines.filter((l) => l.sent_amount == null || Number(l.amount) !== Number(l.sent_amount)
     || (!!l.efw_on_requested_at && l.sent_method !== 'efw'))
 
+// signed by DocuSign: every return, and an extension the admin added a DocuSign to
+export const signs = (f: Pick<Filing, 'stage' | 'sign_needed'>) => f.stage === 'return' || !!f.sign_needed
+
 // a suppressed payment the admin marked "Turn on in UltraTax": its check is handled (the next Enter in UltraTax turns it on)
 export const turnOnPending = (f: Pick<Filing, 'payment_lines' | 'box_fix_requests'>, x: { check_code: string; payment_line_id: string | null; box?: string | null }) =>
   (['not_efw', 'final_efw'].includes(x.check_code) && !!f.payment_lines.find((l) => l.id === x.payment_line_id)?.efw_on_requested_at)
@@ -51,7 +54,7 @@ export function progress(f: Filing): Progress {
   if (f.status === 'emailed_waiting' && link && !link.used_at && (link.cancelled_at || link.expires_at < new Date().toISOString()))
     return { status: link.cancelled_at ? 'Link cancelled' : 'Link expired', next: 'Renew link', tone: 'red', list: 'waiting' }
   // returns: signing
-  if (f.stage !== 'return' || !f.email_sent_at || !f.sign_status) return p
+  if (!signs(f) || !f.email_sent_at || !f.sign_status) return p
   if (f.sign_status === 'error') return { status: 'DocuSign problem', next: 'Check signing', tone: 'red', list: p.list }
   if (f.sign_status === 'declined') return { status: 'Client declined to sign', next: 'Call client', tone: 'red', list: p.list }
   if (f.status === 'emailed_waiting') return f.sign_status === 'signed' ? { ...p, status: 'Signed · payments not confirmed' } : p
@@ -69,10 +72,10 @@ function progress0(f: Filing): Progress {
     return open ? { status: 'Flags open', next: 'Fix flags', tone: 'amber', list: 'before' }
       : fix === 'enter' ? { status: 'Will be fixed in UltraTax', next: 'Enter in UltraTax, then email client', tone: 'blue', list: 'before' }
       : fix === 'pull' ? { status: 'Fixed in UltraTax', next: 'Update (pull) to confirm, then email client', tone: 'blue', list: 'before' }
-      // a return: the email goes out only once the DocuSign is prepared
-      : f.stage === 'return' && f.sign_status === 'error' ? { status: 'DocuSign problem', next: 'Redo the DocuSign', tone: 'red', list: 'before' }
-      : f.stage === 'return' && f.sign_status === 'preparing' ? { status: 'DocuSign not sent yet', next: 'Open DocuSign, press Send', tone: 'blue', list: 'before' }
-      : f.stage === 'return' && !['ready', 'sent', 'signed'].includes(f.sign_status ?? '') ? { status: 'Prepare DocuSign', next: 'Prepare DocuSign', tone: 'blue', list: 'before' }
+      // a return (or an extension with a DocuSign): the email goes out only once the DocuSign is prepared
+      : signs(f) && f.sign_status === 'error' ? { status: 'DocuSign problem', next: 'Redo the DocuSign', tone: 'red', list: 'before' }
+      : signs(f) && f.sign_status === 'preparing' ? { status: 'DocuSign not sent yet', next: 'Open DocuSign, press Send', tone: 'blue', list: 'before' }
+      : signs(f) && !['ready', 'sent', 'signed'].includes(f.sign_status ?? '') ? { status: 'Prepare DocuSign', next: 'Prepare DocuSign', tone: 'blue', list: 'before' }
       : { status: 'Pulled', next: 'Email client', tone: 'blue', list: 'before' }
   const ch = changedLines(f)
   if (ch.length) return { status: ch.some((l) => l.sent_amount == null) ? 'New payment since email' : 'Payment changed since email', next: 'Send update', tone: 'amber', list: f.client_responded_at ? 'after' : 'before' }

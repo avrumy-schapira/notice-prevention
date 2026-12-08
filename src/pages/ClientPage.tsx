@@ -12,7 +12,7 @@ type SavedBank = { id: string; last4: string; type: string }
 type Data = {
   state: 'open' | 'used' | 'expired' | 'cancelled' | 'filed' | 'not_found'; purpose: 'review' | 'paid_check'; client: string; return_type: string | null
   tax_year: number; stage: string; update?: boolean; lines: Line[]; banks?: SavedBank[]
-  sign_status?: string; signed_at?: string | null; docs?: { name: string; kind: 'return' | 'authorization' }[]
+  sign_status?: string; signed_at?: string | null; sign_needed?: boolean; docs?: { name: string; kind: 'return' | 'authorization' }[]
 }
 type Answer = {
   action?: 'confirm' | 'modify'; method: 'efw' | 'credit_card' | 'check' | ''
@@ -203,8 +203,8 @@ export function ClientPage() {
     : joint ? [{ id: '1', name: `${cap(joint[2])} ${cap(joint[1])}`, signed: false }, { id: '2', name: `${cap(joint[3])} ${cap(joint[1])}`, signed: false }]
     : [{ id: '1', name: d.client, signed: false }]
   const next = people.find((p) => !p.signed)
-  // an extension has nothing to sign
-  const nothingToSign = d.stage !== 'return' && !docs.length
+  // an extension has nothing to sign, unless a DocuSign was added to it
+  const nothingToSign = !(d.sign_needed ?? d.stage === 'return')
   const signDone = d.sign_status === 'signed' || nothingToSign
   const doneCount = (paymentsDone ? 1 : 0) + (signDone ? 1 : 0)
   const bankOf = (l: Line) => fixedBank(l) ?? l.last4

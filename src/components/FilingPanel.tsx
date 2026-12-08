@@ -6,7 +6,7 @@ import { date, dateTime, method, money, person } from '../lib/format'
 import { FILING_SELECT, type Filing, type PaymentLine } from '../lib/types'
 import { Badge, Button, Card, Empty, Loading, SectionTitle, Sub, Table, Td, Tr } from './ui'
 import { ProgressLabel } from './Progress'
-import { changedLines, progress, staleEntry, turnOnPending } from '../lib/progress'
+import { changedLines, progress, signs, staleEntry, turnOnPending } from '../lib/progress'
 import { BankReveal } from './BankReveal'
 import { EmailModal } from './EmailModal'
 import { Modal } from './Modal'
@@ -74,7 +74,7 @@ const paymentStatus = (l: PaymentLine) =>
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
 const ACTION: Record<string, string> = {
-  email_sent: 'Review email sent', link_resent: 'Client link sent again', link_renewed: 'Client link renewed and sent', link_cancelled: 'Client link cancelled', turn_on_requested: 'Fix in UT requested', test_restarted: 'Test restarted', check_skipped: 'Check skipped', turn_on_cancelled: 'Fix in UT undone', update_sent: 'Update sent to client', reminder_sent: 'Reminder sent', payment_check_sent: '“Did it go through” email sent',
+  docusign_added: 'DocuSign added', docusign_removed: 'DocuSign removed', email_sent: 'Review email sent', link_resent: 'Client link sent again', link_renewed: 'Client link renewed and sent', link_cancelled: 'Client link cancelled', turn_on_requested: 'Fix in UT requested', test_restarted: 'Test restarted', check_skipped: 'Check skipped', turn_on_cancelled: 'Fix in UT undone', update_sent: 'Update sent to client', reminder_sent: 'Reminder sent', payment_check_sent: '“Did it go through” email sent',
   client_answered: 'Client answered', client_paid_answer: 'Client answered: paid or not', auto_email_skipped: 'Automatic email skipped',
   auto_email_failed: 'Automatic email failed', pull_done: 'Pull done', final_pull_done: 'Final pull done', pull_failed: 'Pull failed',
   pull_requested: 'Pull requested', checks_failed: 'Checks could not run', final_pull_requested: 'Final pull requested', marked_filed: 'Marked as filed',
@@ -148,7 +148,7 @@ export function FilingPanel({ filingId }: { filingId: string }) {
     wasActive.current = !!active
   }, [active, load])
   // DocuSign being prepared or waiting on the client: check every 15 seconds, so "prepared" and "signed" show on their own
-  const signWatch = f?.stage === 'return' && ['preparing', 'ready', 'sent'].includes(f?.sign_status ?? '')
+  const signWatch = !!f && signs(f) && ['preparing', 'ready', 'sent'].includes(f?.sign_status ?? '')
   useEffect(() => {
     if (!signWatch) return
     const t = setInterval(async () => {
@@ -274,8 +274,15 @@ export function FilingPanel({ filingId }: { filingId: string }) {
     return !!t && new Date(t) < new Date(lastEnter)
   }
   const filed = f.status === 'filed'
+  // an extension: add / remove a DocuSign
+  const setSignNeeded = async (on: boolean) => {
+    if (!on && !confirm('Remove the DocuSign from this extension?')) return
+    const { error } = await supabase.from('filings').update({ sign_needed: on }).eq('id', filingId)
+    if (error) return alert(error.message)
+    await logAction(on ? 'docusign_added' : 'docusign_removed', {}); load()
+  }
   // a return's review email waits for the DocuSign
-  const dsNotReady = f.stage === 'return' && !['ready', 'signed'].includes(f.sign_status ?? '')
+  const dsNotReady = signs(f) && !['ready', 'signed'].includes(f.sign_status ?? '')
   const canAgent = !!f.entities.client_id && !f.entities.client_id.includes(' - ') && AGENT_TYPES.includes(f.entities.return_type ?? '')
   // after entering in UltraTax, the next pull is the final pull, but only once the client confirmed everything
   const answered = !!f.client_responded_at && !['not_started', 'pulled_flags_open', 'ready_to_email', 'emailed_waiting'].includes(f.status) && !changedLines(f).length
@@ -371,7 +378,7 @@ export function FilingPanel({ filingId }: { filingId: string }) {
           </div>
         </Modal>
       )}
-      {emailing && <EmailModal filingId={filingId} entityId={f.entities.id} stage={f.stage} openFlags={openBlocking.length} signReady={['ready', 'signed'].includes(f.sign_status ?? '')} update={emailing === 'update'} onClose={() => setEmailing(false)} onSent={load} />}
+      {emailing && <EmailModal filingId={filingId} entityId={f.entities.id} stage={f.stage} signing={signs(f)} openFlags={openBlocking.length} signReady={['ready', 'signed'].includes(f.sign_status ?? '')} update={emailing === 'update'} onClose={() => setEmailing(false)} onSent={load} />}
       <Card>
         <div className="flex h-16 items-center justify-between border-b border-zinc-100 px-5">
           <ProgressLabel p={progress(f)} wide />
@@ -548,7 +555,12 @@ export function FilingPanel({ filingId }: { filingId: string }) {
 
       <ClientLink filingId={filingId} filed={filed} isAdmin={isAdmin} refreshKey={log} onChanged={load} />
 
-      {f.stage === 'return' && <SigningSection filingId={filingId} signStatus={f.sign_status} signedAt={f.signed_at} signError={f.sign_error} canEdit={isAdmin && !filed} onChanged={load} />}
+      {signs(f) && <SigningSection filingId={filingId} signStatus={f.sign_status} signedAt={f.signed_at} signError={f.sign_error} canEdit={isAdmin && !filed}
+        onRemove={f.stage === 'extension' ? () => setSignNeeded(false) : undefined} onChanged={load} />}
+      {/* an extension: no DocuSign unless the admin adds one */}
+      {!signs(f) && isAdmin && !filed && !f.email_sent_at && (
+        <div className="flex justify-end"><Button onClick={() => setSignNeeded(true)}>+ Add DocuSign</Button></div>
+      )}
 
       <section>
         <SectionTitle right={isAdmin && /^TEST[0-9A-Z]+$/.test(f.entities.client_id ?? '') ? <Button disabled={!!active} onClick={restartTest}>Restart test</Button> : undefined}>Activity</SectionTitle>

@@ -80,6 +80,7 @@ export type Filing = {
   payment_lines: PaymentLine[]
   flags?: { status: string; check_code: string; payment_line_id: string | null; box?: string | null }[]
   box_fix_requests?: { box: string; requested_at?: string }[]
+  sign_needed?: boolean
   sign_status?: 'not_sent' | 'preparing' | 'ready' | 'sent' | 'signed' | 'declined' | 'voided' | 'error'
   signed_at?: string | null
   sign_error?: string | null
@@ -87,7 +88,7 @@ export type Filing = {
 }
 
 export const FILING_SELECT =
-  'id, tax_year, stage, status, auto_emails, last_pull_at, email_sent_at, client_responded_at, final_pull_at, filed_at, states_filed, ultratax_entered_at, sign_status, signed_at, sign_error, ' +
+  'id, tax_year, stage, status, auto_emails, last_pull_at, email_sent_at, client_responded_at, final_pull_at, filed_at, states_filed, ultratax_entered_at, sign_status, signed_at, sign_error, sign_needed, ' +
   'entities(id, name, client_id, return_type, assigned_preparer, karbon_url, client_group_id, client_groups(id, name)), ' +
   'payment_lines(*), flags(status, check_code, payment_line_id, box), box_fix_requests(box, requested_at), client_links(created_at, expires_at, used_at, cancelled_at)'
 

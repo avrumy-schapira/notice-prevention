@@ -21,8 +21,8 @@ const toWho = (r: PlanR) => ({ signers: r.signers, template: r.template?.name ??
 // Returns only. 1) upload the forms to sign; who signs (names from the work item, the client's email) and the template are automatic,
 // 2) Prepare: DocuSign's own screen opens with the forms, the signers and the template's boxes; check them and press Send
 // (the client gets nothing from DocuSign), 3) the review email can go out, 4) the client signs on the site.
-export function SigningSection({ filingId, signStatus, signedAt, signError, canEdit, onChanged }: {
-  filingId: string; signStatus?: string; signedAt?: string | null; signError?: string | null; canEdit: boolean; onChanged?: () => void
+export function SigningSection({ filingId, onRemove, signStatus, signedAt, signError, canEdit, onChanged }: {
+  filingId: string; onRemove?: () => void; signStatus?: string; signedAt?: string | null; signError?: string | null; canEdit: boolean; onChanged?: () => void
 }) {
   const [docs, setDocs] = useState<Doc[]>([])
   const [busy, setBusy] = useState<string | null>(null)
@@ -144,6 +144,7 @@ export function SigningSection({ filingId, signStatus, signedAt, signError, canE
         <div className="flex flex-wrap items-center gap-2 px-4 py-3 text-sm">
           <span className="flex-1 text-zinc-600">{status}</span>
           {canEdit && st === 'preparing' && <Button disabled={!!busy} onClick={() => open({})}>Open DocuSign</Button>}
+          {canEdit && onRemove && !locked && <Button disabled={!!busy} onClick={onRemove}>Remove DocuSign</Button>}
           {canEdit && ['preparing', 'ready', 'sent', 'error', 'declined'].includes(st) && <Button disabled={!!busy} onClick={redo}>Redo</Button>}
         </div>
 

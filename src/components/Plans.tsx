@@ -192,7 +192,7 @@ function PlanEditor({ entityId, rate, onClose, onSaved }: { entityId: string; ra
     set('schedule', d?.schedule === 'ptet' ? 'ptet' : corp ? 'corporation' : 'individual')
   }, [f.department, returnType])
 
-  // Prefill last year's tax (and federal AGI) from the UltraTax data mining: the year before the plan year,
+  // Prefill last year's tax (and AGI) from the UltraTax data mining: the year before the plan year,
   // or the latest year before it while that return isn't filed yet (a 2027 plan uses 2025 until the 2026 return is in)
   const [priorFrom, setPriorFrom] = useState<number | null>(null)
   useEffect(() => {
@@ -208,8 +208,9 @@ function PlanEditor({ entityId, rate, onClose, onSaved }: { entityId: string; ra
         if (!tax) return
         setPriorFrom(tax.tax_year)
         set('priorTax', String(Number(tax.amount)))
-        const agi = rows.find((r) => r.department === 'IRS' && r.tax_type === 'AGI' && r.tax_year === tax.tax_year)
-        if (dept === 'IRS' && agi) set('priorAgi', String(Number(agi.amount)))
+        // the 110% test: federal AGI for IRS, NY AGI (IT-201 / IT-203) for NY; NJ has none
+        const agi = rows.find((r) => r.department === dept && r.tax_type === 'AGI' && r.tax_year === tax.tax_year)
+        if (dept !== 'NJ' && agi) set('priorAgi', String(Number(agi.amount)))
       })
   }, [entityId, f.tax_year, f.department, f.schedule])
 

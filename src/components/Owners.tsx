@@ -164,7 +164,7 @@ export function OwnersEditor({ entityId }: { entityId: string }) {
 }
 
 // ---------- owner's NYS plan: the PTET entities he owns ----------
-export type OwnedPtet = { entityId: string; name: string; pct: number; ptet: Ptet[] }
+export type OwnedPtet = { entityId: string; name: string; pct: number; ptet: Ptet[]; plans: { tax_year: number; target_amount: number; prepayments: number | null }[] }
 
 // every entity owned by this client group that has NY PTET entered (elected in any year)
 export function useOwnedPtet(entityId: string | null) {
@@ -176,11 +176,19 @@ export function useOwnedPtet(entityId: string | null) {
       const gid = (e as { client_group_id: string | null } | null)?.client_group_id
       if (!gid) return setRows([])
       const { data } = await supabase.from('entity_owners')
-        .select('pct, entities(id, name, entity_ptet(entity_id, tax_year, elected, liability, payments))').eq('owner_group_id', gid)
-      const list = ((data ?? []) as unknown as { pct: number; entities: { id: string; name: string; entity_ptet: Ptet[] } | null }[])
-        .filter((r) => r.entities && r.entities.id !== entityId && r.entities.entity_ptet.some((p) => p.elected))
-        .map((r) => ({ entityId: r.entities!.id, name: r.entities!.name, pct: Number(r.pct), ptet: r.entities!.entity_ptet }))
-        .sort((a, b) => a.name.localeCompare(b.name))
+        .select('pct, entities(id, name, entity_ptet(entity_id, tax_year, elected, liability, payments), payment_plans(tax_year, department, target_amount, prepayments))').eq('owner_group_id', gid)
+      type R = { pct: number; entities: { id: string; name: string; entity_ptet: Ptet[]; payment_plans: { tax_year: number; department: string; target_amount: number; prepayments: number | null }[] } | null }
+      // a PTET entity: elected in any year, or it has a PTET plan
+      const list: OwnedPtet[] = []
+      for (const r of (data ?? []) as unknown as R[]) {
+        const e = r.entities
+        if (!e || e.id === entityId) continue
+        const plans = e.payment_plans.filter((p) => p.department === 'PTET NY')
+        if (!e.entity_ptet.some((p) => p.elected) && !plans.length) continue
+        list.push({ entityId: e.id, name: e.name, pct: Number(r.pct), ptet: e.entity_ptet,
+          plans: plans.map((p) => ({ tax_year: p.tax_year, target_amount: Number(p.target_amount), prepayments: p.prepayments != null ? Number(p.prepayments) : null })) })
+      }
+      list        .sort((a, b) => a.name.localeCompare(b.name))
       setRows(list)
     })()
   }, [entityId])
@@ -188,6 +196,13 @@ export function useOwnedPtet(entityId: string | null) {
 }
 
 export const ptetFor = (o: OwnedPtet, y: number) => o.ptet.find((p) => p.tax_year === y)
+// this year's PTET for an entity: its PTET plan (payments + prepayments), else the payments entered for the year
+export const ptetThisYear = (o: OwnedPtet, y: number) => {
+  const pl = o.plans.find((p) => p.tax_year === y)
+  if (pl) return pl.target_amount + (pl.prepayments ?? 0)
+  const r = ptetFor(o, y)
+  return r?.elected && r.payments != null ? Number(r.payments) : null
+}
 
 // one line per entity: name, his %, last year's PTET and his share of it, this year's election
 export function OwnedPtetTable({ rows, priorYear, planYear }: { rows: OwnedPtet[]; priorYear: number; planYear: number }) {
@@ -202,7 +217,7 @@ export function OwnedPtetTable({ rows, priorYear, planYear }: { rows: OwnedPtet[
               <Link to={`/entity/${o.entityId}?tab=payments`} className="block truncate font-medium hover:underline">{o.name}</Link>
               <div className="text-xs text-zinc-500 tabular-nums">
                 {priorYear}: {py ? (py.elected ? (liab != null ? `PTET ${money(liab)}, his share ${money(Math.round(liab * o.pct / 100))}` : 'elected, PTET not entered') : 'not elected') : 'not entered'}
-                {' · '}{planYear}: {cy ? (cy.elected ? 'elected' : 'not elected') : 'not entered'}
+                {' · '}{planYear}: {(() => { const t = ptetThisYear(o, planYear); return t != null ? `PTET ${money(t)}, his share ${money(Math.round(t * o.pct / 100))}` : cy ? (cy.elected ? 'elected' : 'not elected') : 'no PTET plan yet' })()}
               </div>
             </div>
             <div className="shrink-0 text-right tabular-nums"><div className="font-medium">{pctText(o.pct)}</div><div className="text-xs text-zinc-500">his %</div></div>

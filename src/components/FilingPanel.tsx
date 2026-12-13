@@ -447,8 +447,8 @@ export function FilingPanel({ filingId }: { filingId: string }) {
                 const isDate = x.check_code === 'final_date' || x.check_code === 'date_past'
                 // one flag for a federal ELF box that controls several departments (suppress → unchecked, required like ELF 49 → checked)
                 const isBox = x.check_code === 'efile_box'
-                // 1065 extension vs last year's return: the preparer can approve it (e.g. not extending NJ this year)
-                const pyCheck = x.check_code.startsWith('py_')
+                // extension vs last year's return / minimum payment: the preparer can approve it (e.g. not extending NJ this year)
+                const pyCheck = x.check_code.startsWith('py_') || ['ext_min_payment', 'nj_80', 'nj_elf_suppressed'].includes(x.check_code)
                 // a payment date: the agreed date while it's still ahead, else the next business day (no email to the client)
                 const dateFixable = isDate && l?.method === 'efw' && !l.manual_entry
                 const pending = (!!sup && !!l?.efw_on_requested_at) || (isDate && !!l?.date_fix_requested_at) || (isBox && !!f.box_fix_requests?.some((b) => b.box === x.box))

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { CalendarRange, ChevronRight, Landmark, Users, Wallet } from 'lucide-react'
+import { CalendarRange, ChevronRight, Landmark, Wallet } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { person } from '../lib/format'
 import type { FilingStatus } from '../lib/types'
@@ -9,7 +9,6 @@ import { Tabs, useTab } from '../components/Tabs'
 import { PlansList } from '../components/Plans'
 import { EntityBankInfo } from '../components/BankInfo'
 import { ReturnPayments } from '../components/ReturnPayments'
-import { OwnersPtet } from '../components/Owners'
 
 type E = {
   id: string; name: string; client_id: string | null; return_type: string | null; assigned_preparer: string | null
@@ -17,9 +16,7 @@ type E = {
   client_groups: { id: string; name: string } | null
   filings: { id: string; tax_year: number; stage: 'extension' | 'return'; status: FilingStatus }[]
 }
-const TABS = ['years', 'payments', 'bank', 'owners'] as const
-// owners + PTET: partnerships and S corporations (and entities whose return type isn't known yet)
-const hasOwners = (rt: string | null) => !rt || rt === '1065' || rt === '1120-S'
+const TABS = ['years', 'payments', 'bank'] as const
 
 export function EntityPage() {
   const { id } = useParams()
@@ -44,7 +41,6 @@ export function EntityPage() {
         { id: 'years', label: 'Tax years', icon: <CalendarRange />, count: years.length },
         { id: 'payments', label: 'Payments', icon: <Wallet /> },
         { id: 'bank', label: 'Bank & info', icon: <Landmark /> },
-        ...(hasOwners(e.return_type) ? [{ id: 'owners' as const, label: 'Owners & PTET', icon: <Users /> }] : []),
       ]} />
 
       {tab === 'years' && (
@@ -76,7 +72,6 @@ export function EntityPage() {
         </div>
       )}
       {tab === 'bank' && <EntityBankInfo entity={e} />}
-      {tab === 'owners' && hasOwners(e.return_type) && <OwnersPtet entityId={e.id} entityName={e.name} />}
     </>
   )
 }

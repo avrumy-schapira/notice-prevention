@@ -1,14 +1,14 @@
-// PTET ownership: on a business entity (1065 / 1120-S) the admin picks each owner's client group and that owner's %.
+// PTET ownership, entered in the PTET part of a business's payment plan (1065 / 1120-S): each owner's client group and %.
 // A partner who isn't a client isn't stored: "Other partner" is what's left of 100%.
-// NY PTET per year is typed in from the NYS PTET website. An owner's NYS plan shows the PTET entities he owns.
+// Last year's NY PTET is typed in from the NYS PTET website. An owner's NYS plan shows the PTET entities he owns.
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Pencil, Plus, Trash2 } from 'lucide-react'
+import { Plus, Trash2 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../lib/auth'
 import { money } from '../lib/format'
-import { Badge, Button, Card, Empty, SectionTitle, Table, Td, Tr } from './ui'
-import { Field, inputCls, Modal } from './Modal'
+import { Button } from './ui'
+import { inputCls } from './Modal'
 
 export type Ptet = { entity_id: string; tax_year: number; elected: boolean; liability: number | null; payments: number | null }
 type Owner = { id: string; owner_group_id: string; pct: number; client_groups: { id: string; name: string } | null }
@@ -16,112 +16,65 @@ type Owner = { id: string; owner_group_id: string; pct: number; client_groups: {
 const num = (s: string) => Number(String(s).replace(/[$,%\s]/g, ''))
 const pctText = (n: number) => `${Number(n.toFixed(4))}%`
 
-// ---------- business entity: owners + PTET ----------
-export function OwnersPtet({ entityId, entityName }: { entityId: string; entityName: string }) {
-  const { session, profile } = useAuth()
-  const admin = profile?.role === 'admin'
-  const [owners, setOwners] = useState<Owner[] | null>(null)
-  const [ptet, setPtet] = useState<Ptet[]>([])
-  const [editOwner, setEditOwner] = useState<Owner | 'new' | null>(null)
-  const [editPtet, setEditPtet] = useState<Ptet | 'new' | null>(null)
+// ---------- PTET part of a business's plan: owners + last year's PTET ----------
+// Owners save right away (with the business). Last year's PTET is kept by the plan screen and saved with savePtetYear.
+export type PtetForm = { elected: boolean; liability: string; payments: string }
+export const emptyPtetForm: PtetForm = { elected: false, liability: '', payments: '' }
 
-  const load = useCallback(async () => {
-    const [o, p] = await Promise.all([
-      supabase.from('entity_owners').select('id, owner_group_id, pct, client_groups(id, name)').eq('entity_id', entityId).order('pct', { ascending: false }),
-      supabase.from('entity_ptet').select('entity_id, tax_year, elected, liability, payments').eq('entity_id', entityId).order('tax_year', { ascending: false }),
-    ])
-    setOwners((o.data as unknown as Owner[]) ?? []); setPtet((p.data as Ptet[]) ?? [])
-  }, [entityId])
-  useEffect(() => { load() }, [load])
+export async function loadPtetYear(entityId: string, year: number): Promise<PtetForm> {
+  const { data } = await supabase.from('entity_ptet').select('elected, liability, payments').eq('entity_id', entityId).eq('tax_year', year).maybeSingle()
+  const r = data as { elected: boolean; liability: number | null; payments: number | null } | null
+  return r ? { elected: r.elected, liability: r.liability != null ? String(Number(r.liability)) : '', payments: r.payments != null ? String(Number(r.payments)) : '' } : emptyPtetForm
+}
 
-  const total = (owners ?? []).reduce((s, o) => s + Number(o.pct), 0)
-  const other = Math.max(0, 100 - total)
-  const log = (action: string, details: Record<string, unknown>) =>
-    supabase.from('activity_log').insert({ entity_id: entityId, actor: session?.user.id, action, details })
+export async function savePtetYear(entityId: string, year: number, f: PtetForm, userId?: string) {
+  const v = { entity_id: entityId, tax_year: year, elected: f.elected,
+    liability: f.elected && f.liability.trim() ? num(f.liability) : null, payments: f.elected && f.payments.trim() ? num(f.payments) : null,
+    updated_at: new Date().toISOString() }
+  if (Number.isNaN(v.liability) || Number.isNaN(v.payments)) return 'Last year’s PTET and payments must be numbers.'
+  const { error } = await supabase.from('entity_ptet').upsert(v, { onConflict: 'entity_id,tax_year' })
+  if (error) return error.message
+  await supabase.from('activity_log').insert({ entity_id: entityId, actor: userId, action: 'ptet_saved', details: { year, elected: v.elected, liability: v.liability, payments: v.payments } })
+  return null
+}
 
-  const removeOwner = async (o: Owner) => {
-    if (!confirm(`Remove ${o.client_groups?.name ?? 'this owner'} as an owner of ${entityName}?`)) return
-    const { error } = await supabase.from('entity_owners').delete().eq('id', o.id)
-    if (error) return alert(error.message)
-    await log('owner_removed', { owner: o.client_groups?.name, pct: Number(o.pct) }); load()
-  }
-  const removePtet = async (p: Ptet) => {
-    if (!confirm(`Remove the ${p.tax_year} PTET?`)) return
-    const { error } = await supabase.from('entity_ptet').delete().eq('entity_id', entityId).eq('tax_year', p.tax_year)
-    if (error) return alert(error.message)
-    await log('ptet_removed', { year: p.tax_year }); load()
-  }
+const box = 'h-9 rounded-lg border border-zinc-300 bg-white px-3 text-right text-sm tabular-nums outline-none focus:border-zinc-900'
 
+// Last year's PTET: elected, PTET on the filed return, payments (NYS website)
+export function PtetLastYear({ year, form, onChange }: { year: number; form: PtetForm; onChange: (f: PtetForm) => void }) {
   return (
-    <div className="space-y-8">
-      <section>
-        <SectionTitle right={admin && <Button variant="primary" onClick={() => setEditOwner('new')} disabled={other <= 0}><Plus />Add owner</Button>}>Owners</SectionTitle>
-        <Card>
-          {!owners ? null : !owners.length ? (
-            <Empty title="No owners entered">{admin ? 'Add each owner who is a client (his client group) with his %. Partners who aren’t clients show as Other partner.' : 'The admin enters the owners.'}</Empty>
-          ) : (
-            <Table cols={[['Owner'], ['%', '120px', 'right'], ['', '120px', 'right']]}>
-              {owners.map((o) => (
-                <Tr key={o.id}>
-                  <Td className="font-medium">{o.client_groups ? <Link to={`/clients/${o.client_groups.id}`} className="hover:underline">{o.client_groups.name}</Link> : '—'}</Td>
-                  <Td right className="tabular-nums">{pctText(Number(o.pct))}</Td>
-                  <Td right className="overflow-visible">{admin && <span className="inline-flex gap-1">
-                    <Button variant="ghost" title="Change %" onClick={() => setEditOwner(o)}><Pencil /></Button>
-                    <Button variant="ghost" title="Remove" onClick={() => removeOwner(o)}><Trash2 /></Button></span>}</Td>
-                </Tr>
-              ))}
-              {other > 0 && (
-                <Tr><Td className="text-zinc-500">Other partner</Td><Td right className="tabular-nums text-zinc-500">{pctText(other)}</Td><Td /></Tr>
-              )}
-            </Table>
-          )}
-        </Card>
-      </section>
-
-      <section>
-        <SectionTitle right={admin && <Button variant="primary" onClick={() => setEditPtet('new')}><Plus />Add year</Button>}>NY PTET</SectionTitle>
-        <Card>
-          {!ptet.length ? (
-            <Empty title="No PTET entered">{admin ? 'Enter each year’s NY PTET from the NYS PTET website: elected, the PTET on the filed return, and the payments.' : 'The admin enters PTET from the NYS website.'}</Empty>
-          ) : (
-            <Table cols={[['Year', '90px'], ['Elected', '110px'], ['PTET (filed return)', '', 'right'], ['Payments', '', 'right'], ['', '120px', 'right']]}>
-              {ptet.map((p) => (
-                <Tr key={p.tax_year}>
-                  <Td className="font-medium tabular-nums">{p.tax_year}</Td>
-                  <Td>{p.elected ? <Badge tone="green">Elected</Badge> : <Badge>Not elected</Badge>}</Td>
-                  <Td right className="tabular-nums">{p.liability != null ? money(p.liability) : '—'}</Td>
-                  <Td right className="tabular-nums">{p.payments != null ? money(p.payments) : '—'}</Td>
-                  <Td right className="overflow-visible">{admin && <span className="inline-flex gap-1">
-                    <Button variant="ghost" title="Edit" onClick={() => setEditPtet(p)}><Pencil /></Button>
-                    <Button variant="ghost" title="Remove" onClick={() => removePtet(p)}><Trash2 /></Button></span>}</Td>
-                </Tr>
-              ))}
-            </Table>
-          )}
-        </Card>
-        <p className="mt-2 text-xs text-zinc-500">Source: the PTET filed on the NYS website, not UltraTax.</p>
-      </section>
-
-      {editOwner && <OwnerModal entityId={entityId} owner={editOwner === 'new' ? null : editOwner} others={total - (editOwner === 'new' ? 0 : Number(editOwner.pct))}
-        taken={(owners ?? []).map((o) => o.owner_group_id)} onClose={() => setEditOwner(null)} onSaved={load} log={log} />}
-      {editPtet && <PtetModal entityId={entityId} row={editPtet === 'new' ? null : editPtet} onClose={() => setEditPtet(null)} onSaved={load} log={log} />}
+    <div className="space-y-3 px-4 py-3">
+      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.elected} onChange={(e) => onChange({ ...form, elected: e.target.checked })} />Elected NY PTET for {year}</label>
+      {form.elected && (
+        <div className="grid grid-cols-2 gap-4">
+          <label className="text-sm text-zinc-600"><div className="mb-1">{year} PTET (filed return)</div>
+            <input className={`${box} w-full`} inputMode="decimal" value={form.liability} onChange={(e) => onChange({ ...form, liability: e.target.value })} placeholder="$0" /></label>
+          <label className="text-sm text-zinc-600"><div className="mb-1">{year} PTET payments</div>
+            <input className={`${box} w-full`} inputMode="decimal" value={form.payments} onChange={(e) => onChange({ ...form, payments: e.target.value })} placeholder="$0" /></label>
+        </div>
+      )}
+      <p className="text-xs text-zinc-500">From the NYS PTET website, not UltraTax.</p>
     </div>
   )
 }
 
-function OwnerModal({ entityId, owner, others, taken, onClose, onSaved, log }: {
-  entityId: string; owner: Owner | null; others: number; taken: string[]; onClose: () => void; onSaved: () => void
-  log: (a: string, d: Record<string, unknown>) => unknown
-}) {
+// Owners: client group + %; what's left of 100% is Other partner. Saved with the business right away.
+export function OwnersEditor({ entityId }: { entityId: string }) {
+  const { session } = useAuth()
+  const [owners, setOwners] = useState<Owner[] | null>(null)
   const [groups, setGroups] = useState<{ id: string; name: string }[]>([])
   const [q, setQ] = useState('')
-  const [group, setGroup] = useState<{ id: string; name: string } | null>(owner?.client_groups ?? null)
-  const [pct, setPct] = useState(owner ? String(Number(owner.pct)) : '')
+  const [pick, setPick] = useState<{ id: string; name: string } | null>(null)
+  const [pct, setPct] = useState('')
+  const [edit, setEdit] = useState<Record<string, string>>({})
   const [err, setErr] = useState<string | null>(null)
-  const max = Math.round((100 - others) * 10000) / 10000
 
+  const load = useCallback(async () => {
+    const { data } = await supabase.from('entity_owners').select('id, owner_group_id, pct, client_groups(id, name)').eq('entity_id', entityId).order('pct', { ascending: false })
+    setOwners((data as unknown as Owner[]) ?? []); setEdit({})
+  }, [entityId])
+  useEffect(() => { load() }, [load])
   useEffect(() => {
-    if (owner) return
     ;(async () => {
       const all: { id: string; name: string }[] = []
       for (let f = 0; ; f += 1000) {
@@ -130,96 +83,83 @@ function OwnerModal({ entityId, owner, others, taken, onClose, onSaved, log }: {
       }
       setGroups(all)
     })()
-  }, [owner])
+  }, [])
+
+  const total = (owners ?? []).reduce((s, o) => s + Number(o.pct), 0)
+  const left = Math.round((100 - total) * 10000) / 10000
+  const taken = (owners ?? []).map((o) => o.owner_group_id)
   const matches = useMemo(() => {
     const s = q.trim().toLowerCase()
-    return s ? groups.filter((g) => !taken.includes(g.id) && g.name.toLowerCase().includes(s)).slice(0, 8) : []
-  }, [q, groups, taken])
+    return s && !pick ? groups.filter((g) => !taken.includes(g.id) && g.name.toLowerCase().includes(s)).slice(0, 6) : []
+  }, [q, groups, taken, pick])
+  const log = (action: string, details: Record<string, unknown>) => supabase.from('activity_log').insert({ entity_id: entityId, actor: session?.user.id, action, details })
 
-  const save = async () => {
+  const add = async () => {
     setErr(null)
     const p = num(pct)
-    if (!group) return setErr('Choose the owner’s client group.')
+    if (!pick) return setErr('Choose the owner’s client group.')
     if (!(p > 0)) return setErr('Enter the owner’s %.')
-    if (p > max) return setErr(`The owners can’t add up to more than 100%: at most ${pctText(max)} is left.`)
-    const { error } = owner
-      ? await supabase.from('entity_owners').update({ pct: p }).eq('id', owner.id)
-      : await supabase.from('entity_owners').insert({ entity_id: entityId, owner_group_id: group.id, pct: p })
+    if (p > left) return setErr(`The owners can’t add up to more than 100%: ${pctText(left)} is left.`)
+    const { error } = await supabase.from('entity_owners').insert({ entity_id: entityId, owner_group_id: pick.id, pct: p })
     if (error) return setErr(error.message)
-    await log(owner ? 'owner_changed' : 'owner_added', { owner: group.name, pct: p })
-    onSaved(); onClose()
+    await log('owner_added', { owner: pick.name, pct: p }); setPick(null); setQ(''); setPct(''); load()
   }
-
-  return (
-    <Modal title={owner ? 'Change owner %' : 'Add owner'} onClose={onClose}>
-      <div className="space-y-4">
-        <Field label="Owner (client group)">
-          {group ? (
-            <div className="flex items-center gap-2">
-              <div className={`${inputCls} flex items-center`}>{group.name}</div>
-              {!owner && <Button variant="ghost" onClick={() => { setGroup(null); setQ('') }}>Change</Button>}
-            </div>
-          ) : (
-            <div>
-              <input className={inputCls} autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder={groups.length ? 'Search client groups' : 'Loading…'} />
-              {matches.length > 0 && (
-                <ul className="mt-1 max-h-64 overflow-y-auto rounded-lg border border-zinc-200">
-                  {matches.map((g) => <li key={g.id}><button type="button" onClick={() => setGroup(g)} className="w-full px-3 py-2 text-left text-sm hover:bg-zinc-50">{g.name}</button></li>)}
-                </ul>
-              )}
-              {q.trim() && !matches.length && groups.length > 0 && <p className="mt-1 text-xs text-zinc-500">No client group found. A partner who isn’t a client stays in Other partner.</p>}
-            </div>
-          )}
-        </Field>
-        <Field label="Ownership %" hint={`Up to ${pctText(max)}`}>
-          <input className={inputCls} inputMode="decimal" value={pct} onChange={(e) => setPct(e.target.value)} placeholder="50%" />
-        </Field>
-        {err && <p className="text-sm text-red-600">{err}</p>}
-        <div className="flex justify-end gap-2"><Button onClick={onClose}>Cancel</Button><Button variant="primary" onClick={save}>Save</Button></div>
-      </div>
-    </Modal>
-  )
-}
-
-function PtetModal({ entityId, row, onClose, onSaved, log }: {
-  entityId: string; row: Ptet | null; onClose: () => void; onSaved: () => void; log: (a: string, d: Record<string, unknown>) => unknown
-}) {
-  const [year, setYear] = useState(String(row?.tax_year ?? new Date().getFullYear() - 1))
-  const [elected, setElected] = useState(row?.elected ?? true)
-  const [liability, setLiability] = useState(row?.liability != null ? String(Number(row.liability)) : '')
-  const [payments, setPayments] = useState(row?.payments != null ? String(Number(row.payments)) : '')
-  const [err, setErr] = useState<string | null>(null)
-
-  const save = async () => {
+  const change = async (o: Owner) => {
     setErr(null)
-    const y = Number(year)
-    if (!(y >= 2020 && y <= 2100)) return setErr('Enter the tax year.')
-    const v = { entity_id: entityId, tax_year: y, elected, liability: elected && liability.trim() ? num(liability) : null,
-      payments: elected && payments.trim() ? num(payments) : null, updated_at: new Date().toISOString() }
-    if (elected && (Number.isNaN(v.liability) || Number.isNaN(v.payments))) return setErr('Amounts must be numbers.')
-    const { error } = row
-      ? await supabase.from('entity_ptet').update(v).eq('entity_id', entityId).eq('tax_year', row.tax_year)
-      : await supabase.from('entity_ptet').insert(v)
-    if (error) return setErr(error.message.includes('duplicate') ? `${y} is already entered: edit it instead.` : error.message)
-    await log('ptet_saved', { year: y, elected, liability: v.liability, payments: v.payments })
-    onSaved(); onClose()
+    const p = num(edit[o.id])
+    if (!(p > 0)) return setErr('Enter the owner’s %.')
+    if (p > left + Number(o.pct)) return setErr(`The owners can’t add up to more than 100%: at most ${pctText(left + Number(o.pct))} for ${o.client_groups?.name}.`)
+    const { error } = await supabase.from('entity_owners').update({ pct: p }).eq('id', o.id)
+    if (error) return setErr(error.message)
+    await log('owner_changed', { owner: o.client_groups?.name, pct: p }); load()
+  }
+  const remove = async (o: Owner) => {
+    if (!confirm(`Remove ${o.client_groups?.name ?? 'this owner'}?`)) return
+    const { error } = await supabase.from('entity_owners').delete().eq('id', o.id)
+    if (error) return setErr(error.message)
+    await log('owner_removed', { owner: o.client_groups?.name, pct: Number(o.pct) }); load()
   }
 
   return (
-    <Modal title={row ? `NY PTET ${row.tax_year}` : 'Add NY PTET year'} onClose={onClose}>
-      <div className="space-y-4">
-        <Field label="Tax year"><input className={inputCls} inputMode="numeric" value={year} onChange={(e) => setYear(e.target.value)} disabled={!!row} /></Field>
-        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={elected} onChange={(e) => setElected(e.target.checked)} />Elected NY PTET for this year</label>
-        {elected && <>
-          <Field label="PTET on the filed return" hint="From the NYS PTET website. Leave blank until it’s filed.">
-            <input className={inputCls} inputMode="decimal" value={liability} onChange={(e) => setLiability(e.target.value)} placeholder="$0" />
-          </Field>
-          <Field label="PTET payments made"><input className={inputCls} inputMode="decimal" value={payments} onChange={(e) => setPayments(e.target.value)} placeholder="$0" /></Field>
-        </>}
-        {err && <p className="text-sm text-red-600">{err}</p>}
-        <div className="flex justify-end gap-2"><Button onClick={onClose}>Cancel</Button><Button variant="primary" onClick={save}>Save</Button></div>
-      </div>
-    </Modal>
+    <div className="px-4 py-3">
+      <ul className="divide-y divide-zinc-100 text-sm">
+        {(owners ?? []).map((o) => (
+          <li key={o.id} className="flex items-center gap-3 py-2">
+            <span className="min-w-0 flex-1 truncate font-medium">{o.client_groups?.name ?? '—'}</span>
+            <input className={`${box} w-24`} inputMode="decimal" value={edit[o.id] ?? pctText(Number(o.pct))}
+              onChange={(e) => setEdit({ ...edit, [o.id]: e.target.value })} />
+            {edit[o.id] != null && num(edit[o.id]) !== Number(o.pct) && <Button onClick={() => change(o)}>Save</Button>}
+            <Button variant="ghost" title="Remove" onClick={() => remove(o)}><Trash2 /></Button>
+          </li>
+        ))}
+        {left > 0 && (
+          <li className="flex items-center gap-3 py-2 text-zinc-500">
+            <span className="flex-1">Other partner</span><span className="w-24 pr-3 text-right tabular-nums">{pctText(left)}</span><span className="w-9" />
+          </li>
+        )}
+      </ul>
+      {left > 0 && (
+        <div className="mt-2 flex items-start gap-3">
+          <div className="relative min-w-0 flex-1">
+            {pick ? (
+              <div className={`${inputCls} flex items-center justify-between`}><span className="truncate">{pick.name}</span>
+                <button type="button" className="text-xs text-zinc-500 underline" onClick={() => { setPick(null); setQ('') }}>Change</button></div>
+            ) : (
+              <input className={inputCls} value={q} onChange={(e) => setQ(e.target.value)} placeholder={groups.length ? 'Add owner: search client groups' : 'Loading…'} />
+            )}
+            {matches.length > 0 && (
+              <ul className="absolute z-10 mt-1 w-full overflow-hidden rounded-lg border border-zinc-200 bg-white shadow-lg">
+                {matches.map((g) => <li key={g.id}><button type="button" onClick={() => setPick(g)} className="w-full px-3 py-2 text-left text-sm hover:bg-zinc-50">{g.name}</button></li>)}
+              </ul>
+            )}
+            {q.trim() && !pick && !matches.length && groups.length > 0 && <p className="mt-1 text-xs text-zinc-500">No client group found. A partner who isn’t a client stays in Other partner.</p>}
+          </div>
+          <input className={`${box} w-24`} inputMode="decimal" value={pct} onChange={(e) => setPct(e.target.value)} placeholder="%" />
+          <Button onClick={add}><Plus />Add</Button>
+        </div>
+      )}
+      {err && <p className="mt-2 text-sm text-red-600">{err}</p>}
+    </div>
   )
 }
 
@@ -259,7 +199,7 @@ export function OwnedPtetTable({ rows, priorYear, planYear }: { rows: OwnedPtet[
         return (
           <li key={o.entityId} className="flex items-center gap-4 px-4 py-2.5 text-sm">
             <div className="min-w-0 flex-1">
-              <Link to={`/entity/${o.entityId}?tab=owners`} className="block truncate font-medium hover:underline">{o.name}</Link>
+              <Link to={`/entity/${o.entityId}?tab=payments`} className="block truncate font-medium hover:underline">{o.name}</Link>
               <div className="text-xs text-zinc-500 tabular-nums">
                 {priorYear}: {py ? (py.elected ? (liab != null ? `PTET ${money(liab)}, his share ${money(Math.round(liab * o.pct / 100))}` : 'elected, PTET not entered') : 'not elected') : 'not entered'}
                 {' · '}{planYear}: {cy ? (cy.elected ? 'elected' : 'not elected') : 'not entered'}

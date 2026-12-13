@@ -3,16 +3,17 @@ import { CalendarClock, Check, Plus, Trash2, X } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../lib/auth'
 import { date, money } from '../lib/format'
-import { buildSchedule, DEPARTMENTS, deptLabel, penaltySavings, type Frequency, type Schedule } from '../lib/plans'
+import { buildSchedule, DEPARTMENTS, deptLabel, penaltySavings, suggestTarget, type Frequency, type Schedule } from '../lib/plans'
 import { Badge, Button, Card, Empty, SectionTitle, Table, Td, Tr, control } from './ui'
 import { Field, inputCls, Modal } from './Modal'
 import { AddBankModal } from './BankInfo'
+import { OwnedPtetTable, ptetFor, useOwnedPtet, type OwnedPtet, type Ptet } from './Owners'
 
 export type PlanPayment = { id: string; seq: number; due_date: string; installment_deadline: string; amount: number; who_pays: 'richelle' | 'client'; status: 'scheduled' | 'made' | 'missed'; confirmation_received: boolean; completed_at: string | null; note: string | null }
 export type Plan = {
   id: string; entity_id: string; tax_year: number; department: string; schedule: Schedule; frequency: Frequency; pay_day: number
-  basis: string; target_amount: number; prepayments?: number; safe_harbor_min?: number | null; adjust_pct?: number | null; prior_year_from?: number | null
-  sh_new_min?: number | null; sh_new_from?: number | null; who_pays: 'richelle' | 'client'; bank_account_id: string | null; show_savings: boolean; notes: string | null
+  basis: string; target_amount: number; prior_year_tax?: number | null; prepayments?: number; safe_harbor_min?: number | null; adjust_pct?: number | null; prior_year_from?: number | null
+  sh_new_min?: number | null; sh_new_from?: number | null; ptet_expected?: boolean | null; who_pays: 'richelle' | 'client'; bank_account_id: string | null; show_savings: boolean; notes: string | null
   entities?: { name: string }; bank_accounts?: { last4: string; label: string | null } | null; plan_payments: PlanPayment[]
 }
 type Bank = { id: string; last4: string; label: string | null; account_type: string }
@@ -110,6 +111,7 @@ function PlanModal({ plan, rate, onClose, onChanged }: { plan: Plan; rate: numbe
   const { session } = useAuth()
   const pays = [...plan.plan_payments].sort((a, b) => a.seq - b.seq)
   const savings = penaltySavings(pays, plan.schedule, plan.tax_year, rate)
+  const owned = useOwnedPtet(plan.department === 'NY' ? plan.entity_id : null)
 
   const act = async (p: PlanPayment, s: 'made' | 'missed' | 'scheduled') => { if (await markPayment(p, s, session?.user.id)) onChanged() }
   const setWho = async (p: PlanPayment, who: string) => { await supabase.from('plan_payments').update({ who_pays: who }).eq('id', p.id); onChanged() }
@@ -150,6 +152,12 @@ function PlanModal({ plan, rate, onClose, onChanged }: { plan: Plan; rate: numbe
             <button onClick={toggleSavings} className="text-xs text-zinc-500 underline">{plan.show_savings ? 'Shown to client' : 'Hidden from client'}</button></div>
         </div>
       </div>
+      {owned && owned.length > 0 && (
+        <div className="mb-5">
+          <PtetBox rows={owned} priorYear={plan.prior_year_from ?? plan.tax_year - 1} planYear={plan.tax_year}
+            expected={plan.ptet_expected !== false} priorTax={Number(plan.prior_year_tax ?? 0)} />
+        </div>
+      )}
       <Table cols={[['#', '44px'], ['Date', '120px'], ['Counts for', '120px'], ['Amount', '110px', 'right'], ['Who pays', '130px'], ['Status', '110px'], ['', '', 'right']]}>
         {pays.map((p) => (
           <Tr key={p.id}>
@@ -181,6 +189,36 @@ function PlanModal({ plan, rate, onClose, onChanged }: { plan: Plan; rate: numbe
   )
 }
 
+// ---------- PTET on an owner's NYS plan ----------
+// The 3 cases (planner summary): continuing, stopping, starting. The prior-year minimum never changes with the checkbox.
+function PtetBox({ rows, priorYear, planYear, expected, onExpected, priorTax, onUse120 }: {
+  rows: OwnedPtet[]; priorYear: number; planYear: number; expected: boolean; onExpected?: (v: boolean) => void; priorTax: number; onUse120?: () => void
+}) {
+  const last = rows.some((o) => ptetFor(o, priorYear)?.elected)
+  const start = suggestTarget({ department: 'NY', schedule: 'ptet', priorTax, priorAgi: 0, marriedSeparate: false, withholding: 0, overpayment: 0,
+    currentEstimate: 0, ptetElectedLastYear: false, ptetStarting: true })
+  return (
+    <div className="rounded-lg border border-blue-200 bg-blue-50/40">
+      <div className="flex items-center justify-between px-4 py-3">
+        <div className="text-sm font-semibold">PTET: he owns {rows.length} {rows.length === 1 ? 'entity' : 'entities'} with NY PTET</div>
+        {onExpected
+          ? <label className="flex items-center gap-2 text-xs text-zinc-600"><input type="checkbox" checked={!expected} onChange={(e) => onExpected(!e.target.checked)} />No PTET expected this year</label>
+          : <span className="text-xs text-zinc-500">{expected ? 'PTET expected this year' : 'No PTET expected this year'}</span>}
+      </div>
+      <div className="border-y border-blue-100 bg-white"><OwnedPtetTable rows={rows} priorYear={priorYear} planYear={planYear} /></div>
+      <div className="px-4 py-3 text-xs text-zinc-600">
+        {last && expected && <><b>Continuing PTET.</b> The minimum is last year’s NY tax, which already reflects last year’s PTET credits. Each business’s PTET is scheduled separately, on its own PTET (New York) plan.</>}
+        {last && !expected && <><b>Stopping PTET.</b> The minimum stays the same: last year’s PTET credit is not added back.</>}
+        {!last && expected && <div className="flex items-start gap-3">
+          <div className="flex-1"><b>Starting PTET.</b> Suggested {money(start.amount)}: {start.explain} <span className="text-amber-700">{start.warning}</span></div>
+          {onUse120 && priorTax > 0 && <Button onClick={onUse120}>Use 120%</Button>}
+        </div>}
+        {!last && !expected && <>No PTET last year ({priorYear}) and none expected this year.</>}
+      </div>
+    </div>
+  )
+}
+
 // ---------- create ----------
 const Row = ({ label, children, sub }: { label: string; children: ReactNode; sub?: ReactNode }) => (
   <div className="flex min-h-12 items-center gap-4 px-4 py-2">
@@ -208,6 +246,14 @@ function PlanEditor({ entityId, onClose, onSaved }: { entityId: string; rate: nu
   const [err, setErr] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const d = DEPARTMENTS.find((x) => x.value === dept)!
+  const isPtet = d.schedule === 'ptet'
+  // owner's NYS plan: the PTET entities he owns; "No PTET expected this year" is the only choice
+  const owned = useOwnedPtet(entityId)
+  const ownedHere = dept === 'NY' ? (owned ?? []) : []
+  const [ptetExpected, setPtetExpected] = useState(true)
+  // business PTET plan: the entity's own PTET (NYS website) and this year's expected PTET when not elected last year
+  const [ownPtet, setOwnPtet] = useState<Ptet[] | null>(null)
+  const [estimate, setEstimate] = useState('')
 
   const loadBanks = useCallback(async () => {
     const { data } = await supabase.from('bank_accounts').select('id, last4, label, account_type').eq('entity_id', entityId).is('retired_at', null).order('created_at')
@@ -215,6 +261,12 @@ function PlanEditor({ entityId, onClose, onSaved }: { entityId: string; rate: nu
     setBanks(list); setBank((b) => b || (list.length === 1 ? list[0].id : ''))
   }, [entityId])
   useEffect(() => { loadBanks() }, [loadBanks])
+
+  useEffect(() => {
+    if (!isPtet) return
+    supabase.from('entity_ptet').select('entity_id, tax_year, elected, liability, payments').eq('entity_id', entityId)
+      .then(({ data }) => setOwnPtet((data as Ptet[]) ?? []))
+  }, [entityId, isPtet])
 
   // the latest return before the plan year (2025 for a 2027 plan until the 2026 return is in)
   useEffect(() => {
@@ -232,12 +284,17 @@ function PlanEditor({ entityId, onClose, onSaved }: { entityId: string; rate: nu
   }, [entityId, year, d.data])
 
   const num = (s: string) => Number(String(s).replace(/[$,%\s]/g, '')) || 0
-  const tax = prior ? prior.tax : num(typedTax)
+  // PTET (library rule): 100% of last year's PTET if elected last year, else 90% of this year's expected PTET
+  const ptPrior = (ownPtet ?? []).filter((p) => p.tax_year <= Number(year) - 1).sort((a, b) => b.tax_year - a.tax_year)[0]
+  const ptPriorOk = !!ptPrior?.elected && ptPrior.liability != null
+  const ptSug = suggestTarget({ department: dept, schedule: 'ptet', priorTax: ptPriorOk ? Number(ptPrior.liability) : 0, priorAgi: 0, marriedSeparate: false,
+    withholding: 0, overpayment: 0, currentEstimate: num(estimate), ptetElectedLastYear: ptPriorOk, ptetStarting: false })
+  const tax = isPtet ? (ptPriorOk ? Number(ptPrior.liability) : num(estimate)) : prior ? prior.tax : num(typedTax)
   const agi = prior ? prior.agi : (typedAgi ? num(typedAgi) : null)
   const limit = mfs ? 75_000 : 150_000
   // 110% only for federal and New York, when last year's AGI is over the limit; New Jersey and PTET are 100%
   const minPct = d.data === 'IRS' || d.data === 'NYS' ? ((agi ?? 0) > limit ? 110 : 100) : 100
-  const minimum = Math.max(0, Math.round(tax * minPct / 100))
+  const minimum = isPtet ? ptSug.amount : Math.max(0, Math.round(tax * minPct / 100))
   // Adjust %: of the minimum, 100% by default; it can only raise the plan
   const adj = num(adjust)
   const belowMin = adj > 0 && adj < 100
@@ -248,15 +305,18 @@ function PlanEditor({ entityId, onClose, onSaved }: { entityId: string; rate: nu
 
   const save = async () => {
     setErr(null)
-    if (!tax) return setErr('Enter last year’s tax.')
+    if (isPtet && !minimum) return setErr(ptPriorOk ? 'Last year’s PTET is $0.' : 'Enter this year’s expected PTET.')
+    if (!isPtet && !tax) return setErr('Enter last year’s tax.')
     if (belowMin) return setErr(`Adjust % can only raise the plan: it can’t go below 100% (${money(minimum)}).`)
     if (total <= 0) return setErr('Nothing left to pay after prepayments.')
     if (!bank) return setErr('Choose the bank account (or add one).')
     setBusy(true)
     const { data, error } = await supabase.from('payment_plans').insert({
       entity_id: entityId, tax_year: Number(year), department: dept, schedule: d.schedule, frequency: 'quarterly', pay_day: 15,
-      basis: pct > 100 ? 'adjusted' : minPct === 110 ? 'prior_110' : 'prior_100',
-      prior_year_tax: tax, prior_year_agi: agi, married_separate: mfs, prior_year_from: prior?.year ?? Number(year) - 1,
+      basis: pct > 100 ? 'adjusted' : isPtet ? ptSug.basis : minPct === 110 ? 'prior_110' : 'prior_100',
+      prior_year_tax: tax, prior_year_agi: isPtet ? null : agi, married_separate: mfs,
+      prior_year_from: isPtet ? (ptPriorOk ? ptPrior.tax_year : Number(year)) : prior?.year ?? Number(year) - 1,
+      ptet_expected: ownedHere.length ? ptetExpected : null,
       safe_harbor_min: minimum, adjust_pct: pct, prepayments: num(prepay), target_amount: total,
       who_pays: 'richelle', bank_account_id: bank, show_savings: false, created_by: session?.user.id,
     }).select('id').single()
@@ -275,7 +335,7 @@ function PlanEditor({ entityId, onClose, onSaved }: { entityId: string; rate: nu
       <div className="space-y-4">
         <div className="grid grid-cols-[1fr_7rem] gap-3">
           <Field label="Department">
-            <select className={inputCls} value={dept} onChange={(e) => { setDept(e.target.value); setAdjust(''); setPrepay('') }}>
+            <select className={inputCls} value={dept} onChange={(e) => { setDept(e.target.value); setAdjust(''); setPrepay(''); setEstimate('') }}>
               {DEPARTMENTS.map((x) => <option key={x.value} value={x.value}>{x.label}</option>)}
             </select>
           </Field>
@@ -283,11 +343,24 @@ function PlanEditor({ entityId, onClose, onSaved }: { entityId: string; rate: nu
         </div>
 
         <div className="divide-y divide-zinc-100 rounded-lg border border-zinc-200">
-          <Row label="Last year’s tax" sub={prior ? `${prior.year} return` : prior === null ? 'not loaded: type it in' : undefined}>
+          {isPtet && <>
+            <Row label="Last year’s PTET" sub={ptPriorOk ? `${ptPrior.tax_year} PTET (NYS website)` : 'NYS website'}>
+              {ownPtet === null ? <span className="text-zinc-400">Loading…</span>
+                : ptPriorOk ? <span className="font-medium tabular-nums">{money(Number(ptPrior.liability))}</span>
+                : <span className="text-zinc-500">{ptPrior?.elected ? `${ptPrior.tax_year}: elected, PTET not entered yet` : `Not elected in ${Number(year) - 1}`}. Enter it under Owners &amp; PTET.</span>}
+            </Row>
+            {!ptPriorOk && (
+              <Row label="This year’s expected PTET">
+                <input className={box} inputMode="decimal" value={estimate} onChange={(e) => setEstimate(e.target.value)} placeholder="$0" />
+              </Row>
+            )}
+            <Row label="Safe harbor" sub={ptSug.warning}><span className="font-medium">{ptPriorOk ? '100% of last year’s PTET' : '90% of this year’s expected PTET'}</span></Row>
+          </>}
+          {!isPtet && <Row label="Last year’s tax" sub={prior ? `${prior.year} return` : prior === null ? 'not loaded: type it in' : undefined}>
             {prior === undefined ? <span className="text-zinc-400">Loading…</span>
               : prior ? <span className="font-medium tabular-nums">{money(prior.tax)}</span>
               : <input className={box} inputMode="decimal" value={typedTax} onChange={(e) => setTypedTax(e.target.value)} placeholder="$0" />}
-          </Row>
+          </Row>}
           {(d.data === 'IRS' || d.data === 'NYS') && (
             <Row label="Safe harbor" sub={agi != null ? `${d.data === 'NYS' ? 'NY ' : ''}AGI ${money(agi)} ${agi > limit ? 'is over' : 'is not over'} ${money(limit)}` : undefined}>
               <div className="flex items-center gap-4">
@@ -297,7 +370,7 @@ function PlanEditor({ entityId, onClose, onSaved }: { entityId: string; rate: nu
               </div>
             </Row>
           )}
-          {!(d.data === 'IRS' || d.data === 'NYS') && <Row label="Safe harbor"><span className="font-medium">100%</span></Row>}
+          {!isPtet && !(d.data === 'IRS' || d.data === 'NYS') && <Row label="Safe harbor"><span className="font-medium">100%</span></Row>}
           <Row label="Safe-harbor minimum"><span className="font-semibold tabular-nums">{money(minimum)}</span></Row>
           <Row label="Adjust %" sub="Can only raise the plan">
             <div className="flex items-center gap-3">
@@ -316,6 +389,11 @@ function PlanEditor({ entityId, onClose, onSaved }: { entityId: string; rate: nu
             </div>
           </div>
         </div>
+
+        {ownedHere.length > 0 && (
+          <PtetBox rows={ownedHere} priorYear={prior?.year ?? Number(year) - 1} planYear={Number(year)} expected={ptetExpected}
+            onExpected={setPtetExpected} priorTax={tax} onUse120={() => minimum > 0 && setAdjust(String(Math.max(100, Math.round((1.2 * tax / minimum) * 1000000) / 10000)))} />
+        )}
 
         <div className="rounded-lg border border-zinc-200">
           <Table cols={[['Due date'], ['Amount', '160px', 'right']]}>

@@ -1,17 +1,33 @@
 // Estimated payment plans: safe-harbor suggestions, due dates, schedules and penalty savings.
 // Rules follow "Tax Payment Planner | Simple Rules" (Payment System folder).
 
-export type Schedule = 'individual' | 'corporation' | 'ptet'
+export type Schedule = 'individual' | 'corporation' | 'ny_corp' | 'ptet'
 export type Frequency = 'quarterly' | 'monthly'
 
-// One plan per department. New York = NYS + NYC together (one tax, one payment); PTET is one New York number too.
-export const DEPARTMENTS: { value: string; label: string; schedule: Schedule; data: 'IRS' | 'NYS' | 'NJ' | null }[] = [
-  { value: 'IRS', label: 'Federal', schedule: 'individual', data: 'IRS' },
-  { value: 'NY', label: 'New York', schedule: 'individual', data: 'NYS' },
-  { value: 'NJ', label: 'New Jersey', schedule: 'individual', data: 'NJ' },
-  { value: 'PTET NY', label: 'PTET (New York)', schedule: 'ptet', data: null },
+// One plan per department. Individuals: New York = NYS + NYC together (one tax, one payment).
+// Businesses: 1120 / 1120-S pay NYS, NYC and NJ each on its own; a 1065 pays NYC UBT. PTET is one New York number.
+// data / tax: where last year's tax is in prior_year_amounts. agi: the 110% test (individuals, federal and New York only).
+export type Dept = { value: string; label: string; schedule: Schedule; data: 'IRS' | 'NYS' | 'NYC' | 'NJ' | null; tax: string; agi?: boolean }
+export const DEPARTMENTS: Dept[] = [
+  { value: 'IRS', label: 'Federal', schedule: 'individual', data: 'IRS', tax: 'Total tax', agi: true },
+  { value: 'NY', label: 'New York', schedule: 'individual', data: 'NYS', tax: 'Total tax', agi: true },
+  { value: 'NJ', label: 'New Jersey', schedule: 'individual', data: 'NJ', tax: 'Total tax' },
+  { value: 'NYS', label: 'New York State (CT-400)', schedule: 'ny_corp', data: 'NYS', tax: 'Total tax' },
+  { value: 'NYC', label: 'New York City (NYC-400)', schedule: 'ny_corp', data: 'NYC', tax: 'Total tax' },
+  { value: 'NJ CBT', label: 'New Jersey (CBT-150)', schedule: 'corporation', data: 'NJ', tax: 'Total tax' },
+  { value: 'NYC UBT', label: 'NYC UBT (NYC-5UB)', schedule: 'individual', data: 'NYC', tax: 'UBT tax' },
+  { value: 'PTET NY', label: 'PTET (New York)', schedule: 'ptet', data: null, tax: '' },
 ]
 export const deptLabel = (v: string) => DEPARTMENTS.find((d) => d.value === v)?.label ?? v
+// the departments a plan can be made for, by the entity's return type (unknown: the individual ones + PTET)
+export function deptsFor(returnType: string | null): Dept[] {
+  const pick = (...v: string[]) => v.map((x) => DEPARTMENTS.find((d) => d.value === x)!)
+  if (returnType === '1040') return pick('IRS', 'NY', 'NJ')
+  if (returnType === '1120') return pick('NYS', 'NYC', 'NJ CBT')
+  if (returnType === '1120-S') return pick('NYS', 'NYC', 'NJ CBT', 'PTET NY')
+  if (returnType === '1065') return pick('NYC UBT', 'PTET NY')
+  return pick('IRS', 'NY', 'NJ', 'PTET NY')
+}
 
 // ---------- dates ----------
 const iso = (d: Date) => d.toISOString().slice(0, 10)
@@ -49,10 +65,13 @@ export function nextBusinessDay(d: string): string {
 }
 
 // Official quarterly deadlines (calendar-year filers), already moved to the next business day
+//  individual (1040, NYC UBT / NYC-5UB): Apr 15, Jun 15, Sep 15, Jan 15
+//  ny_corp (NYS CT-300/CT-400, NYC-300/NYC-400; first one = the mandatory first installment) and PTET: Mar 15, Jun 15, Sep 15, Dec 15
+//  corporation (NJ CBT-150): Apr 15, Jun 15, Sep 15, Dec 15
 export function deadlines(schedule: Schedule, year: number): string[] {
   const raw = schedule === 'individual'
     ? [mk(year, 4, 15), mk(year, 6, 15), mk(year, 9, 15), mk(year + 1, 1, 15)]
-    : schedule === 'ptet'
+    : schedule === 'ptet' || schedule === 'ny_corp'
       ? [mk(year, 3, 15), mk(year, 6, 15), mk(year, 9, 15), mk(year, 12, 15)]
       : [mk(year, 4, 15), mk(year, 6, 15), mk(year, 9, 15), mk(year, 12, 15)]
   return raw.map((d) => nextBusinessDay(iso(d)))

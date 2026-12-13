@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../lib/auth'
 import { date, money } from '../lib/format'
+import { deptLabel } from '../lib/plans'
 import { markPayment, WHO, type PlanPayment } from '../components/Plans'
 import { Button, Card, Empty, Loading, Main, PageHeader, SearchBox, Select, Sub, Table, Td, Tr } from '../components/ui'
 
@@ -44,7 +45,7 @@ export function UpcomingPayments() {
       <div className="mb-5 flex flex-wrap items-center gap-2">
         <SearchBox value={q} onChange={setQ} placeholder="Search client" width="w-64" />
         <Select value={who} onChange={setWho} width="w-44"><option value="">Anyone pays</option><option value="richelle">Richelle pays</option><option value="client">Client pays</option></Select>
-        <Select value={dept} onChange={setDept} width="w-48"><option value="">All departments</option>{depts.map((d) => <option key={d}>{d}</option>)}</Select>
+        <Select value={dept} onChange={setDept} width="w-48"><option value="">All departments</option>{depts.map((d) => <option key={d} value={d}>{deptLabel(d)}</option>)}</Select>
         <Select value={range} onChange={setRange} width="w-44"><option value="7">Next 7 days</option><option value="30">Next 30 days</option><option value="90">Next 90 days</option><option value="400">Rest of the year</option></Select>
       </div>
       {!rows ? <Card><Loading /></Card> : !groups.length ? <Card><Empty title="No payments due">Set up a payment plan on an entity’s Payments tab.</Empty></Card> : (
@@ -60,7 +61,7 @@ export function UpcomingPayments() {
                   {g.list.map((r) => (
                     <Tr key={r.id} onClick={() => nav(`/entity/${r.payment_plans.entity_id}?tab=payments`)}>
                       <Td><Main>{r.payment_plans.entities.name}</Main><Sub>{r.payment_plans.entities.client_groups?.name ?? 'Not in a client group'}</Sub></Td>
-                      <Td><Main>{r.payment_plans.department}</Main><Sub>{r.payment_plans.tax_year} estimate</Sub></Td>
+                      <Td><Main>{deptLabel(r.payment_plans.department)}</Main><Sub>{r.payment_plans.tax_year} estimate</Sub></Td>
                       <Td right className="font-medium tabular-nums">{money(r.amount)}</Td>
                       <Td className="text-zinc-600">{date(r.due_date)}</Td>
                       <Td><Main>{WHO[r.who_pays]}</Main><Sub>{r.payment_plans.bank_accounts ? `•••• ${r.payment_plans.bank_accounts.last4}` : 'No bank set'}</Sub></Td>

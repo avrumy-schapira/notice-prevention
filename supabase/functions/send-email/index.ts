@@ -1,7 +1,8 @@
 // Client emails from the connected Gmail accounts.
 // Admin (signed in): POST { filing_id, kind, to, subject?, body?, preview?, test?, attachments? }. Review goes from the review sender;
 //   reminder / paid_check by hand are tests only, from the automatic sender.
-// Daily job (pg_cron, header x-cron-key): sends due reminders and "did it go through" emails from the automatic sender.
+// Daily job (pg_cron, header x-cron-key): sends due reminders and "did it go through" emails from the automatic sender,
+//   and for estimated payment plans: the client reminder N days before each payment, and Richelle's list on each due day.
 import { createClient } from 'npm:@supabase/supabase-js@2'
 
 const SITE = 'https://notice-prevention.avrumy.workers.dev'
@@ -21,7 +22,7 @@ const fmtDate = (d: string | null) => d ? new Date(d + 'T12:00:00Z').toLocaleDat
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 const METHOD: Record<string, string> = { efw: 'Direct debit', credit_card: 'Credit card', check: 'Check', voucher: 'Check' }
 
-type Line = { id: string; department: string; tax_type: string; direction: string; amount: number; method: string | null; bank_last4: string | null; payment_date: string | null; payment_status: string; sent_amount?: number | null; sent_payment_date?: string | null; response?: string; sent_method?: string | null; efw_on_requested_at?: string | null }
+type Line = { id: string; label?: string; department: string; tax_type: string; direction: string; amount: number; method: string | null; bank_last4: string | null; payment_date: string | null; payment_status: string; sent_amount?: number | null; sent_payment_date?: string | null; response?: string; sent_method?: string | null; efw_on_requested_at?: string | null }
 // a payment the client hasn't seen as it is now (same rule as line_changed() in the database)
 // what the client is told about in an update: new payments, amounts, withdrawal turned on (a date change is not emailed)
 const changed = (l: Line) => l.sent_amount == null || Number(l.amount) !== Number(l.sent_amount) || (!!l.efw_on_requested_at && l.sent_method !== 'efw')
@@ -53,11 +54,11 @@ const btn = (href: string, label: string) => `<p style="margin:14px 0 14px 0;"><
 const TD = 'padding:6px 14px 6px 0;border-bottom:1px solid #e5e5e5;vertical-align:top;'
 
 type Tpl = { subject: string; body: string }
-const pName = (l: Line) => DEPT[l.department] ?? l.department
+const pName = (l: Line) => l.label ?? DEPT[l.department] ?? l.department
 
 // Fills a template. Block placeholders ({payments}, {pay_yourself}, {reminder_notes}, {button}, {attachment}, {docusign}) must be on their own line.
 // signing: a return, or an extension with a DocuSign added
-function build(kind: string, tpl: Tpl, client: string, year: number, stage: string, lines: Line[], link: string, hasAttachment: boolean, onlyDate?: string | null, copyFor?: string, signing = stage === 'return') {
+function build(kind: string, tpl: Tpl, client: string, year: number, stage: string, lines: Line[], link: string, hasAttachment: boolean, onlyDate?: string | null, copyFor?: string, signing = stage === 'return', extra: Record<string, { html: string; text: string }> = {}) {
   const due0 = lines.filter((l) => l.direction === 'due')
   const refunds = kind === 'review' || kind === 'update' ? lines.filter((l) => l.direction === 'refund') : []
   const filing = stage === 'extension' ? `${year} tax extension` : `${year} tax return`
@@ -152,6 +153,7 @@ function build(kind: string, tpl: Tpl, client: string, year: number, stage: stri
     : { html: '', text: '' }
   blocks.attachment = hasAttachment ? { html: P('Please find attached a copy of your tax return for your review.'), text: 'Please find attached a copy of your tax return for your review.' } : { html: '', text: '' }
 
+  Object.assign(blocks, extra)
   const inline = (t: string) => t.replace(/\{Filing\}/g, Filing).replace(/\{client\}/g, client).replace(/\{year\}/g, String(year)).replace(/\{filing\}/g, filing).replace(/\{date\}/g, dateTxt)
   const htmlParts: string[] = [], textParts: string[] = []
   for (const para of tpl.body.replace(/\r/g, '').split(/\n\s*\n/)) {
@@ -274,7 +276,101 @@ async function runAuto(db: DB) {
       out.push({ filing: d.filing_id, key, error: String(e) })
     }
   }
-  return { done: out }
+  return { done: out, estimates: await runEstimates(db) }
+}
+
+// ---------- estimated payment plans ----------
+// plan department -> where it's paid (pay link key) and the name the client sees
+const PLAN_DEPT: Record<string, { key: string; name: string }> = {
+  IRS: { key: 'IRS', name: 'IRS' }, NY: { key: 'NYS', name: 'New York State' }, NJ: { key: 'NJ', name: 'New Jersey' },
+  NYS: { key: 'NYS', name: 'New York State' }, NYC: { key: 'NYC', name: 'New York City' }, 'NJ CBT': { key: 'NJ', name: 'New Jersey' },
+  'NYC UBT': { key: 'NYC', name: 'New York City (UBT)' }, 'PTET NY': { key: 'NYS', name: 'New York State (PTET)' },
+}
+export type EstPay = { id: string; due_date: string; amount: number; who_pays: string
+  payment_plans: { department: string; tax_year: number; entity_id: string; schedule: string; show_savings: boolean; bank_accounts: { last4: string } | null; entities: { name: string } | null } }
+const EST_COLS = 'id, due_date, amount, who_pays, payment_plans!inner(department, tax_year, entity_id, schedule, show_savings, bank_accounts(last4), entities(name))'
+// Richelle pays from the client's bank (direct debit wording); the client pays himself otherwise
+export const estLine = (p: EstPay): Line => {
+  const d = PLAN_DEPT[p.payment_plans.department] ?? { key: p.payment_plans.department, name: p.payment_plans.department }
+  return { id: p.id, label: d.name, department: d.key, tax_type: `${p.payment_plans.tax_year} estimated tax`, direction: 'due', amount: Number(p.amount),
+    method: p.who_pays === 'richelle' ? 'efw' : 'check', bank_last4: p.payment_plans.bank_accounts?.last4 ?? null, payment_date: p.due_date, payment_status: 'pending' }
+}
+// penalty avoided by paying on schedule instead of at the return due date (same as the site's plan screen)
+const yearEnd = (schedule: string, year: number) => schedule === 'ptet' ? `${year + 1}-03-15` : `${year + 1}-04-15`
+export function savingsFor(pays: { due_date: string; amount: number }[], schedule: string, year: number, ratePct: number) {
+  const end = new Date(yearEnd(schedule, year) + 'T00:00:00Z').getTime()
+  return Math.round(pays.reduce((s, p) => s + Number(p.amount) * (ratePct / 100) * Math.max(0, (end - new Date(p.due_date + 'T00:00:00Z').getTime()) / 864e5) / 365, 0))
+}
+// the client's reminder: one email per client per payment date (departments on the same date together)
+export function buildEstimateReminder(tpl: Tpl, client: string, day: string, pays: EstPay[], allPlanPays: Record<string, EstPay[]>, ratePct: number) {
+  const plans = [...new Set(pays.filter((p) => p.payment_plans.show_savings).map((p) => p.payment_plans.department))]
+  const save = plans.reduce((s, dep) => { const all = allPlanPays[dep] ?? []; return s + (all.length ? savingsFor(all, all[0].payment_plans.schedule, all[0].payment_plans.tax_year, ratePct) : 0) }, 0)
+  const sv = save > 0 ? `Paying on schedule saves you about ${money(save)} in underpayment penalties this year.` : ''
+  return build('reminder', tpl, client, pays[0].payment_plans.tax_year, 'estimate', pays.map(estLine), '', false, day, undefined, false,
+    { savings: { html: sv ? P(esc(sv)) : '', text: sv } })
+}
+// Richelle's email on the due day: every estimated payment due that day
+export function buildEstimatesDue(day: string, pays: EstPay[]) {
+  const sorted = [...pays].sort((a, b) => (a.payment_plans.entities?.name ?? '').localeCompare(b.payment_plans.entities?.name ?? ''))
+  const total = sorted.reduce((s, p) => s + Number(p.amount), 0)
+  const rows = sorted.map((p) => [esc(p.payment_plans.entities?.name ?? '—'), esc(PLAN_DEPT[p.payment_plans.department]?.name ?? p.payment_plans.department), money(p.amount),
+    p.who_pays === 'richelle' ? 'Richelle' : 'Client', p.who_pays === 'richelle' ? (p.payment_plans.bank_accounts ? `ending ${p.payment_plans.bank_accounts.last4}` : '—') : 'Client pays himself'])
+  const head = `Estimated payments due today, ${fmtDate(day)}: ${sorted.length} ${sorted.length === 1 ? 'payment' : 'payments'}, ${money(total)}.`
+  const foot = 'Mark each one Made on the Upcoming Payments page once it is done. A payment the client makes himself counts once he sends the confirmation.'
+  return {
+    subject: `Estimated payments due today: ${sorted.length}, ${money(total)}`,
+    html: shellCard(P(esc(head)) + tableCard(['Client', 'Department', 'Amount', 'Who pays', 'Account'], rows, ['left', 'left', 'right', 'left', 'left']) + P(esc(foot))),
+    text: [head, ...sorted.map((p, i) => `- ${rows[i][0]}, ${PLAN_DEPT[p.payment_plans.department]?.name ?? p.payment_plans.department}: ${money(p.amount)} (${rows[i][3]}, ${rows[i][4]})`), foot].join('\n'),
+  }
+}
+
+async function runEstimates(db: DB) {
+  const out: unknown[] = []
+  const { data: due } = await db.rpc('estimate_emails_due')
+  const { data: rs } = await db.from('app_settings').select('key, value').in('key', ['underpayment_rate', 'estimates_email'])
+  const setting = (k: string) => ((rs ?? []) as { key: string; value: string }[]).find((r) => r.key === k)?.value ?? ''
+  const rate = Number(setting('underpayment_rate')) || 7
+  for (const d of (due ?? []) as { kind: 'estimate_reminder' | 'estimates_due'; entity_id: string | null; pay_date: string; payment_ids: string[] }[]) {
+    const key = `${d.kind}:${d.pay_date}`
+    try {
+      const { data: ps } = await db.from('plan_payments').select(EST_COLS).in('id', d.payment_ids)
+      const pays = (ps ?? []) as unknown as EstPay[]
+      if (!pays.length) continue
+      const now = new Date().toISOString()
+      if (d.kind === 'estimates_due') {
+        const to = setting('estimates_email').split(/[,;\s]+/).map((x) => x.trim().toLowerCase()).filter((x) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x))
+        if (!to.length) { out.push({ key, skipped: 'no estimates email in Settings' }); continue }
+        const m = buildEstimatesDue(d.pay_date, pays)
+        const s = await gmailSend(db, 'auto', to, m.subject, m.html, m.text, [])
+        await db.from('email_log').insert({ filing_id: null, kind: 'estimates_due', sent_to: to, subject: m.subject, sender: s.sender, gmail_id: s.gmailId, thread_id: s.threadId, message_id: s.messageId, test: false })
+        await db.from('plan_payments').update({ staff_notice_at: now }).in('id', d.payment_ids)
+        out.push({ key, sent: to.length, payments: pays.length }); continue
+      }
+      const entityId = d.entity_id!
+      const { data: recs } = await db.from('email_recipients').select('email').eq('entity_id', entityId)
+      let to = (recs ?? []).map((r) => r.email as string)
+      if (!to.length) { const { data: e } = await db.from('entities').select('email').eq('id', entityId).single(); if (e?.email) to = [e.email] }
+      if (!to.length) {
+        const { data: prev } = await db.from('activity_log').select('id').eq('entity_id', entityId).eq('action', 'auto_email_skipped').eq('details->>key', key).limit(1)
+        if (!prev?.length) await db.from('activity_log').insert({ entity_id: entityId, action: 'auto_email_skipped', details: { key, reason: 'no client email saved' } })
+        out.push({ entity: entityId, key, skipped: 'no email' }); continue
+      }
+      // every payment of the same plans, for the penalty savings number
+      const { data: all } = await db.from('plan_payments').select(EST_COLS).eq('payment_plans.entity_id', entityId).eq('payment_plans.tax_year', pays[0].payment_plans.tax_year)
+      const byDept: Record<string, EstPay[]> = {}
+      for (const p of (all ?? []) as unknown as EstPay[]) (byDept[p.payment_plans.department] ??= []).push(p)
+      const m = buildEstimateReminder(await getTpl(db, 'estimate_reminder'), pays[0].payment_plans.entities?.name ?? '', d.pay_date, pays, byDept, rate)
+      const s = await gmailSend(db, 'auto', to, m.subject, m.html, m.text, [])
+      await db.from('email_log').insert({ filing_id: null, kind: 'estimate_reminder', sent_to: to, subject: m.subject, sender: s.sender, gmail_id: s.gmailId, thread_id: s.threadId, message_id: s.messageId, test: false })
+      await db.from('activity_log').insert({ entity_id: entityId, action: 'estimate_reminder_sent', details: { automatic: true, to: to.join(', '), date: d.pay_date } })
+      await db.from('plan_payments').update({ reminder_sent_at: now }).in('id', d.payment_ids)
+      out.push({ entity: entityId, key, sent: to.length })
+    } catch (e) {
+      await db.from('activity_log').insert({ entity_id: d.entity_id, action: 'auto_email_failed', details: { key, error: String((e as Error)?.message ?? e).slice(0, 300) } })
+      out.push({ entity: d.entity_id, key, error: String(e) })
+    }
+  }
+  return out
 }
 
 Deno.serve(async (req) => {

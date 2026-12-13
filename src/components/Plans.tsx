@@ -3,7 +3,7 @@ import { Check, Plus, Trash2, X } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../lib/auth'
 import { date, money } from '../lib/format'
-import { buildSchedule, DEPARTMENTS, deptLabel, penaltySavings, suggestTarget, type Frequency, type Schedule } from '../lib/plans'
+import { buildSchedule, DEPARTMENTS, deptLabel, deptsFor, penaltySavings, suggestTarget, type Frequency, type Schedule } from '../lib/plans'
 import { Badge, Button, Card, Empty, SectionTitle, Table, Td, Tr, control } from './ui'
 import { Field, inputCls, Modal } from './Modal'
 import { AddBankModal } from './BankInfo'
@@ -197,7 +197,7 @@ function PlanModal({ plan, rate, onClose, onChanged }: { plan: Plan; rate: numbe
           </Tr>
         ))}
       </Table>
-      <p className="mt-4 text-xs text-zinc-500">Reminder to the client 3 days before each payment, and an email to Richelle on days payments are due, start once the payments@ mailbox is connected.</p>
+      <p className="mt-4 text-xs text-zinc-500">The client gets a reminder 3 days before each payment, and Richelle gets the list of payments on each due day, while automatic emails are on in Settings.</p>
       <div className="mt-6 flex justify-between"><Button variant="danger" onClick={del}><Trash2 />Delete plan</Button><Button onClick={onClose}>Close</Button></div>
     </Modal>
   )
@@ -283,11 +283,13 @@ function PlanEditor({ entityId, onClose, onSaved }: { entityId: string; rate: nu
   const [ptForm, setPtForm] = useState<PtetForm | null>(null)
   const [estimate, setEstimate] = useState('')
   // PTET is a business department (1065 / 1120-S); not offered on a 1040
-  const [rt, setRt] = useState<string | null>(null)
+  const [rt, setRt] = useState<string | null | undefined>(undefined)
   useEffect(() => {
     supabase.from('entities').select('return_type').eq('id', entityId).single().then(({ data }) => setRt((data as { return_type: string | null } | null)?.return_type ?? null))
   }, [entityId])
-  const depts = DEPARTMENTS.filter((x) => x.schedule !== 'ptet' || rt !== '1040')
+  const depts = deptsFor(rt ?? null)
+  // the first department that fits the entity, once its return type is known
+  useEffect(() => { if (rt !== undefined && !deptsFor(rt).some((x) => x.value === dept)) setDept(deptsFor(rt)[0].value) }, [rt, dept])
 
   const loadBanks = useCallback(async () => {
     const { data } = await supabase.from('bank_accounts').select('id, last4, label, account_type').eq('entity_id', entityId).is('retired_at', null).order('created_at')
@@ -307,15 +309,15 @@ function PlanEditor({ entityId, onClose, onSaved }: { entityId: string; rate: nu
     setPrior(undefined); setTypedTax(''); setTypedAgi('')
     if (!d.data) { setPrior(null); return }
     supabase.from('prior_year_amounts').select('tax_year, tax_type, amount').eq('entity_id', entityId).eq('department', d.data)
-      .lte('tax_year', Number(year) - 1).in('tax_type', ['Total tax', 'AGI']).order('tax_year', { ascending: false })
+      .lte('tax_year', Number(year) - 1).in('tax_type', [d.tax, 'AGI']).order('tax_year', { ascending: false })
       .then(({ data }) => {
         const rows = (data ?? []) as { tax_year: number; tax_type: string; amount: number }[]
-        const t = rows.find((r) => r.tax_type === 'Total tax')
+        const t = rows.find((r) => r.tax_type === d.tax)
         if (!t) return setPrior(null)
         const a = rows.find((r) => r.tax_type === 'AGI' && r.tax_year === t.tax_year)
         setPrior({ year: t.tax_year, tax: Number(t.amount), agi: a ? Number(a.amount) : null })
       })
-  }, [entityId, year, d.data])
+  }, [entityId, year, d.data, d.tax])
 
   const num = (s: string) => Number(String(s).replace(/[$,%\s]/g, '')) || 0
   // PTET (library rule): 100% of last year's PTET if elected last year, else 90% of this year's expected PTET
@@ -328,7 +330,7 @@ function PlanEditor({ entityId, onClose, onSaved }: { entityId: string; rate: nu
   const agi = prior ? prior.agi : (typedAgi ? num(typedAgi) : null)
   const limit = mfs ? 75_000 : 150_000
   // 110% only for federal and New York, when last year's AGI is over the limit; New Jersey and PTET are 100%
-  const minPct = d.data === 'IRS' || d.data === 'NYS' ? ((agi ?? 0) > limit ? 110 : 100) : 100
+  const minPct = d.agi ? ((agi ?? 0) > limit ? 110 : 100) : 100
   const minimum = isPtet ? ptSug.amount : Math.max(0, Math.round(tax * minPct / 100))
   // Adjust %: of the minimum, 100% by default; it can only raise the plan
   const adj = num(adjust)
@@ -403,7 +405,7 @@ function PlanEditor({ entityId, onClose, onSaved }: { entityId: string; rate: nu
               : prior ? <span className="font-medium tabular-nums">{money(prior.tax)}</span>
               : <input className={box} inputMode="decimal" value={typedTax} onChange={(e) => setTypedTax(e.target.value)} placeholder="$0" />}
           </Row>}
-          {(d.data === 'IRS' || d.data === 'NYS') && (
+          {d.agi && (
             <Row label="Safe harbor" sub={agi != null ? `${d.data === 'NYS' ? 'NY ' : ''}AGI ${money(agi)} ${agi > limit ? 'is over' : 'is not over'} ${money(limit)}` : undefined}>
               <div className="flex items-center gap-4">
                 <span className="font-medium">{minPct}%</span>
@@ -412,7 +414,7 @@ function PlanEditor({ entityId, onClose, onSaved }: { entityId: string; rate: nu
               </div>
             </Row>
           )}
-          {!isPtet && !(d.data === 'IRS' || d.data === 'NYS') && <Row label="Safe harbor"><span className="font-medium">100%</span></Row>}
+          {!isPtet && !d.agi && <Row label="Safe harbor" sub="of last year’s tax"><span className="font-medium">100%</span></Row>}
           <Row label="Safe-harbor minimum"><span className="font-semibold tabular-nums">{money(minimum)}</span></Row>
           <Row label="Adjust %" sub="Can only raise the plan">
             <div className="flex items-center gap-3">

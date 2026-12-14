@@ -3,11 +3,12 @@ import { Check, FileDown, Info, Pencil, Plus, Trash2, X } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../lib/auth'
 import { date, money } from '../lib/format'
-import { buildSchedule, DEPARTMENTS, deptLabel, deptsFor, installmentShares, penaltySavings, suggestTarget, type Frequency, type Schedule } from '../lib/plans'
+import { buildSchedule, deadlines, DEPARTMENTS, deptLabel, deptsFor, installmentShares, penaltySavings, suggestTarget, type Frequency, type Schedule } from '../lib/plans'
 import { Badge, Button, Card, Empty, SectionTitle, Table, Td, Tr, control } from './ui'
 import { Field, inputCls, Modal } from './Modal'
 import { AddBankModal } from './BankInfo'
 import { planPdf } from '../lib/planPdf'
+import { RecordPayment } from './YearPayments'
 import { emptyPtetForm, loadPtetYear, OwnedPtetTable, OwnersEditor, PtetLastYear, ptetThisYear, savePtetYear, useOwnedPtet, type OwnedPtet, type PtetForm } from './Owners'
 
 export type PlanPayment = { id: string; seq: number; due_date: string; installment_deadline: string; amount: number; who_pays: 'richelle' | 'client'; status: 'scheduled' | 'made' | 'missed'; confirmation_received: boolean; completed_at: string | null; note: string | null }
@@ -47,7 +48,7 @@ export async function markPayment(p: PlanPayment, status: 'made' | 'missed' | 's
 }
 
 // ---------- list ----------
-export function PlansList({ entityIds, entityId, showEntity }: { entityIds?: string[]; entityId?: string; showEntity?: boolean }) {
+export function PlansList({ entityIds, entityId, showEntity, refreshKey, onChanged }: { entityIds?: string[]; entityId?: string; showEntity?: boolean; refreshKey?: number; onChanged?: () => void }) {
   const [plans, setPlans] = useState<Plan[] | null>(null)
   const [open, setOpen] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
@@ -62,7 +63,8 @@ export function PlansList({ entityIds, entityId, showEntity }: { entityIds?: str
     ])
     setPlans((data as Plan[]) ?? []); setRate(Number(s.data?.value ?? 7))
   }, [ids])
-  useEffect(() => { load() }, [load])
+  useEffect(() => { load() }, [load, refreshKey])
+  const changed = () => { load(); onChanged?.() }
 
   const current = plans?.find((p) => p.id === open)
   return (
@@ -101,7 +103,7 @@ export function PlansList({ entityIds, entityId, showEntity }: { entityIds?: str
           </Table>
         </Card>
       )}
-      {current && <PlanModal plan={current} rate={rate} onClose={() => setOpen(null)} onChanged={load}
+      {current && <PlanModal plan={current} rate={rate} onClose={() => setOpen(null)} onChanged={changed}
         siblings={(plans ?? []).filter((p) => p.entity_id === current.entity_id && p.tax_year === current.tax_year)} />}
       {creating && entityId && <PlanEditor entityId={entityId} rate={rate} onClose={() => setCreating(false)} onSaved={load} />}
     </>
@@ -143,6 +145,7 @@ function PlanModal({ plan, rate, onClose, onChanged, siblings }: { plan: Plan; r
   // the client's PDF: every plan of this entity for the year
   const pdf = () => planPdf(plan.entities?.name ?? 'Client', plan.tax_year, siblings,
     siblings.filter((x) => x.show_savings).reduce((s, x) => s + penaltySavings(x.plan_payments, x.schedule, x.tax_year, rate), 0))
+  const [recording, setRecording] = useState(false)
   const toggleSavings = async () => { await supabase.from('payment_plans').update({ show_savings: !plan.show_savings }).eq('id', plan.id); onChanged() }
   const del = async () => {
     if (!confirm('Delete this payment plan and all its scheduled payments? This can’t be undone.')) return
@@ -164,7 +167,7 @@ function PlanModal({ plan, rate, onClose, onChanged, siblings }: { plan: Plan; r
       <div className="mb-5 grid grid-cols-4 gap-4 rounded-lg border border-zinc-200 bg-zinc-50 p-4">
         <div><div className="text-xs text-zinc-500">Total</div><div className="font-semibold tabular-nums">{money(plan.target_amount)}</div>
           {plan.safe_harbor_min != null && <div className="text-xs text-zinc-500">Minimum {money(plan.safe_harbor_min)}{plan.prior_year_from ? ` (${plan.prior_year_from} return)` : ''}{Number(plan.prepayments ?? 0) > 0 ? ` · ${money(Number(plan.prepayments))} prepaid` : ''}</div>}</div>
-        <div><div className="text-xs text-zinc-500">Schedule</div><div className="first-letter:uppercase">{plan.frequency}, day {plan.pay_day}</div></div>
+        <div><div className="text-xs text-zinc-500">Schedule</div><div className="first-letter:uppercase">{plan.frequency === 'custom' ? 'Custom dates' : `${plan.frequency}, day ${plan.pay_day}`}</div></div>
         <div><div className="text-xs text-zinc-500">Paid from</div><div>{plan.bank_accounts ? `•••• ${plan.bank_accounts.last4}` : '—'}</div></div>
         <div>
           <div className="text-xs text-zinc-500">Penalty savings</div>
@@ -212,7 +215,8 @@ function PlanModal({ plan, rate, onClose, onChanged, siblings }: { plan: Plan; r
       </Table>
       <p className="mt-4 text-xs text-zinc-500">The client gets a reminder 3 days before each payment, and Richelle gets the list of payments on each due day, while automatic emails are on in Settings.</p>
       <div className="mt-6 flex justify-between"><Button variant="danger" onClick={del}><Trash2 />Delete plan</Button>
-        <div className="flex gap-2"><Button onClick={pdf} title={`All ${plan.tax_year} plans for this client`}><FileDown />Client PDF</Button><Button onClick={onClose}>Close</Button></div></div>
+        <div className="flex gap-2"><Button onClick={() => setRecording(true)}><Plus />Record payment</Button><Button onClick={pdf} title={`All ${plan.tax_year} plans for this client`}><FileDown />Client PDF</Button><Button onClick={onClose}>Close</Button></div></div>
+      {recording && <RecordPayment entityId={plan.entity_id} year={plan.tax_year} department={plan.department} onClose={() => setRecording(false)} onSaved={onChanged} />}
     </Modal>
   )
 }
@@ -428,8 +432,32 @@ function PlanEditor({ entityId, onClose, onSaved }: { entityId: string; rate: nu
   // a payment can be raised (never lowered): the extra is added to the plan total
   const [extra, setExtra] = useState<Record<number, number>>({})
   useEffect(() => { setExtra({}) }, [dept, year, freq, start, day])
-  const schedule = base.map((p) => ({ ...p, amount: p.amount + (extra[p.seq] ?? 0) }))
-  const added = Object.values(extra).reduce((s, x) => s + x, 0)
+  // custom schedule: dates and amounts typed in (or filled every N weeks); each counts for the next due date
+  const dls = deadlines(d.schedule, Number(year))
+  const [rows, setRows] = useState<{ date: string; amount: string }[]>([])
+  const [gen, setGen] = useState({ from: '', count: '3', weeks: '2' })
+  const customSched = rows.filter((r) => r.date && num(r.amount) > 0).sort((a, b) => a.date.localeCompare(b.date))
+    .map((r, i) => ({ seq: i + 1, due_date: r.date, installment_deadline: dls.find((x) => r.date <= x) ?? dls[3], amount: Math.round(num(r.amount) * 100) / 100 }))
+  const fill = () => {
+    const n = Math.max(1, Math.min(52, Math.round(num(gen.count))))
+    const w = Math.max(1, Math.round(num(gen.weeks)))
+    const from = gen.from || today()
+    const each = Math.floor(total / n * 100) / 100
+    setRows(Array.from({ length: n }, (_, k) => {
+      const dt = new Date(from + 'T12:00:00Z'); dt.setUTCDate(dt.getUTCDate() + 7 * w * k)
+      return { date: dt.toISOString().slice(0, 10), amount: (k === n - 1 ? total - each * (n - 1) : each).toFixed(2) }
+    }))
+  }
+  const isCustom = freq === 'custom'
+  const schedule = isCustom ? customSched : base.map((p) => ({ ...p, amount: p.amount + (extra[p.seq] ?? 0) }))
+  const added = isCustom ? 0 : Object.values(extra).reduce((s, x) => s + x, 0)
+  const customSum = customSched.reduce((s, p) => s + p.amount, 0)
+  // a due date that doesn't get its share by then
+  const shorts = isCustom ? dls.map((dd, k) => {
+    const need = total * shares.slice(0, k + 1).reduce((a, b) => a + b, 0)
+    const paid = customSched.filter((p) => p.due_date <= dd).reduce((s, p) => s + p.amount, 0)
+    return { dd, short: Math.round(need - paid) }
+  }).filter((x) => x.short > 0) : []
 
   const save = async () => {
     setErr(null)
@@ -439,7 +467,7 @@ function PlanEditor({ entityId, onClose, onSaved }: { entityId: string; rate: nu
     if (belowMin) return setErr(`Adjust % can only raise the plan: it can’t go below 100% (${money(minimum)}).`)
     if (total <= 0) return setErr(custom.trim() ? 'Enter the custom amount.' : 'Nothing left to pay after prepayments.')
     if (!(num(payDay) >= 1 && num(payDay) <= 28)) return setErr('Pay day must be 1 to 28.')
-    if (!schedule.length) return setErr('No payment dates: choose an earlier first month.')
+    if (!schedule.length) return setErr(isCustom ? 'Add the payments (date and amount).' : 'No payment dates: choose an earlier first month.')
     if (nysC && t2 == null) return setErr(`Enter the ${Number(year) - 2} NYS tax: it sets the March first installment.`)
     setBusy(true)
     if (isPtet) {
@@ -452,7 +480,7 @@ function PlanEditor({ entityId, onClose, onSaved }: { entityId: string; rate: nu
       prior_year_tax: tax, prior_year_agi: isPtet ? null : agi, married_separate: mfs,
       prior_year_from: isPtet ? (ptPriorOk ? Number(year) - 1 : Number(year)) : prior?.year ?? Number(year) - 1,
       ptet_expected: ownedHere.length ? ptetExpected : null,
-      safe_harbor_min: minimum, adjust_pct: pct, prepayments: num(prepay), target_amount: total + added,
+      safe_harbor_min: minimum, adjust_pct: pct, prepayments: num(prepay), target_amount: isCustom ? customSum : total + added,
       who_pays: bank ? 'richelle' : 'client', bank_account_id: bank || null, show_savings: false, created_by: session?.user.id,
     }).select('id').single()
     if (error?.message.includes('min_chk')) { setBusy(false); return setErr(`The plan can’t be below the minimum of ${money(minimum)}.`) }
@@ -473,7 +501,7 @@ function PlanEditor({ entityId, onClose, onSaved }: { entityId: string; rate: nu
   return (
     <Modal wide="lg" title="New payment plan" onClose={onClose}>
       <div className="space-y-4">
-        <div className={`grid gap-3 ${freq === 'monthly' ? 'grid-cols-[minmax(0,1fr)_5rem_8rem_4.5rem_8rem]' : 'grid-cols-[minmax(0,1fr)_5rem_8rem_4.5rem]'}`}>
+        <div className={`grid gap-3 ${freq === 'monthly' ? 'grid-cols-[minmax(0,1fr)_5rem_8rem_4.5rem_8rem]' : isCustom ? 'grid-cols-[minmax(0,1fr)_5rem_8rem]' : 'grid-cols-[minmax(0,1fr)_5rem_8rem_4.5rem]'}`}>
           <Field label="Department">
             <select className={sel} value={dept} onChange={(e) => { setDept(e.target.value); setAdjust(''); setPrepay(''); setEstimate(''); setCustom('') }}>
               {depts.map((x) => <option key={x.value} value={x.value}>{x.label}</option>)}
@@ -482,10 +510,10 @@ function PlanEditor({ entityId, onClose, onSaved }: { entityId: string; rate: nu
           <Field label="Year"><input className={inputCls} inputMode="numeric" value={year} onChange={(e) => setYear(e.target.value)} /></Field>
           <Field label="Payments">
             <select className={sel} value={freq} onChange={(e) => setFreq(e.target.value as Frequency)}>
-              <option value="quarterly">Quarterly</option><option value="monthly">Monthly</option>
+              <option value="quarterly">Quarterly</option><option value="monthly">Monthly</option><option value="custom">Custom</option>
             </select>
           </Field>
-          <Field label="Day"><input className={inputCls} inputMode="numeric" value={payDay} onChange={(e) => setPayDay(e.target.value)} placeholder="15" /></Field>
+          {!isCustom && <Field label="Day"><input className={inputCls} inputMode="numeric" value={payDay} onChange={(e) => setPayDay(e.target.value)} placeholder="15" /></Field>}
           {freq === 'monthly' && (
             <Field label="Starting">
               <select className={sel} value={start} onChange={(e) => setStartMonth(e.target.value)}>
@@ -546,7 +574,7 @@ function PlanEditor({ entityId, onClose, onSaved }: { entityId: string; rate: nu
           </Row>
           <Row strong label="Total to pay" sub={custom.trim() ? 'custom' : undefined}
             tip={custom.trim() ? `Calculated: ${money(calc)}` : (pct > 100 || num(prepay) > 0 || added > 0) ? `${money(minimum)} × ${pct}%${num(prepay) > 0 ? ` − ${money(num(prepay))} prepayments` : ''}${added > 0 ? ` + ${money(added)} added to payments` : ''}` : undefined}>
-            <span className={`text-base font-semibold ${belowCalc ? 'text-amber-600' : ''}`} title={belowCalc ? `Below the calculated ${money(calc)}` : undefined}>{money(total + added)}</span>
+            <span className={`text-base font-semibold ${belowCalc ? 'text-amber-600' : ''}`} title={belowCalc ? `Below the calculated ${money(calc)}` : undefined}>{money(isCustom ? customSum : total + added)}</span>
           </Row>
         </div>
 
@@ -567,7 +595,42 @@ function PlanEditor({ entityId, onClose, onSaved }: { entityId: string; rate: nu
             onExpected={setPtetExpected} />
         )}
 
-        <div className="overflow-hidden rounded-lg border border-zinc-200">
+        {isCustom && (
+          <div className="overflow-hidden rounded-lg border border-zinc-200">
+            <div className="flex flex-wrap items-center gap-2 border-b border-zinc-100 bg-zinc-50 px-3 py-2 text-sm text-zinc-600">
+              <span>Fill</span>
+              <input type="number" min={1} max={52} value={gen.count} onChange={(e) => setGen({ ...gen, count: e.target.value })} className="h-8 w-14 rounded-md border border-zinc-300 px-2 text-right tabular-nums" />
+              <span>payments every</span>
+              <input type="number" min={1} value={gen.weeks} onChange={(e) => setGen({ ...gen, weeks: e.target.value })} className="h-8 w-14 rounded-md border border-zinc-300 px-2 text-right tabular-nums" />
+              <span>weeks from</span>
+              <input type="date" value={gen.from} onChange={(e) => setGen({ ...gen, from: e.target.value })} className="h-8 rounded-md border border-zinc-300 px-2 tabular-nums" />
+              <Button onClick={fill}>Fill</Button>
+            </div>
+            <table className="w-full text-sm">
+              <thead><tr className="h-9 border-b border-zinc-200 text-left text-xs text-zinc-500">
+                <th className="w-8 pl-4 font-normal">#</th><th className="px-2 font-normal">Pay on</th><th className="px-2 font-normal">Counts for</th><th className="pr-3 text-right font-normal">Amount</th><th className="w-9" />
+              </tr></thead>
+              <tbody className="divide-y divide-zinc-100">
+                {rows.map((r, i) => (
+                  <tr key={i} className="h-11">
+                    <td className="pl-4 text-xs text-zinc-400">{i + 1}</td>
+                    <td className="px-2"><input type="date" value={r.date} onChange={(e) => setRows(rows.map((x, j) => j === i ? { ...x, date: e.target.value } : x))} className="h-8 rounded-md border border-zinc-300 px-2 tabular-nums" /></td>
+                    <td className="whitespace-nowrap px-2 tabular-nums text-zinc-500">{r.date ? date(dls.find((x) => r.date <= x) ?? dls[3]) : ''}</td>
+                    <td className="pr-2 text-right"><input inputMode="decimal" value={r.amount} onChange={(e) => setRows(rows.map((x, j) => j === i ? { ...x, amount: e.target.value } : x))} placeholder="$0" className="h-8 w-28 rounded-md border border-zinc-300 px-2 text-right tabular-nums" /></td>
+                    <td><button type="button" title="Remove" onClick={() => setRows(rows.filter((_, j) => j !== i))} className="flex h-7 w-7 items-center justify-center rounded text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700"><X className="h-4 w-4" /></button></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <div className="flex items-center justify-between border-t border-zinc-100 px-3 py-2">
+              <Button onClick={() => setRows([...rows, { date: '', amount: '' }])}><Plus />Add payment</Button>
+              <span className="text-sm tabular-nums text-zinc-600">{money(customSum)}{customSum !== total && total > 0 ? <span className={customSum < total ? 'text-amber-600' : ''}> of {money(total)}</span> : ''}</span>
+            </div>
+            {shorts.length > 0 && <div className="border-t border-amber-100 bg-amber-50 px-3 py-2 text-xs text-amber-800">Short by {shorts.map((x) => `${date(x.dd)}: ${money(x.short)}`).join(' · ')}</div>}
+          </div>
+        )}
+
+        {!isCustom && <div className="overflow-hidden rounded-lg border border-zinc-200">
           <table className="w-full text-sm">
             <thead><tr className="h-9 border-b border-zinc-200 bg-zinc-50 text-left text-xs text-zinc-500">
               <th className="w-8 pl-4 font-normal">#</th><th className="px-2 font-normal">Pay on</th>{freq === 'monthly' && <th className="px-2 font-normal">Counts for</th>}<th className="pr-3 text-right font-normal">Amount</th>
@@ -584,7 +647,7 @@ function PlanEditor({ entityId, onClose, onSaved }: { entityId: string; rate: nu
               ))}
             </tbody>
           </table>
-        </div>
+        </div>}
         </div>
         </div>
 

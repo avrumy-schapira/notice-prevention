@@ -9,6 +9,7 @@ import { Tabs, useTab } from '../components/Tabs'
 import { PlansList } from '../components/Plans'
 import { EntityBankInfo } from '../components/BankInfo'
 import { ReturnPayments } from '../components/ReturnPayments'
+import { YearPayments } from '../components/YearPayments'
 
 type E = {
   id: string; name: string; client_id: string | null; return_type: string | null; assigned_preparer: string | null
@@ -22,6 +23,7 @@ export function EntityPage() {
   const { id } = useParams()
   const [e, setE] = useState<E | null>(null)
   const [tab, setTab] = useTab(TABS)
+  const [paidKey, setPaidKey] = useState(0)
 
   useEffect(() => {
     supabase.from('entities').select('id, name, client_id, return_type, assigned_preparer, karbon_status, email, phone, client_groups(id, name), filings(id, tax_year, stage, status)')
@@ -67,8 +69,9 @@ export function EntityPage() {
       )}
       {tab === 'payments' && (
         <div className="space-y-8">
+          <YearPayments entityId={e.id} returnType={e.return_type} refreshKey={paidKey} onChanged={() => setPaidKey((k) => k + 1)} />
           <section><SectionTitle>Return payments</SectionTitle><ReturnPayments entityIds={[e.id]} /></section>
-          <section><PlansList entityId={e.id} /></section>
+          <section><PlansList entityId={e.id} refreshKey={paidKey} onChanged={() => setPaidKey((k) => k + 1)} /></section>
         </div>
       )}
       {tab === 'bank' && <EntityBankInfo entity={e} />}

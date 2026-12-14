@@ -2,7 +2,7 @@
 // Rules follow "Tax Payment Planner | Simple Rules" (Payment System folder).
 
 export type Schedule = 'individual' | 'corporation' | 'ny_corp' | 'ptet'
-export type Frequency = 'quarterly' | 'monthly'
+export type Frequency = 'quarterly' | 'monthly' | 'custom'
 
 // One plan per department. Individuals: New York = NYS + NYC together (one tax, one payment).
 // Businesses: 1120 / 1120-S pay NYS, NYC and NJ each on its own; a 1065 pays NYC UBT. PTET is one New York number.

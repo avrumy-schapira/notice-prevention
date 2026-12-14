@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { Check, FileDown, Info, Plus, Trash2, X } from 'lucide-react'
+import { Check, FileDown, Info, Pencil, Plus, Trash2, X } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../lib/auth'
 import { date, money } from '../lib/format'
@@ -190,11 +190,7 @@ function PlanModal({ plan, rate, onClose, onChanged, siblings }: { plan: Plan; r
             <Td className="tabular-nums">{date(p.due_date)}</Td>
             <Td className="text-xs text-zinc-500">{date(p.installment_deadline)}</Td>
             <Td right className="font-medium tabular-nums">
-              {p.status === 'scheduled'
-                ? <input key={p.amount} defaultValue={Number(p.amount).toFixed(2)} inputMode="decimal" title="Can only be raised"
-                    onBlur={(e) => raisePayment(p, e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }}
-                    className="h-8 w-full rounded-md border border-transparent bg-transparent px-2 text-right tabular-nums hover:border-zinc-300 focus:border-zinc-900 focus:bg-white focus:outline-none" />
-                : money(p.amount)}
+              {p.status === 'scheduled' ? <RaiseAmount amount={Number(p.amount)} onRaise={(n) => raisePayment(p, String(n))} /> : money(p.amount)}
             </Td>
             <Td>
               <select value={p.who_pays} onChange={(e) => setWho(p, e.target.value)} disabled={p.status !== 'scheduled'}
@@ -273,6 +269,35 @@ function PtetBox({ rows, priorYear, planYear, expected, onExpected, onAddShare }
 }
 
 // ---------- create ----------
+// a payment amount with a pencil to raise it (never lower)
+function RaiseAmount({ amount, onRaise, raised }: { amount: number; onRaise: (n: number) => void; raised?: boolean }) {
+  const [edit, setEdit] = useState(false)
+  const [v, setV] = useState('')
+  const [bad, setBad] = useState(false)
+  if (!edit) return (
+    <span className="inline-flex items-center justify-end gap-1">
+      <span className={`font-medium tabular-nums ${raised ? 'text-emerald-700' : ''}`}>{money(amount)}</span>
+      <button type="button" title="Raise this payment" onClick={() => { setV(Number(amount).toFixed(2)); setBad(false); setEdit(true) }}
+        className="flex h-6 w-6 items-center justify-center rounded text-zinc-300 hover:bg-zinc-100 hover:text-zinc-700"><Pencil className="h-3.5 w-3.5" /></button>
+    </span>
+  )
+  const save = () => {
+    const n = Math.round(Number(v.replace(/[$,\s]/g, '')) * 100) / 100
+    if (!(n >= amount)) return setBad(true)
+    setEdit(false); if (n > amount) onRaise(n)
+  }
+  return (
+    <span className="inline-flex items-center justify-end gap-1">
+      <input autoFocus value={v} onChange={(e) => { setV(e.target.value); setBad(false) }} inputMode="decimal"
+        onKeyDown={(e) => { if (e.key === 'Enter') save(); if (e.key === 'Escape') setEdit(false) }}
+        title={bad ? `Can only be raised (at least ${money(amount)})` : undefined}
+        className={`h-7 w-28 rounded-md border px-2 text-right text-sm tabular-nums focus:outline-none ${bad ? 'border-red-400' : 'border-zinc-300 focus:border-zinc-900'}`} />
+      <button type="button" title="Save" onClick={save} className="flex h-6 w-6 items-center justify-center rounded text-emerald-700 hover:bg-emerald-50"><Check className="h-4 w-4" /></button>
+      <button type="button" title="Cancel" onClick={() => setEdit(false)} className="flex h-6 w-6 items-center justify-center rounded text-zinc-400 hover:bg-zinc-100"><X className="h-4 w-4" /></button>
+    </span>
+  )
+}
+
 // one line of the plan: label, value right next to it; any explanation is a tooltip on the (i)
 const Tip = ({ text }: { text?: string }) => text ? <span title={text} className="ml-1 inline-flex cursor-help align-middle text-zinc-400 hover:text-zinc-700"><Info className="h-3.5 w-3.5" /></span> : null
 const Row = ({ label, children, sub, tip, strong }: { label: ReactNode; children: ReactNode; sub?: ReactNode; tip?: string; strong?: boolean }) => (
@@ -398,16 +423,9 @@ function PlanEditor({ entityId, onClose, onSaved }: { entityId: string; rate: nu
   const base = buildSchedule({ schedule: d.schedule, year: Number(year), frequency: freq, payDay: day, target: total, startMonth: freq === 'monthly' ? start : undefined, shares })
   // a payment can be raised (never lowered): the extra is added to the plan total
   const [extra, setExtra] = useState<Record<number, number>>({})
-  const [typed, setTyped] = useState<Record<number, string>>({})
-  useEffect(() => { setExtra({}); setTyped({}) }, [dept, year, freq, start, day])
+  useEffect(() => { setExtra({}) }, [dept, year, freq, start, day])
   const schedule = base.map((p) => ({ ...p, amount: p.amount + (extra[p.seq] ?? 0) }))
   const added = Object.values(extra).reduce((s, x) => s + x, 0)
-  const commitAmount = (seq: number, baseAmt: number) => {
-    const v = typed[seq]; if (v == null) return
-    const n = Math.round(num(v) * 100) / 100
-    setTyped(({ [seq]: _, ...rest }) => rest)
-    setExtra((e) => ({ ...e, [seq]: Math.max(0, n - baseAmt) }))
-  }
 
   const save = async () => {
     setErr(null)
@@ -541,27 +559,24 @@ function PlanEditor({ entityId, onClose, onSaved }: { entityId: string; rate: nu
             onExpected={setPtetExpected} onAddShare={(share) => setPrepay(String(num(prepay) + share))} />
         )}
 
-        <div className="rounded-lg border border-zinc-200">
-          <div className="flex h-10 items-center justify-between border-b border-zinc-100 bg-zinc-50 px-4 text-xs text-zinc-500">
-            <span>{schedule.length} payments</span><span>Amounts can be raised<Tip text="Type a higher amount; it is added to the total. A payment can’t go below its share." /></span>
-          </div>
-          <div className="grid grid-cols-2 gap-px bg-zinc-100">
-            {base.map((p, i) => (
-              <div key={p.seq} className={`flex h-11 items-center gap-1 bg-white pl-3 pr-2 ${p.due_date < today() ? 'opacity-50' : ''}`}>
-                <div className="flex-1 whitespace-nowrap text-sm tabular-nums" title={`Counts for ${date(p.installment_deadline)}`}>
-                  {new Date(p.due_date + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })}
-                  {p.due_date.slice(0, 4) !== year && <span className="text-zinc-400"> ’{p.due_date.slice(2, 4)}</span>}
-                </div>
-                <input inputMode="decimal" value={typed[p.seq] ?? schedule[i].amount.toFixed(2)}
-                  onChange={(e) => setTyped((t) => ({ ...t, [p.seq]: e.target.value }))} onBlur={() => commitAmount(p.seq, p.amount)}
-                  onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }}
-                  className={`h-8 w-[5.5rem] shrink-0 rounded-md border px-1.5 text-right text-sm font-medium tabular-nums focus:border-zinc-900 focus:outline-none ${(extra[p.seq] ?? 0) > 0 ? 'border-emerald-300 bg-emerald-50' : 'border-transparent hover:border-zinc-300'}`} />
-              </div>
-            ))}
-            {schedule.length % 2 === 1 && <div className="bg-white" />}
-          </div>
+        <div className="overflow-hidden rounded-lg border border-zinc-200">
+          <table className="w-full text-sm">
+            <thead><tr className="h-9 border-b border-zinc-200 bg-zinc-50 text-left text-xs text-zinc-500">
+              <th className="w-8 pl-4 font-normal">#</th><th className="px-2 font-normal">Pay on</th>{freq === 'monthly' && <th className="px-2 font-normal">Counts for</th>}<th className="pr-3 text-right font-normal">Amount</th>
+            </tr></thead>
+            <tbody className="divide-y divide-zinc-100">
+              {base.map((p, i) => (
+                <tr key={p.seq} className={`h-10 ${p.due_date < today() ? 'text-zinc-400' : ''}`}>
+                  <td className="pl-4 text-xs text-zinc-400">{p.seq}</td>
+                  <td className="whitespace-nowrap px-2 tabular-nums">{date(p.due_date)}</td>
+                  {freq === 'monthly' && <td className="whitespace-nowrap px-2 tabular-nums text-zinc-500">{date(p.installment_deadline)}</td>}
+                  <td className="pr-2 text-right"><RaiseAmount amount={schedule[i].amount} raised={(extra[p.seq] ?? 0) > 0}
+                    onRaise={(n) => setExtra((e) => ({ ...e, [p.seq]: Math.round((n - p.amount) * 100) / 100 }))} /></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
-
         </div>
         </div>
 

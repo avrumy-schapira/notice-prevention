@@ -3,7 +3,7 @@ import { Check, Plus, Trash2, X } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../lib/auth'
 import { date, money } from '../lib/format'
-import { buildSchedule, DEPARTMENTS, deptLabel, deptsFor, penaltySavings, suggestTarget, type Frequency, type Schedule } from '../lib/plans'
+import { buildSchedule, DEPARTMENTS, deptLabel, deptsFor, installmentShares, penaltySavings, suggestTarget, type Frequency, type Schedule } from '../lib/plans'
 import { Badge, Button, Card, Empty, SectionTitle, Table, Td, Tr, control } from './ui'
 import { Field, inputCls, Modal } from './Modal'
 import { AddBankModal } from './BankInfo'
@@ -279,6 +279,10 @@ function PlanEditor({ entityId, onClose, onSaved }: { entityId: string; rate: nu
   const [freq, setFreq] = useState<Frequency>('quarterly')
   const [payDay, setPayDay] = useState('15')
   const [startMonth, setStartMonth] = useState('')
+  // NYS C corporation: the second-preceding year's tax sets the March first installment; NJ CBT: $50M+ gross receipts
+  const [tax2, setTax2] = useState<number | null | undefined>(undefined)
+  const [typedTax2, setTypedTax2] = useState('')
+  const [njLarge, setNjLarge] = useState(false)
   const [adjust, setAdjust] = useState('')
   const [prepay, setPrepay] = useState('')
   const [bank, setBank] = useState('')
@@ -334,6 +338,22 @@ function PlanEditor({ entityId, onClose, onSaved }: { entityId: string; rate: nu
       })
   }, [entityId, year, d.data, d.tax])
 
+  const nysC = dept === 'NYS' && rt === '1120'
+  const njCbt = dept === 'NJ CBT'
+  useEffect(() => {
+    setTax2(undefined); setTypedTax2('')
+    if (!nysC) return
+    supabase.from('prior_year_amounts').select('amount').eq('entity_id', entityId).eq('department', 'NYS').eq('tax_type', 'Total tax').eq('tax_year', Number(year) - 2)
+      .maybeSingle().then(({ data }) => setTax2(data ? Number((data as { amount: number }).amount) : null))
+  }, [entityId, year, nysC])
+  useEffect(() => {
+    setNjLarge(false)
+    if (!njCbt) return
+    supabase.from('prior_year_amounts').select('amount').eq('entity_id', entityId).eq('department', 'NJ').eq('tax_type', 'Gross receipts')
+      .lte('tax_year', Number(year) - 1).order('tax_year', { ascending: false }).limit(1)
+      .then(({ data }) => setNjLarge(Number((data as { amount: number }[] | null)?.[0]?.amount ?? 0) >= 50_000_000))
+  }, [entityId, year, njCbt])
+
   const num = (s: string) => Number(String(s).replace(/[$,%\s]/g, '')) || 0
   // PTET (library rule): 100% of last year's PTET if elected last year, else 90% of this year's expected PTET
   const pf = ptForm ?? emptyPtetForm
@@ -356,7 +376,10 @@ function PlanEditor({ entityId, onClose, onSaved }: { entityId: string; rate: nu
   const day = Math.min(28, Math.max(1, Math.round(num(payDay)) || 15))
   const months = Array.from({ length: 12 }, (_, k) => `${year}-${String(k + 1).padStart(2, '0')}`)
   const start = startMonth && startMonth.startsWith(year) ? startMonth : months[0]
-  const schedule = buildSchedule({ schedule: d.schedule, year: Number(year), frequency: freq, payDay: day, target: total, startMonth: freq === 'monthly' ? start : undefined })
+  const t2 = nysC ? (tax2 ?? (typedTax2.trim() ? num(typedTax2) : null)) : null
+  const shares = installmentShares({ total, nysCorpTax2: t2, njLarge: njCbt && njLarge })
+  const mfi = nysC && t2 != null ? Math.round(total * shares[0]) : null
+  const schedule = buildSchedule({ schedule: d.schedule, year: Number(year), frequency: freq, payDay: day, target: total, startMonth: freq === 'monthly' ? start : undefined, shares })
 
   const save = async () => {
     setErr(null)
@@ -368,6 +391,7 @@ function PlanEditor({ entityId, onClose, onSaved }: { entityId: string; rate: nu
     if (!bank) return setErr('Choose the bank account (or add one).')
     if (!(num(payDay) >= 1 && num(payDay) <= 28)) return setErr('Pay day must be 1 to 28.')
     if (!schedule.length) return setErr('No payment dates: choose an earlier first month.')
+    if (nysC && t2 == null) return setErr(`Enter the ${Number(year) - 2} NYS tax: it sets the March first installment.`)
     setBusy(true)
     if (isPtet) {
       const e = await savePtetYear(entityId, Number(year) - 1, pf, session?.user.id)
@@ -466,6 +490,22 @@ function PlanEditor({ entityId, onClose, onSaved }: { entityId: string; rate: nu
           <Row strong label="Total to pay" note={(pct > 100 || num(prepay) > 0) ? `${money(minimum)} × ${pct}%${num(prepay) > 0 ? ` − ${money(num(prepay))} prepayments` : ''}` : undefined}>
             <span className="text-base font-semibold">{money(total)}</span>
           </Row>
+          {nysC && tax2 === null && (
+            <Row label={`${Number(year) - 2} NYS tax`} sub="Not loaded: type it in">
+              <input className={box} inputMode="decimal" value={typedTax2} onChange={(e) => setTypedTax2(e.target.value)} placeholder="$0" />
+            </Row>
+          )}
+          {nysC && (
+            <Row label="March first installment" sub={`From the ${Number(year) - 2} NYS tax`}
+              note={t2 == null ? undefined : t2 > 100_000 ? `40% of ${money(t2)} (over $100,000)` : t2 > 1_000 ? `25% of ${money(t2)}` : `None: ${money(t2)} is $1,000 or less`}>
+              {tax2 === undefined ? <span className="text-zinc-400">Loading…</span> : t2 == null ? <span className="text-zinc-400">—</span> : <span className="font-medium">{money(mfi ?? 0)}</span>}
+            </Row>
+          )}
+          {njCbt && (
+            <Row label="Installments" note={<label className="flex items-center gap-2"><input type="checkbox" checked={njLarge} onChange={(e) => setNjLarge(e.target.checked)} />Gross receipts $50 million or more</label>}>
+              <span className="font-medium">{njLarge ? '25 / 50 / 0 / 25' : '4 equal'}</span>
+            </Row>
+          )}
         </div>
 
         {ownedHere.length > 0 && (

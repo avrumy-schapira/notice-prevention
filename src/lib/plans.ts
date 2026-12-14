@@ -122,9 +122,24 @@ export function suggestTarget(i: TargetInput): Suggestion {
 // ---------- schedule ----------
 export type PlannedPayment = { seq: number; due_date: string; installment_deadline: string; amount: number }
 
-export function buildSchedule(opts: { schedule: Schedule; year: number; frequency: Frequency; payDay: number; target: number; startMonth?: string }): PlannedPayment[] {
+// Share of the total due by each of the 4 due dates (default 25% each).
+//  NYS C corporation (CT-3): the March payment is the mandatory first installment = 40% of the second-preceding year's tax
+//    when that tax was over $100,000, 25% when over $1,000, none at $1,000 or less; Jun / Sep / Dec split the rest.
+//  NJ CBT with gross receipts of $50M or more: 25% / 50% / 0 / 25%.
+export function installmentShares(o: { total: number; nysCorpTax2?: number | null; njLarge?: boolean }): number[] {
+  if (o.njLarge) return [0.25, 0.5, 0, 0.25]
+  if (o.nysCorpTax2 != null && o.total > 0) {
+    const t = o.nysCorpTax2
+    const mfi = Math.min(o.total, Math.round(t > 100_000 ? 0.4 * t : t > 1_000 ? 0.25 * t : 0))
+    const first = mfi / o.total
+    return [first, (1 - first) / 3, (1 - first) / 3, (1 - first) / 3]
+  }
+  return [0.25, 0.25, 0.25, 0.25]
+}
+
+export function buildSchedule(opts: { schedule: Schedule; year: number; frequency: Frequency; payDay: number; target: number; startMonth?: string; shares?: number[] }): PlannedPayment[] {
   const dl = deadlines(opts.schedule, opts.year)
-  const quarter = opts.target / 4
+  const shares = opts.shares ?? [0.25, 0.25, 0.25, 0.25]
   let dates: { date: string; deadline: number }[] = []
 
   if (opts.frequency === 'quarterly') {
@@ -146,12 +161,12 @@ export function buildSchedule(opts: { schedule: Schedule; year: number; frequenc
     }
   }
 
-  // Each deadline needs 25% by its date; a deadline with no payments rolls into the next one
+  // Each deadline needs its share by its date; a deadline with no payments rolls into the next one
   const out: PlannedPayment[] = []
   let carry = 0
   for (let k = 0; k < 4; k++) {
     const mine = dates.filter((d) => d.deadline === k)
-    const need = quarter + carry
+    const need = opts.target * shares[k] + carry
     if (!mine.length) { carry = need; continue }
     carry = 0
     const each = Math.floor(need / mine.length)
@@ -160,7 +175,8 @@ export function buildSchedule(opts: { schedule: Schedule; year: number; frequenc
   // Fix rounding so the total equals the target
   const diff = Math.round(opts.target) - out.reduce((s, p) => s + p.amount, 0)
   if (out.length) out[out.length - 1].amount += diff
-  return out.map((p, i) => ({ ...p, seq: i + 1 }))
+  // a due date with a 0 share (NJ $50M+ September) has no payment
+  return out.filter((p) => p.amount > 0).map((p, i) => ({ ...p, seq: i + 1 }))
 }
 
 // Penalty avoided by paying on schedule instead of everything at the return due date (simple interest, approximate)

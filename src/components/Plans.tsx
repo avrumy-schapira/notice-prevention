@@ -266,7 +266,7 @@ function PlanEditor({ entityId, onClose, onSaved }: { entityId: string; rate: nu
   const [addingBank, setAddingBank] = useState(false)
   const [year, setYear] = useState(String(now.getFullYear() + (now.getMonth() >= 9 ? 1 : 0)))
   const [dept, setDept] = useState('IRS')
-  const [mfs, setMfs] = useState(false)
+  const mfs = false // married filing separately: not asked
   // schedule: quarterly or monthly, on a chosen day; monthly payments add up to each quarterly due date
   const [freq, setFreq] = useState<Frequency>('quarterly')
   const [payDay, setPayDay] = useState('15')
@@ -413,17 +413,15 @@ function PlanEditor({ entityId, onClose, onSaved }: { entityId: string; rate: nu
   )
 
   return (
-    <Modal wide="md" title="New payment plan" onClose={onClose}>
+    <Modal wide title="New payment plan" onClose={onClose}>
       <div className="space-y-4">
-        <div className="grid grid-cols-[minmax(0,1fr)_5.5rem] gap-3">
+        <div className={`grid gap-3 ${freq === 'monthly' ? 'grid-cols-[minmax(0,1fr)_5rem_8rem_4.5rem_8rem]' : 'grid-cols-[minmax(0,1fr)_5rem_8rem_4.5rem]'}`}>
           <Field label="Department">
             <select className={sel} value={dept} onChange={(e) => { setDept(e.target.value); setAdjust(''); setPrepay(''); setEstimate('') }}>
               {depts.map((x) => <option key={x.value} value={x.value}>{x.label}</option>)}
             </select>
           </Field>
           <Field label="Year"><input className={inputCls} inputMode="numeric" value={year} onChange={(e) => setYear(e.target.value)} /></Field>
-        </div>
-        <div className={`grid gap-3 ${freq === 'monthly' ? 'grid-cols-[minmax(0,1fr)_5.5rem_minmax(0,1fr)]' : 'grid-cols-[minmax(0,1fr)_5.5rem]'}`}>
           <Field label="Payments">
             <select className={sel} value={freq} onChange={(e) => setFreq(e.target.value as Frequency)}>
               <option value="quarterly">Quarterly</option><option value="monthly">Monthly</option>
@@ -439,7 +437,8 @@ function PlanEditor({ entityId, onClose, onSaved }: { entityId: string; rate: nu
           )}
         </div>
 
-        {isPtet && <PtetSetup entityId={entityId} year={Number(year) - 1} form={ptForm} onChange={setPtForm} />}
+        <div className="grid grid-cols-2 items-start gap-4">
+        <div className="space-y-4">
 
         <div className="divide-y divide-zinc-100 overflow-hidden rounded-lg border border-zinc-200">
           {isPtet && <>
@@ -465,7 +464,6 @@ function PlanEditor({ entityId, onClose, onSaved }: { entityId: string; rate: nu
               {prior ? <span>{agi != null ? money(agi) : '—'}</span> : <input className={box} inputMode="decimal" value={typedAgi} onChange={(e) => setTypedAgi(e.target.value)} placeholder="$0" />}
             </Row>
           )}
-          {d.agi && check(mfs, setMfs, 'Married filing separately')}
           {!isPtet && <Row label="Safe harbor" tip={d.agi ? `110% when AGI is over ${money(limit)}` : 'Last year’s tax'}><span className="font-medium">{minPct}%</span></Row>}
           <Row label="Minimum"><span className="font-semibold">{money(minimum)}</span></Row>
           <Row label="Adjust %" tip="Raises the plan; can’t go below 100%">
@@ -490,23 +488,6 @@ function PlanEditor({ entityId, onClose, onSaved }: { entityId: string; rate: nu
           </Row>
         </div>
 
-        {ownedHere.length > 0 && (
-          <PtetBox rows={ownedHere} priorYear={prior?.year ?? Number(year) - 1} planYear={Number(year)} expected={ptetExpected}
-            onExpected={setPtetExpected} onAddShare={(share) => setPrepay(String(num(prepay) + share))} />
-        )}
-
-        <div className="overflow-hidden rounded-lg border border-zinc-200">
-          <Table cols={[['Date'], ['Counts for', '140px'], ['Amount', '130px', 'right']]}>
-            {schedule.map((p) => (
-              <Tr key={p.seq} className={p.due_date < today() ? 'text-zinc-400' : ''}>
-                <Td className="tabular-nums">{date(p.due_date)}</Td>
-                <Td className="tabular-nums text-zinc-500">{date(p.installment_deadline)}</Td>
-                <Td right className="font-medium tabular-nums">{money(p.amount)}</Td>
-              </Tr>
-            ))}
-          </Table>
-        </div>
-
         <Field label="Paid from">
           <div className="flex gap-2">
             <select className={sel} value={bank} onChange={(e) => setBank(e.target.value)}>
@@ -516,6 +497,27 @@ function PlanEditor({ entityId, onClose, onSaved }: { entityId: string; rate: nu
             <button onClick={() => setAddingBank(true)} title="Add bank account" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-zinc-300 hover:bg-zinc-50"><Plus className="h-4 w-4" /></button>
           </div>
         </Field>
+        </div>
+        <div className="space-y-4">
+        {isPtet && <PtetSetup entityId={entityId} year={Number(year) - 1} form={ptForm} onChange={setPtForm} />}
+        {ownedHere.length > 0 && (
+          <PtetBox rows={ownedHere} priorYear={prior?.year ?? Number(year) - 1} planYear={Number(year)} expected={ptetExpected}
+            onExpected={setPtetExpected} onAddShare={(share) => setPrepay(String(num(prepay) + share))} />
+        )}
+
+        <div className="overflow-hidden rounded-lg border border-zinc-200">
+          <Table cols={[['Date'], ['Amount', '130px', 'right']]}>
+            {schedule.map((p) => (
+              <Tr key={p.seq} className={p.due_date < today() ? 'text-zinc-400' : ''}>
+                <Td className="tabular-nums">{date(p.due_date)}{freq === 'monthly' && <span className="ml-2 text-xs text-zinc-400" title="Counts for this due date">→ {date(p.installment_deadline).replace(/, \d{4}$/, '')}</span>}</Td>
+                <Td right className="font-medium tabular-nums">{money(p.amount)}</Td>
+              </Tr>
+            ))}
+          </Table>
+        </div>
+
+        </div>
+        </div>
 
         {err && <p className="text-sm text-red-600">{err}</p>}
         <div className="flex justify-end gap-2 border-t border-zinc-100 pt-4"><Button onClick={onClose}>Cancel</Button><Button variant="primary" disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Create plan'}</Button></div>

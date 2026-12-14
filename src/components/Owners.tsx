@@ -44,16 +44,15 @@ const box = 'h-9 rounded-lg border border-zinc-300 bg-white px-3 text-right text
 export function PtetLastYear({ year, form, onChange }: { year: number; form: PtetForm; onChange: (f: PtetForm) => void }) {
   return (
     <div className="space-y-3 px-4 py-3">
-      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.elected} onChange={(e) => onChange({ ...form, elected: e.target.checked })} />Elected NY PTET for {year}</label>
+      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.elected} onChange={(e) => onChange({ ...form, elected: e.target.checked })} />Elected {year}</label>
       {form.elected && (
         <div className="grid grid-cols-2 gap-4">
-          <label className="text-sm text-zinc-600"><div className="mb-1">{year} PTET (filed return)</div>
+          <label className="text-sm text-zinc-600" title="From the NYS PTET website"><div className="mb-1">PTET (filed)</div>
             <input className={`${box} w-full`} inputMode="decimal" value={form.liability} onChange={(e) => onChange({ ...form, liability: e.target.value })} placeholder="$0" /></label>
-          <label className="text-sm text-zinc-600"><div className="mb-1">{year} PTET payments</div>
+          <label className="text-sm text-zinc-600"><div className="mb-1">Payments</div>
             <input className={`${box} w-full`} inputMode="decimal" value={form.payments} onChange={(e) => onChange({ ...form, payments: e.target.value })} placeholder="$0" /></label>
         </div>
       )}
-      <p className="text-xs text-zinc-500">From the NYS PTET website, not UltraTax.</p>
     </div>
   )
 }
@@ -145,14 +144,14 @@ export function OwnersEditor({ entityId }: { entityId: string }) {
               <div className={`${inputCls} flex items-center justify-between`}><span className="truncate">{pick.name}</span>
                 <button type="button" className="text-xs text-zinc-500 underline" onClick={() => { setPick(null); setQ('') }}>Change</button></div>
             ) : (
-              <input className={inputCls} value={q} onChange={(e) => setQ(e.target.value)} placeholder={groups.length ? 'Add owner: search client groups' : 'Loading…'} />
+              <input className={inputCls} value={q} onChange={(e) => setQ(e.target.value)} placeholder={groups.length ? 'Add owner (client group)' : 'Loading…'} />
             )}
             {matches.length > 0 && (
               <ul className="absolute z-10 mt-1 w-full overflow-hidden rounded-lg border border-zinc-200 bg-white shadow-lg">
                 {matches.map((g) => <li key={g.id}><button type="button" onClick={() => setPick(g)} className="w-full px-3 py-2 text-left text-sm hover:bg-zinc-50">{g.name}</button></li>)}
               </ul>
             )}
-            {q.trim() && !pick && !matches.length && groups.length > 0 && <p className="mt-1 text-xs text-zinc-500">No client group found. A partner who isn’t a client stays in Other partner.</p>}
+            {q.trim() && !pick && !matches.length && groups.length > 0 && <p className="mt-1 text-xs text-zinc-500">No match: stays in Other partner.</p>}
           </div>
           <input className={`${box} w-24`} inputMode="decimal" value={pct} onChange={(e) => setPct(e.target.value)} placeholder="%" />
           <Button onClick={add}><Plus />Add</Button>
@@ -216,8 +215,8 @@ export function OwnedPtetTable({ rows, priorYear, planYear }: { rows: OwnedPtet[
             <div className="min-w-0 flex-1">
               <Link to={`/entity/${o.entityId}?tab=payments`} className="block truncate font-medium hover:underline">{o.name}</Link>
               <div className="text-xs text-zinc-500 tabular-nums">
-                {priorYear}: {py ? (py.elected ? (liab != null ? `PTET ${money(liab)}, his share ${money(Math.round(liab * o.pct / 100))}` : 'elected, PTET not entered') : 'not elected') : 'not entered'}
-                {' · '}{planYear}: {(() => { const t = ptetThisYear(o, planYear); return t != null ? `PTET ${money(t)}, his share ${money(Math.round(t * o.pct / 100))}` : cy ? (cy.elected ? 'elected' : 'not elected') : 'no PTET plan yet' })()}
+                {priorYear}: {py?.elected ? (liab != null ? money(liab) : 'elected') : '—'}
+                {' · '}{planYear}: {(() => { const t = ptetThisYear(o, planYear); return t != null ? money(t) : cy?.elected ? 'elected' : '—' })()}
               </div>
             </div>
             <div className="shrink-0 text-right tabular-nums"><div className="font-medium">{pctText(o.pct)}</div><div className="text-xs text-zinc-500">his %</div></div>

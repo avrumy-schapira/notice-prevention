@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { Check, Plus, Trash2, X } from 'lucide-react'
+import { Check, Info, Plus, Trash2, X } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../lib/auth'
 import { date, money } from '../lib/format'
@@ -7,7 +7,7 @@ import { buildSchedule, DEPARTMENTS, deptLabel, deptsFor, installmentShares, pen
 import { Badge, Button, Card, Empty, SectionTitle, Table, Td, Tr, control } from './ui'
 import { Field, inputCls, Modal } from './Modal'
 import { AddBankModal } from './BankInfo'
-import { emptyPtetForm, loadPtetYear, OwnedPtetTable, OwnersEditor, PtetLastYear, ptetFor, ptetThisYear, savePtetYear, useOwnedPtet, type OwnedPtet, type PtetForm } from './Owners'
+import { emptyPtetForm, loadPtetYear, OwnedPtetTable, OwnersEditor, PtetLastYear, ptetThisYear, savePtetYear, useOwnedPtet, type OwnedPtet, type PtetForm } from './Owners'
 
 export type PlanPayment = { id: string; seq: number; due_date: string; installment_deadline: string; amount: number; who_pays: 'richelle' | 'client'; status: 'scheduled' | 'made' | 'missed'; confirmation_received: boolean; completed_at: string | null; note: string | null }
 export type Plan = {
@@ -163,7 +163,7 @@ function PlanModal({ plan, rate, onClose, onChanged }: { plan: Plan; rate: numbe
       {owned && owned.length > 0 && (
         <div className="mb-5">
           <PtetBox rows={owned} priorYear={plan.prior_year_from ?? plan.tax_year - 1} planYear={plan.tax_year}
-            expected={plan.ptet_expected !== false} priorTax={Number(plan.prior_year_tax ?? 0)} />
+            expected={plan.ptet_expected !== false} />
         </div>
       )}
       <Table cols={[['#', '44px'], ['Date', '120px'], ['Counts for', '120px'], ['Amount', '110px', 'right'], ['Who pays', '130px'], ['Status', '110px'], ['', '', 'right']]}>
@@ -224,45 +224,37 @@ function PtetSetup({ entityId, year, form, onChange }: { entityId: string; year:
 
 // ---------- PTET on an owner's NYS plan ----------
 // The 3 cases (planner summary): continuing, stopping, starting. The prior-year minimum never changes with the checkbox.
-function PtetBox({ rows, priorYear, planYear, expected, onExpected, priorTax, onUse120, onAddShare }: {
-  rows: OwnedPtet[]; priorYear: number; planYear: number; expected: boolean; onExpected?: (v: boolean) => void; priorTax: number
-  onUse120?: (share: number) => void; onAddShare?: (share: number) => void
+function PtetBox({ rows, priorYear, planYear, expected, onExpected, onAddShare }: {
+  rows: OwnedPtet[]; priorYear: number; planYear: number; expected: boolean; onExpected?: (v: boolean) => void; onAddShare?: (share: number) => void
 }) {
-  const last = rows.some((o) => ptetFor(o, priorYear)?.elected)
   // his share of this year's PTET: each entity's PTET plan (or payments entered) x his %
   const share = Math.round(rows.reduce((s, o) => s + (ptetThisYear(o, planYear) ?? 0) * o.pct / 100, 0))
-  const start = suggestTarget({ department: 'NY', schedule: 'ptet', priorTax, priorAgi: 0, marriedSeparate: false, withholding: 0, overpayment: 0,
-    currentEstimate: 0, ptetElectedLastYear: false, ptetStarting: true })
   return (
     <div className="overflow-hidden rounded-lg border border-blue-200">
-      <div className="flex h-11 items-center justify-between gap-4 bg-blue-50/60 px-4">
-        <div className="truncate text-sm font-semibold">PTET: he owns {rows.length} {rows.length === 1 ? 'entity' : 'entities'} with NY PTET</div>
+      <div className="flex h-11 items-center justify-between gap-3 bg-blue-50/60 px-4">
+        <div className="truncate text-sm font-semibold">PTET<Tip text="Business PTET doesn’t count as his estimates automatically. The minimum stays last year’s NY tax." /></div>
         {onExpected
-          ? <label className="flex shrink-0 items-center gap-2 text-xs text-zinc-600"><input type="checkbox" checked={!expected} onChange={(e) => onExpected(!e.target.checked)} />No PTET expected this year</label>
-          : <span className="shrink-0 text-xs text-zinc-500">{expected ? 'PTET expected this year' : 'No PTET expected this year'}</span>}
+          ? <label className="flex shrink-0 items-center gap-2 text-xs text-zinc-600"><input type="checkbox" checked={!expected} onChange={(e) => onExpected(!e.target.checked)} />No PTET this year</label>
+          : <span className="shrink-0 text-xs text-zinc-500">{expected ? 'PTET this year' : 'No PTET this year'}</span>}
       </div>
       <div className="border-y border-blue-100 bg-white"><OwnedPtetTable rows={rows} priorYear={priorYear} planYear={planYear} /></div>
-      <div className="flex items-start gap-4 bg-blue-50/30 px-4 py-3 text-xs leading-relaxed text-zinc-600">
-        <div className="min-w-0 flex-1">
-          {last && expected && <><b>Continuing PTET.</b> The minimum stays last year’s NY tax (it already reflects last year’s PTET credits). His share of this year’s PTET is {money(share)}; business PTET payments don’t count as his estimates automatically. Count it only for the PTET credit he’ll actually be allocated.</>}
-          {last && !expected && <><b>Stopping PTET.</b> The minimum stays the same: last year’s PTET credit is not added back.</>}
-          {!last && expected && <><b>Starting PTET.</b> Suggested {money(start.amount)} ({start.explain}){share > 0 ? <>: his PTET share {money(share)}, personal estimates {money(Math.max(0, start.amount - share))}.</> : '.'} <span className="text-amber-700">{start.warning}</span></>}
-          {!last && !expected && <>No PTET last year ({priorYear}) and none expected this year.</>}
+      {expected && onAddShare && share > 0 && (
+        <div className="flex h-12 items-center justify-between gap-3 px-4 text-sm">
+          <span className="text-zinc-600">His share {planYear}: <b className="tabular-nums">{money(share)}</b></span>
+          <Button onClick={() => onAddShare(share)}>Add to prepayments</Button>
         </div>
-        {last && expected && onAddShare && share > 0 && <Button onClick={() => onAddShare(share)}>Count {money(share)} as prepayment</Button>}
-        {!last && expected && onUse120 && priorTax > 0 && <Button onClick={() => onUse120(share)}>Use 120%</Button>}
-      </div>
+      )}
     </div>
   )
 }
 
 // ---------- create ----------
-// one line of the plan: label | value (fixed width, right-aligned, so every number lines up) | note
-const Row = ({ label, children, sub, note, strong }: { label: string; children: ReactNode; sub?: ReactNode; note?: ReactNode; strong?: boolean }) => (
-  <div className={`grid min-h-14 grid-cols-[13rem_11rem_1fr] items-center gap-4 px-4 py-2 ${strong ? 'bg-zinc-50' : ''}`}>
-    <div className={`min-w-0 text-sm ${strong ? 'font-semibold text-zinc-900' : 'text-zinc-600'}`}>{label}{sub && <div className="truncate text-xs font-normal text-zinc-400">{sub}</div>}</div>
+// one line of the plan: label, value right next to it; any explanation is a tooltip on the (i)
+const Tip = ({ text }: { text?: string }) => text ? <span title={text} className="ml-1 inline-flex cursor-help align-middle text-zinc-400 hover:text-zinc-700"><Info className="h-3.5 w-3.5" /></span> : null
+const Row = ({ label, children, sub, tip, strong }: { label: ReactNode; children: ReactNode; sub?: ReactNode; tip?: string; strong?: boolean }) => (
+  <div className={`grid h-12 grid-cols-[minmax(0,1fr)_9.5rem] items-center gap-3 px-4 ${strong ? 'bg-zinc-50' : ''}`}>
+    <div className={`min-w-0 truncate text-sm ${strong ? 'font-semibold text-zinc-900' : 'text-zinc-600'}`}>{label}<Tip text={tip} />{sub && <span className="ml-2 text-xs text-zinc-400">{sub}</span>}</div>
     <div className="flex justify-end text-right text-sm tabular-nums">{children}</div>
-    <div className="min-w-0 text-xs text-zinc-500">{note}</div>
   </div>
 )
 // Per department: last year's tax (and which return), the safe-harbor % (110% only when last year's AGI is over the limit),
@@ -388,7 +380,6 @@ function PlanEditor({ entityId, onClose, onSaved }: { entityId: string; rate: nu
     if (!isPtet && !tax) return setErr('Enter last year’s tax.')
     if (belowMin) return setErr(`Adjust % can only raise the plan: it can’t go below 100% (${money(minimum)}).`)
     if (total <= 0) return setErr('Nothing left to pay after prepayments.')
-    if (!bank) return setErr('Choose the bank account (or add one).')
     if (!(num(payDay) >= 1 && num(payDay) <= 28)) return setErr('Pay day must be 1 to 28.')
     if (!schedule.length) return setErr('No payment dates: choose an earlier first month.')
     if (nysC && t2 == null) return setErr(`Enter the ${Number(year) - 2} NYS tax: it sets the March first installment.`)
@@ -404,11 +395,11 @@ function PlanEditor({ entityId, onClose, onSaved }: { entityId: string; rate: nu
       prior_year_from: isPtet ? (ptPriorOk ? Number(year) - 1 : Number(year)) : prior?.year ?? Number(year) - 1,
       ptet_expected: ownedHere.length ? ptetExpected : null,
       safe_harbor_min: minimum, adjust_pct: pct, prepayments: num(prepay), target_amount: total,
-      who_pays: 'richelle', bank_account_id: bank, show_savings: false, created_by: session?.user.id,
+      who_pays: bank ? 'richelle' : 'client', bank_account_id: bank || null, show_savings: false, created_by: session?.user.id,
     }).select('id').single()
     if (error?.message.includes('min_chk')) { setBusy(false); return setErr(`The plan can’t be below the minimum of ${money(minimum)}.`) }
     if (error) { setBusy(false); return setErr(error.message.includes('duplicate') ? `There is already a ${d.label} plan for ${year}.` : error.message) }
-    const { error: e2 } = await supabase.from('plan_payments').insert(schedule.map((p) => ({ ...p, plan_id: data.id, who_pays: 'richelle' })))
+    const { error: e2 } = await supabase.from('plan_payments').insert(schedule.map((p) => ({ ...p, plan_id: data.id, who_pays: bank ? 'richelle' : 'client' })))
     await supabase.from('activity_log').insert({ entity_id: entityId, actor: session?.user.id, action: 'payment_plan_created', details: { department: d.label, year: Number(year), total } })
     setBusy(false)
     if (e2) return setErr(e2.message)
@@ -417,110 +408,98 @@ function PlanEditor({ entityId, onClose, onSaved }: { entityId: string; rate: nu
 
   const box = 'h-9 w-full rounded-lg border border-zinc-300 bg-white px-3 text-right text-sm tabular-nums outline-none focus:border-zinc-900'
   const sel = `${inputCls} pr-8`
+  const check = (on: boolean, set: (v: boolean) => void, label: string, tip?: string) => (
+    <label className="flex h-11 items-center gap-2 px-4 text-sm text-zinc-600"><input type="checkbox" checked={on} onChange={(e) => set(e.target.checked)} />{label}<Tip text={tip} /></label>
+  )
 
   return (
-    <Modal wide title="New payment plan" onClose={onClose}>
-      <div className="space-y-5">
-        <div className="grid grid-cols-[minmax(0,1fr)_6rem_9rem_6rem] gap-3">
+    <Modal wide="md" title="New payment plan" onClose={onClose}>
+      <div className="space-y-4">
+        <div className="grid grid-cols-[minmax(0,1fr)_5.5rem] gap-3">
           <Field label="Department">
             <select className={sel} value={dept} onChange={(e) => { setDept(e.target.value); setAdjust(''); setPrepay(''); setEstimate('') }}>
               {depts.map((x) => <option key={x.value} value={x.value}>{x.label}</option>)}
             </select>
           </Field>
           <Field label="Year"><input className={inputCls} inputMode="numeric" value={year} onChange={(e) => setYear(e.target.value)} /></Field>
+        </div>
+        <div className={`grid gap-3 ${freq === 'monthly' ? 'grid-cols-[minmax(0,1fr)_5.5rem_minmax(0,1fr)]' : 'grid-cols-[minmax(0,1fr)_5.5rem]'}`}>
           <Field label="Payments">
             <select className={sel} value={freq} onChange={(e) => setFreq(e.target.value as Frequency)}>
               <option value="quarterly">Quarterly</option><option value="monthly">Monthly</option>
             </select>
           </Field>
           <Field label="Day"><input className={inputCls} inputMode="numeric" value={payDay} onChange={(e) => setPayDay(e.target.value)} placeholder="15" /></Field>
-        </div>
-        {freq === 'monthly' && (
-          <div className="grid grid-cols-[minmax(0,1fr)_15rem] items-end gap-3">
-            <p className="pb-2 text-xs text-zinc-500">Monthly payments on day {day}, each one counted toward the next due date; every due date gets its full quarter.</p>
-            <Field label="First payment">
+          {freq === 'monthly' && (
+            <Field label="Starting">
               <select className={sel} value={start} onChange={(e) => setStartMonth(e.target.value)}>
-                {months.map((m) => <option key={m} value={m}>{new Date(m + '-01T12:00:00Z').toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' })}</option>)}
+                {months.map((m) => <option key={m} value={m}>{new Date(m + '-01T12:00:00Z').toLocaleDateString('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' })}</option>)}
               </select>
             </Field>
-          </div>
-        )}
+          )}
+        </div>
 
         {isPtet && <PtetSetup entityId={entityId} year={Number(year) - 1} form={ptForm} onChange={setPtForm} />}
 
         <div className="divide-y divide-zinc-100 overflow-hidden rounded-lg border border-zinc-200">
           {isPtet && <>
-            <Row label="Last year’s PTET" sub={`${Number(year) - 1}, NYS website`}
-              note={ptForm !== null && !ptPriorOk ? (pf.elected ? 'Enter last year’s PTET above.' : `Not elected in ${Number(year) - 1}.`) : undefined}>
-              {ptForm === null ? <span className="text-zinc-400">Loading…</span> : ptPriorOk ? <span className="font-medium">{money(ptLiab)}</span> : <span className="text-zinc-400">—</span>}
+            <Row label="Last year’s PTET" sub={String(Number(year) - 1)}>
+              {ptForm === null ? <span className="text-zinc-400">…</span> : ptPriorOk ? <span className="font-medium">{money(ptLiab)}</span> : <span className="text-zinc-400">{pf.elected ? 'Enter above' : 'Not elected'}</span>}
             </Row>
             {!pf.elected && (
-              <Row label="This year’s expected PTET">
+              <Row label="Expected PTET" sub={year}>
                 <input className={box} inputMode="decimal" value={estimate} onChange={(e) => setEstimate(e.target.value)} placeholder="$0" />
               </Row>
             )}
-            <Row label="Safe harbor" note={pf.elected ? 'of last year’s PTET' : 'of this year’s expected PTET'}><span className="font-medium">{pf.elected ? '100%' : '90%'}</span></Row>
+            <Row label="Safe harbor" tip={pf.elected ? '100% of last year’s PTET' : 'Not elected last year: 90% of this year’s expected PTET'}><span className="font-medium">{pf.elected ? '100%' : '90%'}</span></Row>
           </>}
           {!isPtet && (
-            <Row label="Last year’s tax" sub={prior ? `${prior.year} return` : prior === null ? 'Not loaded: type it in' : undefined}>
-              {prior === undefined ? <span className="text-zinc-400">Loading…</span>
+            <Row label="Last year’s tax" sub={prior ? String(prior.year) : undefined} tip={prior === null ? 'Not loaded: type it in' : undefined}>
+              {prior === undefined ? <span className="text-zinc-400">…</span>
                 : prior ? <span className="font-medium">{money(prior.tax)}</span>
                 : <input className={box} inputMode="decimal" value={typedTax} onChange={(e) => setTypedTax(e.target.value)} placeholder="$0" />}
             </Row>
           )}
-          {d.agi && !prior && prior !== undefined && (
-            <Row label={`Last year’s ${d.data === 'NYS' ? 'NY ' : ''}AGI`}>
-              <input className={box} inputMode="decimal" value={typedAgi} onChange={(e) => setTypedAgi(e.target.value)} placeholder="$0" />
-            </Row>
-          )}
           {d.agi && (
-            <Row label="Safe harbor" sub={agi != null ? `${d.data === 'NYS' ? 'NY ' : ''}AGI ${money(agi)}` : undefined}
-              note={<label className="flex items-center gap-2"><input type="checkbox" checked={mfs} onChange={(e) => setMfs(e.target.checked)} />Married filing separately ({money(75_000)} limit)</label>}>
-              <span className="font-medium">{minPct}%</span>
+            <Row label={`${d.data === 'NYS' ? 'NY ' : ''}AGI`} sub={prior ? String(prior.year) : undefined}>
+              {prior ? <span>{agi != null ? money(agi) : '—'}</span> : <input className={box} inputMode="decimal" value={typedAgi} onChange={(e) => setTypedAgi(e.target.value)} placeholder="$0" />}
             </Row>
           )}
-          {!isPtet && !d.agi && <Row label="Safe harbor" note="of last year’s tax"><span className="font-medium">100%</span></Row>}
-          <Row label="Safe-harbor minimum"><span className="font-semibold">{money(minimum)}</span></Row>
-          <Row label="Adjust %" sub="Can only raise the plan" note={belowMin ? <span className="text-red-600">Can’t go below 100% ({money(minimum)}).</span> : undefined}>
-            <input className={box} inputMode="decimal" value={adjust} onChange={(e) => setAdjust(e.target.value)} placeholder="100%" />
+          {d.agi && check(mfs, setMfs, 'Married filing separately')}
+          {!isPtet && <Row label="Safe harbor" tip={d.agi ? `110% when AGI is over ${money(limit)}` : 'Last year’s tax'}><span className="font-medium">{minPct}%</span></Row>}
+          <Row label="Minimum"><span className="font-semibold">{money(minimum)}</span></Row>
+          <Row label="Adjust %" tip="Raises the plan; can’t go below 100%">
+            <input className={`${box} ${belowMin ? 'border-red-400' : ''}`} inputMode="decimal" value={adjust} onChange={(e) => setAdjust(e.target.value)} placeholder="100%" />
           </Row>
-          <Row label="Prepayments" sub="Withholding, overpayment, PTET">
+          <Row label="Prepayments" tip="Withholding, overpayment applied, PTET">
             <input className={box} inputMode="decimal" value={prepay} onChange={(e) => setPrepay(e.target.value)} placeholder="$0" />
           </Row>
-          <Row strong label="Total to pay" note={(pct > 100 || num(prepay) > 0) ? `${money(minimum)} × ${pct}%${num(prepay) > 0 ? ` − ${money(num(prepay))} prepayments` : ''}` : undefined}>
-            <span className="text-base font-semibold">{money(total)}</span>
-          </Row>
           {nysC && tax2 === null && (
-            <Row label={`${Number(year) - 2} NYS tax`} sub="Not loaded: type it in">
+            <Row label="NYS tax" sub={String(Number(year) - 2)} tip="Not loaded: type it in. It sets the March installment.">
               <input className={box} inputMode="decimal" value={typedTax2} onChange={(e) => setTypedTax2(e.target.value)} placeholder="$0" />
             </Row>
           )}
           {nysC && (
-            <Row label="March first installment" sub={`From the ${Number(year) - 2} NYS tax`}
-              note={t2 == null ? undefined : t2 > 100_000 ? `40% of ${money(t2)} (over $100,000)` : t2 > 1_000 ? `25% of ${money(t2)}` : `None: ${money(t2)} is $1,000 or less`}>
-              {tax2 === undefined ? <span className="text-zinc-400">Loading…</span> : t2 == null ? <span className="text-zinc-400">—</span> : <span className="font-medium">{money(mfi ?? 0)}</span>}
+            <Row label="March installment" tip={t2 == null ? 'From the NYS tax two years back' : t2 > 100_000 ? `40% of ${money(t2)} (${Number(year) - 2} NYS tax over $100,000)` : t2 > 1_000 ? `25% of ${money(t2)} (${Number(year) - 2} NYS tax)` : `None: ${Number(year) - 2} NYS tax is $1,000 or less`}>
+              {tax2 === undefined ? <span className="text-zinc-400">…</span> : t2 == null ? <span className="text-zinc-400">—</span> : <span className="font-medium">{money(mfi ?? 0)}</span>}
             </Row>
           )}
-          {njCbt && (
-            <Row label="Installments" note={<label className="flex items-center gap-2"><input type="checkbox" checked={njLarge} onChange={(e) => setNjLarge(e.target.checked)} />Gross receipts $50 million or more</label>}>
-              <span className="font-medium">{njLarge ? '25 / 50 / 0 / 25' : '4 equal'}</span>
-            </Row>
-          )}
+          {njCbt && check(njLarge, setNjLarge, 'Gross receipts $50M or more', 'Pays 25% / 50% / 0 / 25%')}
+          <Row strong label="Total to pay" tip={(pct > 100 || num(prepay) > 0) ? `${money(minimum)} × ${pct}%${num(prepay) > 0 ? ` − ${money(num(prepay))} prepayments` : ''}` : undefined}>
+            <span className="text-base font-semibold">{money(total)}</span>
+          </Row>
         </div>
 
         {ownedHere.length > 0 && (
           <PtetBox rows={ownedHere} priorYear={prior?.year ?? Number(year) - 1} planYear={Number(year)} expected={ptetExpected}
-            onExpected={setPtetExpected} priorTax={tax}
-            onUse120={(share) => { if (minimum > 0) { setAdjust(String(Math.max(100, Math.round((1.2 * tax / minimum) * 1000000) / 10000))); setPrepay(share > 0 ? String(share) : '') } }}
-            onAddShare={(share) => setPrepay(String(num(prepay) + share))} />
+            onExpected={setPtetExpected} onAddShare={(share) => setPrepay(String(num(prepay) + share))} />
         )}
 
         <div className="overflow-hidden rounded-lg border border-zinc-200">
-          <Table cols={[['#', '48px'], ['Payment date'], ['Counts for', '160px'], ['Amount', '160px', 'right']]}>
+          <Table cols={[['Date'], ['Counts for', '140px'], ['Amount', '130px', 'right']]}>
             {schedule.map((p) => (
               <Tr key={p.seq} className={p.due_date < today() ? 'text-zinc-400' : ''}>
-                <Td className="text-zinc-400">{p.seq}</Td>
-                <Td className="tabular-nums">{date(p.due_date)}{p.due_date < today() && <span className="ml-2 text-xs">past</span>}</Td>
+                <Td className="tabular-nums">{date(p.due_date)}</Td>
                 <Td className="tabular-nums text-zinc-500">{date(p.installment_deadline)}</Td>
                 <Td right className="font-medium tabular-nums">{money(p.amount)}</Td>
               </Tr>
@@ -531,7 +510,7 @@ function PlanEditor({ entityId, onClose, onSaved }: { entityId: string; rate: nu
         <Field label="Paid from">
           <div className="flex gap-2">
             <select className={sel} value={bank} onChange={(e) => setBank(e.target.value)}>
-              <option value="">{banks.length ? 'Choose the bank account' : 'No bank saved'}</option>
+              <option value="">No bank: client pays</option>
               {banks.map((b) => <option key={b.id} value={b.id}>{b.account_type === 'savings' ? 'Savings' : 'Checking'} •••• {b.last4}</option>)}
             </select>
             <button onClick={() => setAddingBank(true)} title="Add bank account" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-zinc-300 hover:bg-zinc-50"><Plus className="h-4 w-4" /></button>

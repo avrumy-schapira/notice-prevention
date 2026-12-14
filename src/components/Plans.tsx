@@ -326,6 +326,8 @@ function PlanEditor({ entityId, onClose, onSaved }: { entityId: string; rate: nu
   const [njLarge, setNjLarge] = useState(false)
   const [adjust, setAdjust] = useState('')
   const [prepay, setPrepay] = useState('')
+  // the client's own total: replaces the calculated one, split the same way
+  const [custom, setCustom] = useState('')
   const [bank, setBank] = useState('')
   // last year's numbers: from the loaded return; typed in only when nothing is loaded for this department
   const [prior, setPrior] = useState<{ year: number; tax: number; agi: number | null } | null | undefined>(undefined)
@@ -413,7 +415,9 @@ function PlanEditor({ entityId, onClose, onSaved }: { entityId: string; rate: nu
   const belowMin = adj > 0 && adj < 100
   const pct = adj > 100 ? adj : 100
   const gross = Math.round(minimum * pct / 100)
-  const total = Math.max(0, gross - num(prepay))
+  const calc = Math.max(0, gross - num(prepay))
+  const total = custom.trim() ? Math.max(0, Math.round(num(custom))) : calc
+  const belowCalc = custom.trim() !== '' && total < calc
   const day = Math.min(28, Math.max(1, Math.round(num(payDay)) || 15))
   const months = Array.from({ length: 12 }, (_, k) => `${year}-${String(k + 1).padStart(2, '0')}`)
   const start = startMonth && startMonth.startsWith(year) ? startMonth : months[0]
@@ -433,7 +437,7 @@ function PlanEditor({ entityId, onClose, onSaved }: { entityId: string; rate: nu
     if (isPtet && !minimum) return setErr('Enter this year’s expected PTET.')
     if (!isPtet && !tax) return setErr('Enter last year’s tax.')
     if (belowMin) return setErr(`Adjust % can only raise the plan: it can’t go below 100% (${money(minimum)}).`)
-    if (total <= 0) return setErr('Nothing left to pay after prepayments.')
+    if (total <= 0) return setErr(custom.trim() ? 'Enter the custom amount.' : 'Nothing left to pay after prepayments.')
     if (!(num(payDay) >= 1 && num(payDay) <= 28)) return setErr('Pay day must be 1 to 28.')
     if (!schedule.length) return setErr('No payment dates: choose an earlier first month.')
     if (nysC && t2 == null) return setErr(`Enter the ${Number(year) - 2} NYS tax: it sets the March first installment.`)
@@ -444,7 +448,7 @@ function PlanEditor({ entityId, onClose, onSaved }: { entityId: string; rate: nu
     }
     const { data, error } = await supabase.from('payment_plans').insert({
       entity_id: entityId, tax_year: Number(year), department: dept, schedule: d.schedule, frequency: freq, pay_day: day,
-      basis: pct > 100 || added > 0 ? 'adjusted' : isPtet ? ptSug.basis : minPct === 110 ? 'prior_110' : 'prior_100',
+      basis: custom.trim() ? 'custom' : pct > 100 || added > 0 ? 'adjusted' : isPtet ? ptSug.basis : minPct === 110 ? 'prior_110' : 'prior_100',
       prior_year_tax: tax, prior_year_agi: isPtet ? null : agi, married_separate: mfs,
       prior_year_from: isPtet ? (ptPriorOk ? Number(year) - 1 : Number(year)) : prior?.year ?? Number(year) - 1,
       ptet_expected: ownedHere.length ? ptetExpected : null,
@@ -471,7 +475,7 @@ function PlanEditor({ entityId, onClose, onSaved }: { entityId: string; rate: nu
       <div className="space-y-4">
         <div className={`grid gap-3 ${freq === 'monthly' ? 'grid-cols-[minmax(0,1fr)_5rem_8rem_4.5rem_8rem]' : 'grid-cols-[minmax(0,1fr)_5rem_8rem_4.5rem]'}`}>
           <Field label="Department">
-            <select className={sel} value={dept} onChange={(e) => { setDept(e.target.value); setAdjust(''); setPrepay(''); setEstimate('') }}>
+            <select className={sel} value={dept} onChange={(e) => { setDept(e.target.value); setAdjust(''); setPrepay(''); setEstimate(''); setCustom('') }}>
               {depts.map((x) => <option key={x.value} value={x.value}>{x.label}</option>)}
             </select>
           </Field>
@@ -537,8 +541,12 @@ function PlanEditor({ entityId, onClose, onSaved }: { entityId: string; rate: nu
             </Row>
           )}
           {njCbt && check(njLarge, setNjLarge, 'Gross receipts $50M or more', 'Pays 25% / 50% / 0 / 25%')}
-          <Row strong label="Total to pay" tip={(pct > 100 || num(prepay) > 0 || added > 0) ? `${money(minimum)} × ${pct}%${num(prepay) > 0 ? ` − ${money(num(prepay))} prepayments` : ''}${added > 0 ? ` + ${money(added)} added to payments` : ''}` : undefined}>
-            <span className="text-base font-semibold">{money(total + added)}</span>
+          <Row label="Custom amount" tip="The client’s own total for the year. Replaces the calculated total and is split into the payments.">
+            <input className={`${box} ${belowCalc ? 'border-amber-400' : ''}`} inputMode="decimal" value={custom} onChange={(e) => { setCustom(e.target.value); setExtra({}) }} placeholder="Optional" />
+          </Row>
+          <Row strong label="Total to pay" sub={custom.trim() ? 'custom' : undefined}
+            tip={custom.trim() ? `Calculated: ${money(calc)}` : (pct > 100 || num(prepay) > 0 || added > 0) ? `${money(minimum)} × ${pct}%${num(prepay) > 0 ? ` − ${money(num(prepay))} prepayments` : ''}${added > 0 ? ` + ${money(added)} added to payments` : ''}` : undefined}>
+            <span className={`text-base font-semibold ${belowCalc ? 'text-amber-600' : ''}`} title={belowCalc ? `Below the calculated ${money(calc)}` : undefined}>{money(total + added)}</span>
           </Row>
         </div>
 

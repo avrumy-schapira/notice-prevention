@@ -471,7 +471,7 @@ function PlanEditor({ entityId, onClose, onSaved }: { entityId: string; rate: nu
   )
 
   return (
-    <Modal wide title="New payment plan" onClose={onClose}>
+    <Modal wide="lg" title="New payment plan" onClose={onClose}>
       <div className="space-y-4">
         <div className={`grid gap-3 ${freq === 'monthly' ? 'grid-cols-[minmax(0,1fr)_5rem_8rem_4.5rem_8rem]' : 'grid-cols-[minmax(0,1fr)_5rem_8rem_4.5rem]'}`}>
           <Field label="Department">
@@ -495,7 +495,7 @@ function PlanEditor({ entityId, onClose, onSaved }: { entityId: string; rate: nu
           )}
         </div>
 
-        <div className="grid grid-cols-2 items-start gap-4">
+        <div className="grid grid-cols-[minmax(0,5fr)_minmax(0,6fr)] items-start gap-5">
         <div className="space-y-4">
 
         <div className="divide-y divide-zinc-100 overflow-hidden rounded-lg border border-zinc-200">

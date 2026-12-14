@@ -244,24 +244,24 @@ function PtetSetup({ entityId, year, form, onChange }: { entityId: string; year:
 
 // ---------- PTET on an owner's NYS plan ----------
 // The 3 cases (planner summary): continuing, stopping, starting. The prior-year minimum never changes with the checkbox.
-function PtetBox({ rows, priorYear, planYear, expected, onExpected, onAddShare }: {
-  rows: OwnedPtet[]; priorYear: number; planYear: number; expected: boolean; onExpected?: (v: boolean) => void; onAddShare?: (share: number) => void
+function PtetBox({ rows, priorYear, planYear, expected, onExpected }: {
+  rows: OwnedPtet[]; priorYear: number; planYear: number; expected: boolean; onExpected?: (v: boolean) => void
 }) {
   // his share of this year's PTET: each entity's PTET plan (or payments entered) x his %
   const share = Math.round(rows.reduce((s, o) => s + (ptetThisYear(o, planYear) ?? 0) * o.pct / 100, 0))
   return (
     <div className="overflow-hidden rounded-lg border border-blue-200">
       <div className="flex h-11 items-center justify-between gap-3 bg-blue-50/60 px-4">
-        <div className="truncate text-sm font-semibold">PTET<Tip text="Business PTET doesn’t count as his estimates automatically. The minimum stays last year’s NY tax." /></div>
+        <div className="truncate text-sm font-semibold">PTET</div>
         {onExpected
           ? <label className="flex shrink-0 items-center gap-2 text-xs text-zinc-600"><input type="checkbox" checked={!expected} onChange={(e) => onExpected(!e.target.checked)} />No PTET this year</label>
           : <span className="shrink-0 text-xs text-zinc-500">{expected ? 'PTET this year' : 'No PTET this year'}</span>}
       </div>
       <div className="border-y border-blue-100 bg-white"><OwnedPtetTable rows={rows} priorYear={priorYear} planYear={planYear} /></div>
-      {expected && onAddShare && share > 0 && (
-        <div className="flex h-12 items-center justify-between gap-3 px-4 text-sm">
-          <span className="text-zinc-600">His share {planYear}: <b className="tabular-nums">{money(share)}</b></span>
-          <Button onClick={() => onAddShare(share)}>Add to prepayments</Button>
+      {expected && share > 0 && (
+        <div className="flex h-11 items-center justify-between gap-3 px-4 text-sm">
+          <span className="text-zinc-600">His PTET credit {planYear}<Tip text="A credit on his NY return (other refundable credits), not an estimated payment. Last year's credit is already in last year's NY tax." /></span>
+          <b className="tabular-nums">{money(share)}</b>
         </div>
       )}
     </div>
@@ -523,7 +523,7 @@ function PlanEditor({ entityId, onClose, onSaved }: { entityId: string; rate: nu
           <Row label="Adjust %" tip="Raises the plan; can’t go below 100%">
             <input className={`${box} ${belowMin ? 'border-red-400' : ''}`} inputMode="decimal" value={adjust} onChange={(e) => setAdjust(e.target.value)} placeholder="100%" />
           </Row>
-          <Row label="Prepayments" tip="Withholding, overpayment applied, PTET">
+          <Row label="Prepayments" tip="Withholding and overpayment applied (PTET is a credit, not a payment)">
             <input className={box} inputMode="decimal" value={prepay} onChange={(e) => setPrepay(e.target.value)} placeholder="$0" />
           </Row>
           {nysC && tax2 === null && (
@@ -556,7 +556,7 @@ function PlanEditor({ entityId, onClose, onSaved }: { entityId: string; rate: nu
         {isPtet && <PtetSetup entityId={entityId} year={Number(year) - 1} form={ptForm} onChange={setPtForm} />}
         {ownedHere.length > 0 && (
           <PtetBox rows={ownedHere} priorYear={prior?.year ?? Number(year) - 1} planYear={Number(year)} expected={ptetExpected}
-            onExpected={setPtetExpected} onAddShare={(share) => setPrepay(String(num(prepay) + share))} />
+            onExpected={setPtetExpected} />
         )}
 
         <div className="overflow-hidden rounded-lg border border-zinc-200">

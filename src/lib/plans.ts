@@ -161,6 +161,27 @@ export function buildSchedule(opts: { schedule: Schedule; year: number; frequenc
     }
   }
 
+  // Monthly: one equal amount every month, the smallest that still has each due date's share paid by that date
+  // (the payments stop once the total is reached, so the last one or two may be smaller or not needed)
+  if (opts.frequency === 'monthly' && dates.length) {
+    let cum = 0, x = 0
+    for (let k = 0; k < 4; k++) {
+      cum += opts.target * shares[k]
+      const n = dates.filter((d) => d.deadline <= k).length
+      if (n) x = Math.max(x, cum / n)
+    }
+    x = Math.ceil(x)
+    const out: PlannedPayment[] = []
+    let left = Math.round(opts.target)
+    for (const d of dates) {
+      if (left <= 0) break
+      const amt = Math.min(x, left)
+      out.push({ seq: out.length + 1, due_date: d.date, installment_deadline: dl[d.deadline], amount: amt })
+      left -= amt
+    }
+    return out
+  }
+
   // Each deadline needs its share by its date; a deadline with no payments rolls into the next one
   const out: PlannedPayment[] = []
   let carry = 0

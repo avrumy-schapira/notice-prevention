@@ -141,10 +141,10 @@ export function YearPage() {
                     </div>
                     {!lines.length ? <div className="px-5 py-4 text-sm text-zinc-400">No payments</div> : (
                       <table className="w-full table-fixed text-sm">
-                        <colgroup><col style={{ width: '140px' }} /><col /><col style={{ width: '130px' }} /><col style={{ width: '170px' }} /><col style={{ width: '200px' }} /></colgroup>
+                        <colgroup><col style={{ width: '150px' }} /><col style={{ width: '260px' }} /><col style={{ width: '140px' }} /><col style={{ width: '220px' }} /><col /></colgroup>
                         <thead><tr className="h-9 bg-zinc-50/70 text-xs text-zinc-500">
                           <th className="px-5 text-left font-medium">Date</th><th className="px-4 text-left font-medium">Payment</th><th className="px-4 text-right font-medium">Amount</th>
-                          <th className="px-4 text-left font-medium">How</th><th className="px-4 text-left font-medium">Status</th>
+                          <th className="px-4 pl-10 text-left font-medium">How</th><th className="px-4 text-left font-medium">Status</th>
                         </tr></thead>
                         <tbody className="divide-y divide-zinc-100">
                           {lines.map((l) => (
@@ -152,7 +152,7 @@ export function YearPage() {
                               <td className="whitespace-nowrap px-5 tabular-nums">{l.when ? date(l.when) : <span className="text-zinc-300">—</span>}</td>
                               <td className="truncate px-4">{l.what}{l.detail && <span className="text-zinc-400"> · {l.detail}</span>}</td>
                               <td className={`px-4 text-right tabular-nums ${l.refund ? 'text-emerald-700' : 'font-medium'}`}>{l.refund ? '−' : ''}{money(l.amount)}</td>
-                              <td className="truncate px-4 text-zinc-600">{l.how}</td>
+                              <td className="truncate px-4 pl-10 text-zinc-600">{l.how}</td>
                               <td className="px-4"><span className="inline-flex items-center gap-2">{l.status}{l.confirm && <button onClick={() => confirmPay(l.confirm!)} className="text-xs font-medium text-zinc-500 underline-offset-2 hover:text-zinc-900 hover:underline">Confirm</button>}</span></td>
                             </tr>
                           ))}

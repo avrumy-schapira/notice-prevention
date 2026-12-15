@@ -181,16 +181,22 @@ function PlanModal({ plan, rate, onClose, onChanged, siblings }: { plan: Plan; r
           <Button variant="primary" onClick={raise}>Update plan</Button>
         </div>
       )}
-      <div className="mb-5 grid grid-cols-4 gap-4 rounded-lg border border-zinc-200 bg-zinc-50 p-4">
-        <div><div className="text-xs text-zinc-500">Total</div><div className="font-semibold tabular-nums">{money(plan.target_amount)}</div>
-          {plan.safe_harbor_min != null && <div className="text-xs text-zinc-500">Minimum {money(plan.safe_harbor_min)}{plan.prior_year_from ? ` (${plan.prior_year_from} return)` : ''}{Number(plan.prepayments ?? 0) > 0 ? ` · ${money(Number(plan.prepayments))} prepaid` : ''}</div>}</div>
-        <div><div className="text-xs text-zinc-500">Schedule</div><div className="first-letter:uppercase">{plan.frequency === 'custom' ? 'Custom dates' : `${plan.frequency}, day ${plan.pay_day}`}</div></div>
-        <div><div className="text-xs text-zinc-500">Paid from</div><div>{plan.bank_accounts ? `•••• ${plan.bank_accounts.last4}` : '—'}</div></div>
-        <div>
-          <div className="text-xs text-zinc-500">Penalty savings</div>
-          <div className="flex items-center gap-2"><span className="font-semibold tabular-nums text-emerald-700">{money(savings)}</span>
-            <button onClick={toggleSavings} className="text-xs text-zinc-500 underline">{plan.show_savings ? 'Shown to client' : 'Hidden from client'}</button></div>
-        </div>
+      <div className="mb-5 grid grid-cols-4 divide-x divide-zinc-200 rounded-lg border border-zinc-200 bg-zinc-50">
+        {([
+          ['Total', <span className="tabular-nums">{money(plan.target_amount)}</span>,
+            plan.safe_harbor_min != null ? `Minimum ${money(plan.safe_harbor_min)}` : null],
+          ['Schedule', plan.frequency === 'custom' ? 'Custom dates' : plan.frequency === 'monthly' ? 'Monthly' : 'Quarterly',
+            plan.frequency === 'custom' ? `${pays.length} payments` : `On day ${plan.pay_day}`],
+          ['Paid from', plan.bank_accounts ? `•••• ${plan.bank_accounts.last4}` : 'Client pays', plan.bank_accounts ? 'Direct debit' : null],
+          ['Penalty savings', <span className="tabular-nums text-emerald-700">{money(savings)}</span>,
+            <label className="flex cursor-pointer items-center gap-1.5"><input type="checkbox" checked={plan.show_savings} onChange={toggleSavings} />Show to client</label>],
+        ] as [string, ReactNode, ReactNode][]).map(([label, value, sub]) => (
+          <div key={label} className="px-4 py-3">
+            <div className="text-xs text-zinc-500">{label}</div>
+            <div className="mt-0.5 text-lg font-semibold leading-7">{value}</div>
+            <div className="h-5 text-xs leading-5 text-zinc-500">{sub}</div>
+          </div>
+        ))}
       </div>
       {plan.schedule === 'ptet' && (
         <div className="mb-5">

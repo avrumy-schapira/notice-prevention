@@ -12,7 +12,7 @@ import { PlansList } from '../components/Plans'
 import { HOW, ORDER, paidTo } from '../components/YearPayments'
 
 type Info = { name: string; client_id: string | null; client_groups: { id: string; name: string } | null; filings: { id: string; tax_year: number; stage: 'extension' | 'return'; status: FilingStatus }[] }
-type Line = { key: string; to: string; when: string | null; what: string; detail?: string; amount: number; how: string; status: ReactNode; counts: boolean; refund?: boolean }
+type Line = { key: string; to: string; when: string | null; what: string; detail?: string; amount: number; how: string; status: ReactNode; confirm?: { kind: 'plan' | 'one_time' | 'line'; id: string }; counts: boolean; refund?: boolean }
 
 const TAX_DEPT: Record<string, string> = { IRS: 'Federal', NYS: 'New York State', NYC: 'New York City', NJ: 'New Jersey' }
 const today = () => new Date().toISOString().slice(0, 10)
@@ -36,7 +36,7 @@ export function YearPage() {
       supabase.from('prior_year_amounts').select('department, tax_type, amount').eq('entity_id', id!).eq('tax_year', y).in('tax_type', ['Total tax', 'UBT tax']),
       supabase.from('plan_payments').select('id, seq, due_date, amount, status, who_pays, confirmation_received, payment_plans!inner(entity_id, tax_year, department, bank_accounts(last4), plan_payments(id))')
         .eq('payment_plans.entity_id', id!).eq('payment_plans.tax_year', y),
-      supabase.from('recorded_payments').select('id, department, paid_on, amount, method, note').eq('entity_id', id!).eq('tax_year', y),
+      supabase.from('recorded_payments').select('id, department, paid_on, amount, method, note, confirmed_at').eq('entity_id', id!).eq('tax_year', y),
       supabase.from('payment_lines').select('id, department, tax_type, direction, amount, method, payment_date, bank_last4, response, payment_status, client_paid_response, filings!inner(entity_id, tax_year, stage)')
         .eq('filings.entity_id', id!).eq('filings.tax_year', y),
       supabase.from('prior_year_amounts').select('department, amount').eq('entity_id', id!).eq('tax_year', y).eq('tax_type', 'Extension payment'),
@@ -55,12 +55,13 @@ export function YearPage() {
       lines.push({
         key: p.id, to: paidTo(p.payment_plans.department), when: p.due_date, what: 'Plan payment', detail: `${p.seq} of ${p.payment_plans.plan_payments.length}`,
         amount: Number(p.amount), how: p.who_pays === 'client' ? 'Client pays' : `Direct debit${p.payment_plans.bank_accounts ? ` ·${p.payment_plans.bank_accounts.last4}` : ''}`,
-        status: p.status === 'made' ? <Paid ok={p.who_pays !== 'client' || p.confirmation_received} /> : p.status === 'skipped' ? <Badge>Skipped</Badge> : late ? <Badge tone="red">Missed</Badge> : <Badge tone="blue">Scheduled</Badge>,
+        status: p.status === 'made' ? <Paid ok={p.confirmation_received} /> : p.status === 'skipped' ? <Badge>Skipped</Badge> : late ? <Badge tone="red">Missed</Badge> : <Badge tone="blue">Scheduled</Badge>,
+        confirm: p.status === 'made' && !p.confirmation_received ? { kind: 'plan', id: p.id } : undefined,
         counts: p.status === 'made',
       })
     }
-    for (const r of (rp.data ?? []) as { id: string; department: string; paid_on: string; amount: number; method: string; note: string | null }[]) {
-      lines.push({ key: r.id, to: paidTo(r.department), when: r.paid_on, what: 'One-time', detail: r.note ?? undefined, amount: Number(r.amount), how: HOW[r.method] ?? r.method, status: <Paid ok />, counts: true })
+    for (const r of (rp.data ?? []) as { id: string; department: string; paid_on: string; amount: number; method: string; note: string | null; confirmed_at: string | null }[]) {
+      lines.push({ key: r.id, to: paidTo(r.department), when: r.paid_on, what: 'One-time', detail: r.note ?? undefined, amount: Number(r.amount), how: HOW[r.method] ?? r.method, status: <Paid ok={!!r.confirmed_at} />, confirm: r.confirmed_at ? undefined : { kind: 'one_time', id: r.id }, counts: true })
     }
     type PL = { id: string; department: string; tax_type: string; direction: string; amount: number; method: string; payment_date: string | null; bank_last4: string | null; response: string | null; payment_status: string; client_paid_response: string | null; filings: { stage: string } }
     const plines = (pl.data ?? []) as unknown as PL[]
@@ -70,19 +71,27 @@ export function YearPage() {
         key: l.id, to: paidTo(l.department), when: l.payment_date, what: refund ? 'Refund' : l.filings.stage === 'extension' ? 'Extension' : 'With return', detail: /extension payment|balance due/i.test(l.tax_type) ? undefined : l.tax_type,
         amount: Number(l.amount), how: refund ? '—' : `${method(l.method)}${l.bank_last4 ? ` ·${l.bank_last4}` : ''}`,
         status: refund ? <span className="text-zinc-300">—</span> : lineStatus(l),
+        confirm: !refund && lineNeedsConfirm(l) ? { kind: 'line', id: l.id } : undefined,
         counts: !refund, refund,
       })
     }
     // the extension payment from loaded data, when no extension was pulled on the site
     if (!plines.some((l) => l.filings.stage === 'extension')) {
       for (const a of (ex.data ?? []) as { department: string; amount: number }[]) {
-        if (Number(a.amount) > 0) lines.push({ key: `ex-${a.department}`, to: paidTo(a.department), when: null, what: 'Extension', detail: 'From loaded data', amount: Number(a.amount), how: '—', status: <span className="text-zinc-300">—</span>, counts: true })
+        if (Number(a.amount) > 0) lines.push({ key: `ex-${a.department}`, to: paidTo(a.department), when: null, what: 'Extension', detail: 'From loaded data', amount: Number(a.amount), how: '—', status: <Paid />, counts: true })
       }
     }
     lines.sort((a, b) => (a.when ?? '').localeCompare(b.when ?? ''))
     setData({ tax, lines })
   }, [id, y])
   useEffect(() => { load() }, [load, key])
+
+  const confirmPay = async (c: { kind: string; id: string }) => {
+    if (!confirm('Confirm this payment went through? (You saw it on the online transcript, or the client sees the transfer.)')) return
+    const { error } = await supabase.rpc('confirm_payment', { p_kind: c.kind, p_id: c.id })
+    if (error) return alert(error.message)
+    setKey((k) => k + 1)
+  }
 
   if (!info || !data) return <Card><Loading /></Card>
   const depts = [...new Set([...Object.keys(data.tax), ...data.lines.map((l) => l.to)])].sort((a, b) => idx(a) - idx(b))
@@ -144,7 +153,7 @@ export function YearPage() {
                               <td className="truncate px-4">{l.what}{l.detail && <span className="text-zinc-400"> · {l.detail}</span>}</td>
                               <td className={`px-4 text-right tabular-nums ${l.refund ? 'text-emerald-700' : 'font-medium'}`}>{l.refund ? '−' : ''}{money(l.amount)}</td>
                               <td className="truncate px-4 text-zinc-600">{l.how}</td>
-                              <td className="px-4">{l.status}</td>
+                              <td className="px-4"><span className="inline-flex items-center gap-2">{l.status}{l.confirm && <button onClick={() => confirmPay(l.confirm!)} className="text-xs font-medium text-zinc-500 underline-offset-2 hover:text-zinc-900 hover:underline">Confirm</button>}</span></td>
                             </tr>
                           ))}
                         </tbody>
@@ -188,21 +197,24 @@ function Diff({ tax, paid, big }: { tax?: number; paid: number; big?: boolean })
   return <span className={`${cls} font-semibold text-emerald-700`}>Covered</span>
 }
 
-// Paid, with a check once the payment is confirmed: always when we pay, when the client pays only once he confirmed it
-function Paid({ ok, label = 'Paid' }: { ok?: boolean; label?: string }) {
+// Paid, with a check once confirmed (seen on the online transcript, or the client sees the transfer)
+const Paid = ({ ok }: { ok?: boolean }) => <Checked ok={ok} title="Confirmed"><Badge tone="green">Paid</Badge></Checked>
+function Checked({ ok, title, children }: { ok?: boolean; title: string; children: ReactNode }) {
   return (
     <span className="inline-flex items-center gap-1.5">
-      <Badge tone="green">{label}</Badge>
-      {ok && <span title="Confirmed"><Check className="h-4 w-4 text-emerald-600" strokeWidth={2.5} /></span>}
+      {children}
+      {ok && <span title={title}><Check className="h-4 w-4 text-emerald-600" strokeWidth={2.5} /></span>}
     </span>
   )
 }
 
-// extension / return payment: before it's paid, the client's answer on the payments; after, paid with the check
-const WE_PAY = ['efw', 'eft']
-function lineStatus(l: { method: string; response: string | null; payment_status: string; client_paid_response: string | null }) {
-  const paid = l.payment_status !== 'pending' || l.client_paid_response === 'paid'
-  if (paid) return <Paid label={l.payment_status === 'verified' ? 'Verified' : 'Paid'} ok={WE_PAY.includes(l.method) || l.payment_status === 'verified' || l.client_paid_response === 'paid'} />
-  if (l.client_paid_response === 'not_paid') return <Badge tone="red">Not paid</Badge>
-  return l.response === 'confirmed' ? <Badge tone="blue">Client confirmed</Badge> : l.response === 'modified' ? <Badge tone="amber">Client changed</Badge> : <Badge>Waiting for client</Badge>
+// extension / return payment: Scheduled until its date (check = the client approved it), then Paid (check = confirmed)
+type LS = { method: string; payment_date: string | null; response: string | null; payment_status: string; client_paid_response: string | null }
+const lineConfirmed = (l: LS) => l.payment_status === 'verified' || l.client_paid_response === 'paid'
+const linePaid = (l: LS) => lineConfirmed(l) || l.payment_status === 'manual_paid' || (!!l.payment_date && l.payment_date <= today() && l.client_paid_response !== 'not_paid')
+const lineNeedsConfirm = (l: LS) => linePaid(l) && !lineConfirmed(l)
+function lineStatus(l: LS) {
+  if (linePaid(l)) return <Paid ok={lineConfirmed(l)} />
+  if (l.client_paid_response === 'not_paid') return <Badge tone="red">Missed</Badge>
+  return <Checked ok={l.response === 'confirmed' || l.response === 'modified'} title="The client approved it"><Badge tone="blue">Scheduled</Badge></Checked>
 }

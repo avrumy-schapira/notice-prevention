@@ -28,7 +28,7 @@ const today = () => new Date().toLocaleDateString('en-CA')
 export const shGap = (p: Plan) => p.sh_new_min == null ? 0 : Math.max(0, Math.round(Number(p.sh_new_min) - (Number(p.target_amount) + Number(p.prepayments ?? 0))))
 
 export function paymentState(p: PlanPayment) {
-  if (p.status === 'made') return <Badge tone="green">Made</Badge>
+  if (p.status === 'made') return <span className="inline-flex items-center gap-1.5"><Badge tone="green">Paid</Badge>{p.confirmation_received && <span title="Confirmed"><Check className="h-4 w-4 text-emerald-600" strokeWidth={2.5} /></span>}</span>
   if (p.status === 'missed') return <Badge tone="red">Missed</Badge>
   if (p.status === 'skipped') return <Badge>Skipped</Badge>
   if (p.due_date < today()) return <Badge tone="red">Overdue</Badge>
@@ -42,7 +42,7 @@ export async function markPayment(p: PlanPayment, status: 'made' | 'missed' | 's
   }
   const { error } = await supabase.from('plan_payments').update({
     status, completed_at: status === 'scheduled' ? null : new Date().toISOString(), completed_by: status === 'scheduled' ? null : userId,
-    confirmation_received: status === 'made' && p.who_pays === 'client' ? true : p.confirmation_received,
+    confirmation_received: status === 'made' && p.who_pays === 'client' ? true : status === 'scheduled' ? false : p.confirmation_received,
   }).eq('id', p.id)
   if (error) { alert(error.message); return false }
   return true
@@ -237,7 +237,7 @@ function PlanModal({ plan, rate, onClose, onChanged, siblings }: { plan: Plan; r
                     <span className="inline-flex gap-1.5">
                       {p.due_date <= today() && <Button onClick={() => act(p, 'missed')}><X />Missed</Button>}
                       <Button onClick={() => { setMoveIt(true); setSkipping(p) }}>Skip</Button>
-                      <Button onClick={() => act(p, 'made')}><Check />Made</Button>
+                      <Button onClick={() => act(p, 'made')}><Check />Paid</Button>
                     </span>
                   ) : p.status === 'skipped' ? <Button variant="ghost" onClick={() => unskip(p)}>Undo</Button>
                     : <Button variant="ghost" onClick={() => act(p, 'scheduled')}>Undo</Button>}

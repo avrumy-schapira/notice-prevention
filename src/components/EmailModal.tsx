@@ -111,7 +111,7 @@ export function EmailModal({ filingId, entityId, stage, signing = stage === 'ret
   }
 
   // a return's review email waits for its DocuSign to be prepared
-  const notPrepared = !update && signing && !signReady
+  const notPrepared = signing && !signReady
   const blocked = openFlags > 0 || notPrepared
   const edited = tpl && orig && (tpl.subject !== orig.subject || tpl.body !== orig.body)
   const more = suggest.filter((s) => !to.includes(s.email))

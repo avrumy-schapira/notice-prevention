@@ -293,6 +293,16 @@ export function ClientPage() {
     const l = r.l; const refund = l.direction === 'refund'; const p = pickOf(r); const a = ans[r.ids[0]] ?? blank()
     const fixed = fixedBank(l)
     const saved = fixed ? [] : (d.banks ?? []).filter((b) => b.last4 !== bankOf(l))
+    // a new account typed for another payment on this page: offered here too, no need to type it again
+    const typed = fixed ? [] : rows.filter((o) => o.key !== r.key && pickOf(o) === 'new' && !problem(ans[o.ids[0]]))
+      .map((o) => ans[o.ids[0]]!).filter((x, i, all) => all.findIndex((y) => y.routing === x.routing && y.account === x.account) === i)
+      .filter((x) => !saved.some((b) => b.last4 === x.account.slice(-4)) && x.account.slice(-4) !== bankOf(l))
+    const useTyped = (x: Answer) => {
+      const a2: Answer = { ...blank(), action: 'modify', method: 'efw', routing: x.routing, routing2: x.routing, account: x.account, account2: x.account, account_type: x.account_type }
+      const next = { ...ans }
+      for (const o of lines) if (r.ids.includes(o.id) || (group(o) === group(r.l) && banked(o))) next[o.id] = { ...a2 }
+      setAns(next); setOtherAcct(null); setEditing(null)
+    }
     const opt = (value: Pick, label: string, close = true) => (
       <button key={value} type="button" onClick={() => { choose(r, value); setOtherAcct(null); if (close) setEditing(null) }}
         className={`inline-flex h-10 items-center gap-2.5 rounded-lg border px-4 text-[15px] ${p === value ? 'border-zinc-900 bg-white font-medium' : 'border-zinc-200 bg-white hover:border-zinc-400'}`}>
@@ -312,23 +322,26 @@ export function ClientPage() {
     return (
       <div className="space-y-3 rounded-xl bg-zinc-50 p-3">
         <div className="flex flex-wrap gap-2">
-          {!fixed && pill(on, refund ? 'Refund to a different account' : 'Use a different account', () => { setOtherAcct(r.key); if (!saved.length) choose(r, 'new') })}
+          {!fixed && pill(on, refund ? 'Refund to a different account' : 'Use a different account', () => { setOtherAcct(r.key); if (!saved.length && !typed.length) choose(r, 'new') })}
           {!refund && opt('credit_card', 'Credit card')}
           {!refund && opt('check', 'Check')}
         </div>
         {on && (
           <div className={`grid gap-2 ${p === 'new' ? 'max-w-2xl sm:grid-cols-2' : 'max-w-sm'}`}>
-            {saved.length > 0 && (
+            {(saved.length > 0 || typed.length > 0) && (
               <select className={small} value={p.startsWith('bank:') ? p.slice(5) : p === 'new' ? 'new' : ''}
-                onChange={(e) => { const v = e.target.value; if (v === 'new') choose(r, 'new'); else if (v) { choose(r, `bank:${v}`); setOtherAcct(null); setEditing(null) } }}>
+                onChange={(e) => { const v = e.target.value
+                  if (v.startsWith('typed:')) { const x = typed[Number(v.slice(6))]; if (x) useTyped(x) }
+                  else if (v === 'new') choose(r, 'new'); else if (v) { choose(r, `bank:${v}`); setOtherAcct(null); setEditing(null) } }}>
                 <option value="" disabled>Choose an account</option>
                 {saved.map((b) => <option key={b.id} value={b.id}>Account ••{b.last4}{b.type === 'savings' ? ' (savings)' : ''}</option>)}
+                {typed.map((x, i) => <option key={'t' + i} value={`typed:${i}`}>Account ••{x.account.slice(-4)}{x.account_type === 'savings' ? ' (savings)' : ''} (entered above)</option>)}
                 <option value="new">+ Add a new account</option>
               </select>
             )}
             {p === 'new' && (
               <>
-                {saved.length > 0 && <div className="hidden sm:block" />}
+                {(saved.length > 0 || typed.length > 0) && <div className="hidden sm:block" />}
                 <input className={small} placeholder="Routing number" inputMode="numeric" autoComplete="off" maxLength={9} value={a.routing} onChange={(e) => typeIn(r, { routing: e.target.value.replace(/\D/g, ''), routing2: e.target.value.replace(/\D/g, '') })} />
                 <div className="flex gap-2">
                   {(['checking', 'savings'] as const).map((t) => (

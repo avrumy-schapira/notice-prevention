@@ -299,12 +299,12 @@ export function FilingPanel({ filingId }: { filingId: string }) {
         <Modal title="Enter in UltraTax" onClose={() => setEntry(null)}>
           <div className="mb-4 space-y-4">
             <div>
-              <div className="mb-1.5 text-sm font-medium text-zinc-700">New bank</div>
+              <div className="mb-1.5 text-sm font-medium text-zinc-700">Bank for each department</div>
               {Object.keys(entry.banks).length ? (
                 <ul className="divide-y divide-zinc-100 rounded-lg border border-zinc-200 text-sm">
                   {Object.entries(entry.banks).map(([d, v]) => <li key={d} className="flex justify-between px-3 py-2"><span>{DEPT_NAME[d] ?? d}</span><span className="text-zinc-600">{v}</span></li>)}
                 </ul>
-              ) : <p className="text-sm text-zinc-500">None. The client didn’t give a new bank, so the bank in UltraTax stays as it is.</p>}
+              ) : <p className="text-sm text-zinc-500">None yet. The client hasn’t confirmed or changed a bank, so the bank in UltraTax stays as it is.</p>}
             </div>
             {ch.length > 0 && (
               <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">

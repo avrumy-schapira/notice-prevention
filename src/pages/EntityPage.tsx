@@ -2,14 +2,14 @@ import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { CalendarRange, ChevronRight, Landmark, Wallet } from 'lucide-react'
 import { supabase } from '../lib/supabase'
-import { person } from '../lib/format'
+import { money, person } from '../lib/format'
 import type { FilingStatus } from '../lib/types'
-import { Card, Empty, Loading, PageHeader, SectionTitle, StatusBadge } from '../components/ui'
+import { Card, Loading, PageHeader, SectionTitle, StatusBadge } from '../components/ui'
 import { Tabs, useTab } from '../components/Tabs'
 import { PlansList } from '../components/Plans'
 import { EntityBankInfo } from '../components/BankInfo'
 import { ReturnPayments } from '../components/ReturnPayments'
-import { YearPayments } from '../components/YearPayments'
+import { YearPayments, loadYearSums, sumAll, type Sums } from '../components/YearPayments'
 
 type E = {
   id: string; name: string; client_id: string | null; return_type: string | null; assigned_preparer: string | null
@@ -24,14 +24,33 @@ export function EntityPage() {
   const [e, setE] = useState<E | null>(null)
   const [tab, setTab] = useTab(TABS)
   const [paidKey, setPaidKey] = useState(0)
+  const [paid, setPaid] = useState<Record<number, Sums> | null>(null)
+  const [tax, setTax] = useState<Record<number, number>>({})
 
   useEffect(() => {
     supabase.from('entities').select('id, name, client_id, return_type, assigned_preparer, karbon_status, email, phone, client_groups(id, name), filings(id, tax_year, stage, status)')
       .eq('id', id!).single().then(({ data }) => setE(data as unknown as E))
   }, [id])
+  useEffect(() => { loadYearSums(id!).then((r) => setPaid(r.byYear)) }, [id, paidKey])
+  // the year's tax: each department's total tax (UBT tax when there's no total)
+  useEffect(() => {
+    supabase.from('prior_year_amounts').select('tax_year, department, tax_type, amount').eq('entity_id', id!).in('tax_type', ['Total tax', 'UBT tax'])
+      .then(({ data }) => {
+        const pick: Record<string, number> = {}
+        for (const r of (data ?? []) as { tax_year: number; department: string; tax_type: string; amount: number }[]) {
+          const k = `${r.tax_year}|${r.department}`
+          if (r.tax_type === 'Total tax' || !(k in pick)) pick[k] = Number(r.amount)
+        }
+        const t: Record<number, number> = {}
+        for (const [k, v] of Object.entries(pick)) t[Number(k.split('|')[0])] = (t[Number(k.split('|')[0])] ?? 0) + v
+        setTax(t)
+      })
+  }, [id])
 
   if (!e) return <Card><Loading /></Card>
-  const years = [...new Set(e.filings.map((f) => f.tax_year))].sort((a, b) => b - a)
+  // 2026 through next year, plus any older year that has a filing
+  const next = new Date().getFullYear() + 1
+  const years = [...new Set([...Array.from({ length: next - 2025 }, (_, i) => 2026 + i), ...e.filings.map((f) => f.tax_year)])].sort((a, b) => b - a)
   const group = e.client_groups
 
   return (
@@ -47,24 +66,28 @@ export function EntityPage() {
 
       {tab === 'years' && (
         <Card>
-          {!years.length ? <Empty title="No tax years yet">A year shows here once its extension or return comes into Work from Karbon.</Empty> : (
-            <ul className="divide-y divide-zinc-100">
-              {years.map((y) => {
-                const ext = e.filings.find((f) => f.tax_year === y && f.stage === 'extension')
-                const ret = e.filings.find((f) => f.tax_year === y && f.stage === 'return')
-                return (
-                  <li key={y}>
-                    <Link to={`/entity/${e.id}/${y}`} className="group grid h-14 grid-cols-[120px_1fr_1fr_24px] items-center gap-4 px-5 hover:bg-zinc-50">
-                      <span className="text-base font-semibold tabular-nums">{y}</span>
-                      <span className="flex items-center gap-3 text-sm"><span className="w-20 text-zinc-500">Extension</span>{ext ? <StatusBadge status={ext.status} /> : <span className="text-zinc-300">—</span>}</span>
-                      <span className="flex items-center gap-3 text-sm"><span className="w-20 text-zinc-500">Return</span>{ret ? <StatusBadge status={ret.status} /> : <span className="text-zinc-300">—</span>}</span>
-                      <ChevronRight className="h-4 w-4 text-zinc-300 group-hover:text-zinc-600" />
-                    </Link>
-                  </li>
-                )
-              })}
-            </ul>
-          )}
+          <div className="grid h-10 grid-cols-[100px_1fr_1fr_1fr_1fr_24px] items-center gap-4 border-b border-zinc-100 px-5 text-xs text-zinc-500">
+            <span>Year</span><span className="text-right">Tax</span><span className="text-right">Paid for the year</span><span>Extension</span><span>Return</span><span />
+          </div>
+          <ul className="divide-y divide-zinc-100">
+            {years.map((y) => {
+              const ext = e.filings.find((f) => f.tax_year === y && f.stage === 'extension')
+              const ret = e.filings.find((f) => f.tax_year === y && f.stage === 'return')
+              const p = sumAll(paid?.[y])
+              return (
+                <li key={y}>
+                  <Link to={`/entity/${e.id}/${y}`} className="group grid h-14 grid-cols-[100px_1fr_1fr_1fr_1fr_24px] items-center gap-4 px-5 text-sm hover:bg-zinc-50">
+                    <span className="text-base font-semibold tabular-nums">{y}</span>
+                    <span className="text-right tabular-nums">{tax[y] != null ? money(tax[y]) : <span className="text-zinc-300">—</span>}</span>
+                    <span className="text-right tabular-nums">{paid == null ? '' : p ? money(p) : <span className="text-zinc-300">—</span>}</span>
+                    <span>{ext ? <StatusBadge status={ext.status} /> : <span className="text-zinc-300">—</span>}</span>
+                    <span>{ret ? <StatusBadge status={ret.status} /> : <span className="text-zinc-300">—</span>}</span>
+                    <ChevronRight className="h-4 w-4 text-zinc-300 group-hover:text-zinc-600" />
+                  </Link>
+                </li>
+              )
+            })}
+          </ul>
         </Card>
       )}
       {tab === 'payments' && (

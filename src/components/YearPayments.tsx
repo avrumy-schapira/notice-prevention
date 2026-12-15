@@ -19,6 +19,35 @@ const HOW: Record<string, string> = { efw: 'Direct debit', check: 'Check', credi
 type Recorded = { id: string; tax_year: number; department: string; paid_on: string; amount: number; method: string; note: string | null; lowered_plan: boolean }
 type Col = 'plan' | 'oneTime' | 'extension' | 'ret'
 
+export type Sums = Record<string, Record<Col, number>>
+// Every payment of every tax year for one client, summed by who it's paid to.
+export async function loadYearSums(entityId: string) {
+  const [pp, rp, pl, py] = await Promise.all([
+    supabase.from('plan_payments').select('amount, status, payment_plans!inner(entity_id, tax_year, department)').eq('payment_plans.entity_id', entityId),
+    supabase.from('recorded_payments').select('*').eq('entity_id', entityId).order('paid_on'),
+    supabase.from('payment_lines').select('department, amount, direction, filings!inner(entity_id, tax_year, stage)').eq('filings.entity_id', entityId).eq('direction', 'due'),
+    supabase.from('prior_year_amounts').select('tax_year, department, amount').eq('entity_id', entityId).eq('tax_type', 'Extension payment'),
+  ])
+  type PP = { amount: number; status: string; payment_plans: { tax_year: number; department: string } }
+  type PL = { department: string; amount: number; filings: { tax_year: number; stage: string } }
+  const byYear: Record<number, Sums> = {}
+  const years = new Set<number>()
+  const add = (y: number, dept: string, col: Col, n: number) => { years.add(y); const k = paidTo(dept); ((byYear[y] ??= {})[k] ??= { plan: 0, oneTime: 0, extension: 0, ret: 0 })[col] += Number(n) }
+  for (const p of (pp.data ?? []) as unknown as PP[]) { years.add(p.payment_plans.tax_year); if (p.status === 'made') add(p.payment_plans.tax_year, p.payment_plans.department, 'plan', p.amount) }
+  const recorded = (rp.data ?? []) as Recorded[]
+  for (const r of recorded) add(r.tax_year, r.department, 'oneTime', r.amount)
+  const lines = (pl.data ?? []) as unknown as PL[]
+  for (const l of lines) add(l.filings.tax_year, l.department, l.filings.stage === 'extension' ? 'extension' : 'ret', l.amount)
+  // the extension payment from last year's data, when the site has no extension pulled for that year
+  for (const a of (py.data ?? []) as { tax_year: number; department: string; amount: number }[]) {
+    years.add(a.tax_year)
+    const hasExt = lines.some((l) => l.filings.tax_year === a.tax_year && l.filings.stage === 'extension')
+    if (!hasExt && Number(a.amount) > 0) add(a.tax_year, a.department, 'extension', a.amount)
+  }
+  return { byYear, recorded, years: [...years] }
+}
+export const sumAll = (s: Sums | undefined) => Object.values(s ?? {}).reduce((t, v) => t + v.plan + v.oneTime + v.extension + v.ret, 0)
+
 export function YearPayments({ entityId, returnType, refreshKey, onChanged }: { entityId: string; returnType: string | null; refreshKey?: number; onChanged?: () => void }) {
   const [year, setYear] = useState(String(new Date().getFullYear()))
   const [data, setData] = useState<{ sums: Record<string, Record<Col, number>>; recorded: Recorded[]; years: number[] } | null>(null)
@@ -26,28 +55,8 @@ export function YearPayments({ entityId, returnType, refreshKey, onChanged }: { 
 
   const load = useCallback(async () => {
     const y = Number(year)
-    const [pp, rp, pl, py] = await Promise.all([
-      supabase.from('plan_payments').select('amount, status, payment_plans!inner(entity_id, tax_year, department)').eq('payment_plans.entity_id', entityId),
-      supabase.from('recorded_payments').select('*').eq('entity_id', entityId).order('paid_on'),
-      supabase.from('payment_lines').select('department, amount, direction, filings!inner(entity_id, tax_year, stage)').eq('filings.entity_id', entityId).eq('direction', 'due'),
-      supabase.from('prior_year_amounts').select('tax_year, department, amount').eq('entity_id', entityId).eq('tax_type', 'Extension payment'),
-    ])
-    type PP = { amount: number; status: string; payment_plans: { tax_year: number; department: string } }
-    type PL = { department: string; amount: number; filings: { tax_year: number; stage: string } }
-    const sums: Record<string, Record<Col, number>> = {}
-    const add = (dept: string, col: Col, n: number) => { const k = paidTo(dept); (sums[k] ??= { plan: 0, oneTime: 0, extension: 0, ret: 0 })[col] += Number(n) }
-    const years = new Set<number>([y])
-    for (const p of (pp.data ?? []) as unknown as PP[]) { years.add(p.payment_plans.tax_year); if (p.payment_plans.tax_year === y && p.status === 'made') add(p.payment_plans.department, 'plan', p.amount) }
-    const recorded = ((rp.data ?? []) as Recorded[])
-    for (const r of recorded) { years.add(r.tax_year); if (r.tax_year === y) add(r.department, 'oneTime', r.amount) }
-    const lines = (pl.data ?? []) as unknown as PL[]
-    for (const l of lines) { years.add(l.filings.tax_year); if (l.filings.tax_year === y) add(l.department, l.filings.stage === 'extension' ? 'extension' : 'ret', l.amount) }
-    // the extension payment from last year's data, when the site has no extension pulled for that year
-    const hasExt = lines.some((l) => l.filings.tax_year === y && l.filings.stage === 'extension')
-    for (const a of (py.data ?? []) as { tax_year: number; department: string; amount: number }[]) {
-      years.add(a.tax_year); if (a.tax_year === y && !hasExt && Number(a.amount) > 0) add(a.department, 'extension', a.amount)
-    }
-    setData({ sums, recorded: recorded.filter((r) => r.tax_year === y), years: [...years].sort((a, b) => b - a) })
+    const all = await loadYearSums(entityId)
+    setData({ sums: all.byYear[y] ?? {}, recorded: all.recorded.filter((r) => r.tax_year === y), years: [...new Set([y, ...all.years])].sort((a, b) => b - a) })
   }, [entityId, year])
   useEffect(() => { load() }, [load, refreshKey])
 

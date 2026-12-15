@@ -11,7 +11,7 @@ import { planPdf } from '../lib/planPdf'
 import { RecordPayment } from './YearPayments'
 import { emptyPtetForm, loadPtetYear, OwnedPtetTable, OwnersEditor, PtetLastYear, ptetThisYear, savePtetYear, useOwnedPtet, type OwnedPtet, type PtetForm } from './Owners'
 
-export type PlanPayment = { id: string; seq: number; due_date: string; installment_deadline: string; amount: number; who_pays: 'richelle' | 'client'; status: 'scheduled' | 'made' | 'missed'; confirmation_received: boolean; completed_at: string | null; note: string | null }
+export type PlanPayment = { id: string; seq: number; due_date: string; installment_deadline: string; amount: number; who_pays: 'richelle' | 'client'; status: 'scheduled' | 'made' | 'missed' | 'skipped'; skipped_moved?: number | null; confirmation_received: boolean; completed_at: string | null; note: string | null }
 export type Plan = {
   id: string; entity_id: string; tax_year: number; department: string; schedule: Schedule; frequency: Frequency; pay_day: number
   basis: string; target_amount: number; prior_year_tax?: number | null; prepayments?: number; safe_harbor_min?: number | null; adjust_pct?: number | null; prior_year_from?: number | null
@@ -30,6 +30,7 @@ export const shGap = (p: Plan) => p.sh_new_min == null ? 0 : Math.max(0, Math.ro
 export function paymentState(p: PlanPayment) {
   if (p.status === 'made') return <Badge tone="green">Made</Badge>
   if (p.status === 'missed') return <Badge tone="red">Missed</Badge>
+  if (p.status === 'skipped') return <Badge>Skipped</Badge>
   if (p.due_date < today()) return <Badge tone="red">Overdue</Badge>
   if (p.due_date === today()) return <Badge tone="amber">Due today</Badge>
   return <Badge>Scheduled</Badge>
@@ -80,6 +81,7 @@ export function PlansList({ entityIds, entityId, showEntity, refreshKey, onChang
             {plans.map((p) => {
               const pays = [...p.plan_payments].sort((a, b) => a.seq - b.seq)
               const made = pays.filter((x) => x.status === 'made').length
+              const counted = pays.filter((x) => x.status !== 'skipped').length
               const next = pays.find((x) => x.status === 'scheduled')
               const late = pays.filter((x) => x.status === 'missed' || (x.status === 'scheduled' && x.due_date < today())).length
               return (
@@ -91,8 +93,8 @@ export function PlansList({ entityIds, entityId, showEntity, refreshKey, onChang
                   <Td className="text-zinc-600 first-letter:uppercase">{p.frequency} · {WHO[p.who_pays]}</Td>
                   <Td>
                     <div className="flex items-center gap-2">
-                      <div className="h-1.5 w-20 overflow-hidden rounded-full bg-zinc-100"><div className="h-full bg-zinc-900" style={{ width: `${pays.length ? (made / pays.length) * 100 : 0}%` }} /></div>
-                      <span className="text-xs tabular-nums text-zinc-500">{made}/{pays.length}</span>
+                      <div className="h-1.5 w-20 overflow-hidden rounded-full bg-zinc-100"><div className="h-full bg-zinc-900" style={{ width: `${counted ? (made / counted) * 100 : 0}%` }} /></div>
+                      <span className="text-xs tabular-nums text-zinc-500">{made}/{counted}</span>
                       {late > 0 && <Badge tone="red">{late} late</Badge>}
                     </div>
                   </Td>
@@ -114,7 +116,7 @@ export function PlansList({ entityIds, entityId, showEntity, refreshKey, onChang
 function PlanModal({ plan, rate, onClose, onChanged, siblings }: { plan: Plan; rate: number; onClose: () => void; onChanged: () => void; siblings: Plan[] }) {
   const { session } = useAuth()
   const pays = [...plan.plan_payments].sort((a, b) => a.seq - b.seq)
-  const savings = penaltySavings(pays, plan.schedule, plan.tax_year, rate)
+  const savings = penaltySavings(pays.filter((x) => x.status !== 'skipped'), plan.schedule, plan.tax_year, rate)
   const owned = useOwnedPtet(plan.department === 'NY' ? plan.entity_id : null)
   // PTET plan: owners + last year's PTET are edited here too
   const [ptForm, setPtForm] = useState<PtetForm | null>(null)
@@ -146,6 +148,21 @@ function PlanModal({ plan, rate, onClose, onChanged, siblings }: { plan: Plan; r
   const pdf = () => planPdf(plan.entities?.name ?? 'Client', plan.tax_year, siblings,
     siblings.filter((x) => x.show_savings).reduce((s, x) => s + penaltySavings(x.plan_payments, x.schedule, x.tax_year, rate), 0))
   const [recording, setRecording] = useState(false)
+  // skip a payment: its amount moves to the later payments (total stays) or is dropped
+  const [skipping, setSkipping] = useState<PlanPayment | null>(null)
+  const [moveIt, setMoveIt] = useState(true)
+  const later = (p: PlanPayment) => pays.filter((x) => x.id !== p.id && x.status === 'scheduled' && x.due_date >= p.due_date && x.due_date >= today()).length
+  const skip = async () => {
+    if (!skipping) return
+    const { error } = await supabase.rpc('plan_skip_payment', { p_payment: skipping.id, p_move: moveIt && later(skipping) > 0 })
+    if (error) return alert(error.message)
+    setSkipping(null); onChanged()
+  }
+  const unskip = async (p: PlanPayment) => {
+    const { error } = await supabase.rpc('plan_unskip_payment', { p_payment: p.id })
+    if (error) return alert(error.message)
+    onChanged()
+  }
   const toggleSavings = async () => { await supabase.from('payment_plans').update({ show_savings: !plan.show_savings }).eq('id', plan.id); onChanged() }
   const del = async () => {
     if (!confirm('Delete this payment plan and all its scheduled payments? This can’t be undone.')) return
@@ -153,7 +170,7 @@ function PlanModal({ plan, rate, onClose, onChanged, siblings }: { plan: Plan; r
   }
 
   return (
-    <Modal wide title={`${deptLabel(plan.department)} · ${plan.tax_year} estimated payments`} onClose={onClose}>
+    <Modal wide="lg" title={`${deptLabel(plan.department)} · ${plan.tax_year} estimated payments`} onClose={onClose}>
       <div className="-mx-6 -mt-6 mb-0" />
       {gap > 0 && (
         <div className="mb-4 flex items-center gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm">
@@ -186,33 +203,62 @@ function PlanModal({ plan, rate, onClose, onChanged, siblings }: { plan: Plan; r
             expected={plan.ptet_expected !== false} />
         </div>
       )}
-      <Table cols={[['#', '44px'], ['Date', '120px'], ['Counts for', '120px'], ['Amount', '110px', 'right'], ['Who pays', '130px'], ['Status', '110px'], ['', '', 'right']]}>
-        {pays.map((p) => (
-          <Tr key={p.id}>
-            <Td className="text-zinc-400">{p.seq}</Td>
-            <Td className="tabular-nums">{date(p.due_date)}</Td>
-            <Td className="text-xs text-zinc-500">{date(p.installment_deadline)}</Td>
-            <Td right className="font-medium tabular-nums">
-              {p.status === 'scheduled' ? <RaiseAmount amount={Number(p.amount)} onRaise={(n) => raisePayment(p, String(n))} /> : money(p.amount)}
-            </Td>
-            <Td>
-              <select value={p.who_pays} onChange={(e) => setWho(p, e.target.value)} disabled={p.status !== 'scheduled'}
-                className={`${control} w-full`}>
-                <option value="richelle">Richelle</option><option value="client">Client</option>
-              </select>
-            </Td>
-            <Td>{paymentState(p)}</Td>
-            <Td right className="overflow-visible">
-              {p.status === 'scheduled' ? (
-                <span className="inline-flex gap-2">
-                  {p.due_date <= today() && <Button onClick={() => act(p, 'missed')}><X />Missed</Button>}
-                  <Button onClick={() => act(p, 'made')}><Check />Made</Button>
-                </span>
-              ) : <Button variant="ghost" onClick={() => act(p, 'scheduled')}>Undo</Button>}
-            </Td>
-          </Tr>
-        ))}
-      </Table>
+      <div className="overflow-x-auto rounded-lg border border-zinc-200">
+        <table className="w-full min-w-[760px] text-sm">
+          <thead><tr className="h-10 border-b border-zinc-200 bg-zinc-50 text-left text-xs text-zinc-500">
+            <th className="w-10 pl-4 font-normal">#</th><th className="w-36 font-normal">Pay on</th><th className="w-32 font-normal">Counts for</th>
+            <th className="w-40 pr-4 text-right font-normal">Amount</th><th className="w-32 font-normal">Who pays</th><th className="w-28 font-normal">Status</th><th className="pr-4 text-right font-normal" />
+          </tr></thead>
+          <tbody className="divide-y divide-zinc-100">
+            {pays.map((p) => (
+              <tr key={p.id} className={`h-12 ${p.status === 'skipped' ? 'text-zinc-400' : ''}`}>
+                <td className="pl-4 text-xs text-zinc-400">{p.seq}</td>
+                <td className="whitespace-nowrap tabular-nums">{date(p.due_date)}</td>
+                <td className="whitespace-nowrap tabular-nums text-zinc-500">{date(p.installment_deadline)}</td>
+                <td className={`whitespace-nowrap pr-3 text-right tabular-nums ${p.status === 'skipped' ? 'line-through' : 'font-medium'}`}>
+                  {p.status === 'scheduled' ? <RaiseAmount amount={Number(p.amount)} onRaise={(n) => raisePayment(p, String(n))} /> : money(p.amount)}
+                </td>
+                <td>
+                  {p.status === 'scheduled'
+                    ? <select value={p.who_pays} onChange={(e) => setWho(p, e.target.value)} className={`${control} h-8 w-28 pr-7`}>
+                        <option value="richelle">Richelle</option><option value="client">Client</option>
+                      </select>
+                    : <span className="text-zinc-500">{WHO[p.who_pays]}</span>}
+                </td>
+                <td>{paymentState(p)}</td>
+                <td className="whitespace-nowrap pr-3 text-right">
+                  {p.status === 'scheduled' ? (
+                    <span className="inline-flex gap-1.5">
+                      {p.due_date <= today() && <Button onClick={() => act(p, 'missed')}><X />Missed</Button>}
+                      <Button onClick={() => { setMoveIt(true); setSkipping(p) }}>Skip</Button>
+                      <Button onClick={() => act(p, 'made')}><Check />Made</Button>
+                    </span>
+                  ) : p.status === 'skipped' ? <Button variant="ghost" onClick={() => unskip(p)}>Undo</Button>
+                    : <Button variant="ghost" onClick={() => act(p, 'scheduled')}>Undo</Button>}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {skipping && (
+        <Modal title="Skip payment" onClose={() => setSkipping(null)}>
+          <div className="space-y-4">
+            <p className="text-sm text-zinc-700">Skip the {date(skipping.due_date)} payment of <b>{money(skipping.amount)}</b>?</p>
+            {later(skipping) > 0 ? (
+              <div className="space-y-2">
+                <label className="flex items-center gap-2 rounded-lg border border-zinc-200 px-3 py-2.5 text-sm">
+                  <input type="radio" checked={moveIt} onChange={() => setMoveIt(true)} />Add it to the {later(skipping)} later payment{later(skipping) > 1 ? 's' : ''} (total stays {money(plan.target_amount)})
+                </label>
+                <label className="flex items-center gap-2 rounded-lg border border-zinc-200 px-3 py-2.5 text-sm">
+                  <input type="radio" checked={!moveIt} onChange={() => setMoveIt(false)} />Drop it (total goes down to {money(Number(plan.target_amount) - Number(skipping.amount))})
+                </label>
+              </div>
+            ) : <p className="text-sm text-zinc-500">There’s no later payment, so the total goes down to {money(Number(plan.target_amount) - Number(skipping.amount))}.</p>}
+            <div className="flex justify-end gap-2 border-t border-zinc-100 pt-4"><Button onClick={() => setSkipping(null)}>Cancel</Button><Button variant="primary" onClick={skip}>Skip payment</Button></div>
+          </div>
+        </Modal>
+      )}
       <p className="mt-4 text-xs text-zinc-500">The client gets a reminder 3 days before each payment, and Richelle gets the list of payments on each due day, while automatic emails are on in Settings.</p>
       <div className="mt-6 flex justify-between"><Button variant="danger" onClick={del}><Trash2 />Delete plan</Button>
         <div className="flex gap-2"><Button onClick={() => setRecording(true)}><Plus />Record payment</Button><Button onClick={pdf} title={`All ${plan.tax_year} plans for this client`}><FileDown />Client PDF</Button><Button onClick={onClose}>Close</Button></div></div>

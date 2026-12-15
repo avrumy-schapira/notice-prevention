@@ -181,7 +181,7 @@ function PlanModal({ plan, rate, onClose, onChanged, siblings }: { plan: Plan; r
           <Button variant="primary" onClick={raise}>Update plan</Button>
         </div>
       )}
-      <div className="mb-5 grid grid-cols-4 divide-x divide-zinc-200 rounded-lg border border-zinc-200 bg-zinc-50">
+      <div className="mt-3 mb-5 grid grid-cols-4 divide-x divide-zinc-200 rounded-lg border border-zinc-200 bg-zinc-50">
         {([
           ['Total', <span className="tabular-nums">{money(plan.target_amount)}</span>,
             plan.safe_harbor_min != null ? `Minimum ${money(plan.safe_harbor_min)}` : null],

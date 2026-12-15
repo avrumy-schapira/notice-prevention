@@ -208,13 +208,13 @@ function Checked({ ok, title, children }: { ok?: boolean; title: string; childre
   )
 }
 
-// extension / return payment: Scheduled until its date (check = the client approved it), then Paid (check = confirmed)
-type LS = { method: string; payment_date: string | null; response: string | null; payment_status: string; client_paid_response: string | null }
+// extension / return payment: Scheduled until its date, then Paid (check only once confirmed it went through)
+type LS = { method: string; payment_date: string | null; payment_status: string; client_paid_response: string | null }
 const lineConfirmed = (l: LS) => l.payment_status === 'verified' || l.client_paid_response === 'paid'
 const linePaid = (l: LS) => lineConfirmed(l) || l.payment_status === 'manual_paid' || (!!l.payment_date && l.payment_date <= today() && l.client_paid_response !== 'not_paid')
 const lineNeedsConfirm = (l: LS) => linePaid(l) && !lineConfirmed(l)
 function lineStatus(l: LS) {
   if (linePaid(l)) return <Paid ok={lineConfirmed(l)} />
   if (l.client_paid_response === 'not_paid') return <Badge tone="red">Missed</Badge>
-  return <Checked ok={l.response === 'confirmed' || l.response === 'modified'} title="The client approved it"><Badge tone="blue">Scheduled</Badge></Checked>
+  return <Badge tone="blue">Scheduled</Badge>
 }

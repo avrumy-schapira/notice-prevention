@@ -43,7 +43,7 @@ export function Workload() {
     if (error && !error.message.includes('duplicate')) return alert(error.message)
     if (!error) await supabase.from('activity_log').insert({ entity_id: w.entity_id, actor: session?.user.id, action: 'started_' + stage, details: { year: w.tax_year } })
     reload()
-    nav(`/entity/${w.entity_id}/${w.tax_year}?stage=${stage}`)
+    nav(`/entity/${w.entity_id}/${w.tax_year}/work?stage=${stage}`)
   }
 
   const started = new Set(filings.map((x) => `${x.entities.id}|${x.tax_year}|${x.stage}`))

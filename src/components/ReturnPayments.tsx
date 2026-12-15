@@ -25,7 +25,7 @@ export function ReturnPayments({ entityIds, showEntity }: { entityIds: string[];
           ? [['Entity'], ['Year', '140px'], ['Department', '150px'], ['Amount', '120px', 'right'], ['Method', '140px'], ['Date', '130px'], ['Client', '110px'], ['Payment', '100px']]
           : [['Year', '170px'], ['Department'], ['Amount', '130px', 'right'], ['Method', '170px'], ['Date', '130px'], ['Client', '120px'], ['Payment', '110px']]}>
           {lines.map((l) => (
-            <Tr key={l.id} onClick={() => nav(`/entity/${l.filings.entity_id}/${l.filings.tax_year}?stage=${l.filings.stage}`)}>
+            <Tr key={l.id} onClick={() => nav(`/entity/${l.filings.entity_id}/${l.filings.tax_year}`)}>
               {showEntity && <Td className="font-medium">{l.filings.entities.name}</Td>}
               <Td><span className="mr-2 tabular-nums">{l.filings.tax_year}</span><StageBadge stage={l.filings.stage} /></Td>
               <Td><div className="truncate">{l.department}</div><Sub>{l.tax_type}</Sub></Td>

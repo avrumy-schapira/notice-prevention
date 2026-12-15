@@ -49,7 +49,7 @@ export async function markPayment(p: PlanPayment, status: 'made' | 'missed' | 's
 }
 
 // ---------- list ----------
-export function PlansList({ entityIds, entityId, showEntity, refreshKey, onChanged }: { entityIds?: string[]; entityId?: string; showEntity?: boolean; refreshKey?: number; onChanged?: () => void }) {
+export function PlansList({ entityIds, entityId, showEntity, refreshKey, onChanged, year }: { entityIds?: string[]; entityId?: string; showEntity?: boolean; refreshKey?: number; onChanged?: () => void; year?: number }) {
   const [plans, setPlans] = useState<Plan[] | null>(null)
   const [open, setOpen] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
@@ -62,8 +62,8 @@ export function PlansList({ entityIds, entityId, showEntity, refreshKey, onChang
       supabase.from('payment_plans').select(PLAN_SELECT).in('entity_id', ids).order('tax_year', { ascending: false }),
       supabase.from('app_settings').select('value').eq('key', 'underpayment_rate').maybeSingle(),
     ])
-    setPlans((data as Plan[]) ?? []); setRate(Number(s.data?.value ?? 7))
-  }, [ids])
+    setPlans(((data as Plan[]) ?? []).filter((p) => year == null || p.tax_year === year)); setRate(Number(s.data?.value ?? 7))
+  }, [ids, year])
   useEffect(() => { load() }, [load, refreshKey])
   const changed = () => { load(); onChanged?.() }
 

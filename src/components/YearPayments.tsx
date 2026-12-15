@@ -12,9 +12,9 @@ import { Field, inputCls, Modal } from './Modal'
 // plan departments and return departments -> who it's paid to
 const PAID_TO: Record<string, string> = { IRS: 'Federal', NY: 'New York State', NYS: 'New York State', NYC: 'New York City', 'NYC UBT': 'New York City',
   NJ: 'New Jersey', 'NJ CBT': 'New Jersey', 'PTET NY': 'PTET (New York)' }
-const ORDER = ['Federal', 'New York State', 'New York City', 'New Jersey', 'PTET (New York)']
-const paidTo = (d: string) => PAID_TO[d] ?? d
-const HOW: Record<string, string> = { efw: 'Direct debit', check: 'Check', credit_card: 'Credit card', other: 'Other' }
+export const ORDER = ['Federal', 'New York State', 'New York City', 'New Jersey', 'PTET (New York)']
+export const paidTo = (d: string) => PAID_TO[d] ?? d
+export const HOW: Record<string, string> = { efw: 'Direct debit', check: 'Check', credit_card: 'Credit card', other: 'Other' }
 
 type Recorded = { id: string; tax_year: number; department: string; paid_on: string; amount: number; method: string; note: string | null; lowered_plan: boolean }
 type Col = 'plan' | 'oneTime' | 'extension' | 'ret'

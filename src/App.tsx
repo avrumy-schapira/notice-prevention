@@ -9,6 +9,7 @@ import { ClientsPage } from './pages/ClientsPage'
 import { GroupPage } from './pages/GroupPage'
 import { EntityPage } from './pages/EntityPage'
 import { YearPage } from './pages/YearPage'
+import { WorkPage } from './pages/WorkPage'
 import { Workload } from './pages/Workload'
 import { PendingApprovals } from './pages/PendingApprovals'
 import { PaymentConfirmations } from './pages/PaymentConfirmations'
@@ -22,7 +23,7 @@ function FilingRedirect() {
   const [to, setTo] = useState<string | null>(null)
   useEffect(() => {
     supabase.from('filings').select('entity_id, tax_year, stage').eq('id', id!).single()
-      .then(({ data }) => setTo(data ? `/entity/${data.entity_id}/${data.tax_year}?stage=${data.stage}` : '/clients'))
+      .then(({ data }) => setTo(data ? `/entity/${data.entity_id}/${data.tax_year}/work?stage=${data.stage}` : '/clients'))
   }, [id])
   return to ? <Navigate to={to} replace /> : <Loading />
 }
@@ -39,6 +40,7 @@ function Routed() {
         <Route path="/clients/:groupId" element={<GroupPage />} />
         <Route path="/entity/:id" element={<EntityPage />} />
         <Route path="/entity/:id/:year" element={<YearPage />} />
+        <Route path="/entity/:id/:year/work" element={<WorkPage />} />
         <Route path="/filing/:id" element={<FilingRedirect />} />
         {profile.role === 'admin' && <Route path="/work" element={<Workload />} />}
         <Route path="/workload" element={<Navigate to="/work" replace />} />

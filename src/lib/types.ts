@@ -93,4 +93,4 @@ export const FILING_SELECT =
   'payment_lines(*), flags(status, check_code, payment_line_id, box), box_fix_requests(box, requested_at), client_links(created_at, expires_at, used_at, cancelled_at)'
 
 export const yearPath = (f: Pick<Filing, 'tax_year' | 'stage'> & { entities: { id: string } }) =>
-  `/entity/${f.entities.id}/${f.tax_year}?stage=${f.stage}`
+  `/entity/${f.entities.id}/${f.tax_year}/work?stage=${f.stage}`

@@ -66,8 +66,8 @@ export function EntityPage() {
 
       {tab === 'years' && (
         <Card>
-          <div className="grid h-10 grid-cols-[100px_160px_180px_1fr_1fr_24px] items-center gap-10 border-b border-zinc-100 px-5 text-xs text-zinc-500">
-            <span>Year</span><span className="text-right">Tax</span><span className="text-right">Paid for the year</span><span>Extension</span><span>Return</span><span />
+          <div className="grid h-10 grid-cols-[100px_1fr_1fr_1fr_1fr_24px] items-center gap-4 border-b border-zinc-100 px-5 text-xs text-zinc-500">
+            <span>Year</span><span className="text-center">Tax</span><span className="text-center">Paid for the year</span><span className="text-center">Extension</span><span className="text-center">Return</span><span />
           </div>
           <ul className="divide-y divide-zinc-100">
             {years.map((y) => {
@@ -76,12 +76,12 @@ export function EntityPage() {
               const p = sumAll(paid?.[y])
               return (
                 <li key={y}>
-                  <Link to={`/entity/${e.id}/${y}`} className="group grid h-14 grid-cols-[100px_160px_180px_1fr_1fr_24px] items-center gap-10 px-5 text-sm hover:bg-zinc-50">
+                  <Link to={`/entity/${e.id}/${y}`} className="group grid h-14 grid-cols-[100px_1fr_1fr_1fr_1fr_24px] items-center gap-4 px-5 text-sm hover:bg-zinc-50">
                     <span className="text-base font-semibold tabular-nums">{y}</span>
-                    <span className="text-right tabular-nums">{tax[y] != null ? money(tax[y]) : <span className="text-zinc-300">—</span>}</span>
-                    <span className="text-right tabular-nums">{paid == null ? '' : p ? money(p) : <span className="text-zinc-300">—</span>}</span>
-                    <span>{ext ? <StatusBadge status={ext.status} /> : <span className="text-zinc-300">—</span>}</span>
-                    <span>{ret ? <StatusBadge status={ret.status} /> : <span className="text-zinc-300">—</span>}</span>
+                    <span className="text-center tabular-nums">{tax[y] != null ? money(tax[y]) : <span className="text-zinc-300">—</span>}</span>
+                    <span className="text-center tabular-nums">{paid == null ? '' : p ? money(p) : <span className="text-zinc-300">—</span>}</span>
+                    <span className="text-center">{ext ? <StatusBadge status={ext.status} /> : <span className="text-zinc-300">—</span>}</span>
+                    <span className="text-center">{ret ? <StatusBadge status={ret.status} /> : <span className="text-zinc-300">—</span>}</span>
                     <ChevronRight className="h-4 w-4 text-zinc-300 group-hover:text-zinc-600" />
                   </Link>
                 </li>

@@ -283,6 +283,8 @@ export function FilingPanel({ filingId }: { filingId: string }) {
   }
   // a return's review email waits for the DocuSign
   const dsNotReady = signs(f) && !['ready', 'signed'].includes(f.sign_status ?? '')
+  // no email (first one or an update) before a pull, or while any check is open, Fix in UT ones included
+  const noEmail = !f.last_pull_at || !f.payment_lines.length ? 'Pull from UltraTax first' : open.length ? `Clear the ${open.length} open check${open.length > 1 ? 's' : ''} first` : null
   const canAgent = !!f.entities.client_id && !f.entities.client_id.includes(' - ') && AGENT_TYPES.includes(f.entities.return_type ?? '')
   // after entering in UltraTax, the next pull is the final pull, but only once the client confirmed everything
   const answered = !!f.client_responded_at && !['not_started', 'pulled_flags_open', 'ready_to_email', 'emailed_waiting'].includes(f.status) && !changedLines(f).length
@@ -378,7 +380,7 @@ export function FilingPanel({ filingId }: { filingId: string }) {
           </div>
         </Modal>
       )}
-      {emailing && <EmailModal filingId={filingId} entityId={f.entities.id} stage={f.stage} signing={signs(f)} openFlags={openBlocking.length} signReady={['ready', 'signed'].includes(f.sign_status ?? '')} update={emailing === 'update'} onClose={() => setEmailing(false)} onSent={load} />}
+      {emailing && <EmailModal filingId={filingId} entityId={f.entities.id} stage={f.stage} signing={signs(f)} openFlags={open.length} signReady={['ready', 'signed'].includes(f.sign_status ?? '')} update={emailing === 'update'} onClose={() => setEmailing(false)} onSent={load} />}
       <Card>
         <div className="flex h-16 items-center justify-between border-b border-zinc-100 px-5">
           <ProgressLabel p={progress(f)} wide />
@@ -388,8 +390,8 @@ export function FilingPanel({ filingId }: { filingId: string }) {
                 ? <Button disabled={!!active} onClick={() => pull('final_pull')}><Download />Final pull</Button>
                 : !filed && <Button disabled={!!active} onClick={() => pull('pull')}>{f.last_pull_at ? <RefreshCw /> : <Download />}{f.last_pull_at ? 'Update' : 'Pull'}</Button>}
               {!filed && (ch.length
-                ? <Button onClick={() => setEmailing('update')}><Mail />Send update</Button>
-                : <Button disabled={!f.payment_lines.length || dsNotReady} title={!f.payment_lines.length ? 'Pull from UltraTax first' : dsNotReady ? 'Prepare the DocuSign first (Signing section)' : ''} onClick={() => setEmailing('email')}><Mail />Email client</Button>)}
+                ? <Button disabled={!!noEmail} title={noEmail ?? ''} onClick={() => setEmailing('update')}><Mail />Send update</Button>
+                : <Button disabled={!!noEmail || dsNotReady} title={noEmail ?? (dsNotReady ? 'Prepare the DocuSign first (Signing section)' : '')} onClick={() => setEmailing('email')}><Mail />Email client</Button>)}
               {!filed && <Button disabled={!!active} onClick={openEntry}><Upload />Enter in UltraTax</Button>}
               {!filed && <Button variant="primary" onClick={markFiled}><Send />Mark as filed</Button>}
             </div>

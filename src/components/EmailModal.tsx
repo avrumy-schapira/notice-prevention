@@ -112,7 +112,7 @@ export function EmailModal({ filingId, entityId, stage, signing = stage === 'ret
 
   // a return's review email waits for its DocuSign to be prepared
   const notPrepared = !update && signing && !signReady
-  const blocked = (!update && openFlags > 0) || notPrepared
+  const blocked = openFlags > 0 || notPrepared
   const edited = tpl && orig && (tpl.subject !== orig.subject || tpl.body !== orig.body)
   const more = suggest.filter((s) => !to.includes(s.email))
 
@@ -181,7 +181,7 @@ export function EmailModal({ filingId, entityId, stage, signing = stage === 'ret
           )}
         </div>
 
-        {!update && openFlags > 0 && <p className="text-sm text-amber-700">Clear the {openFlags} open check{openFlags > 1 ? 's' : ''} first.</p>}
+        {openFlags > 0 && <p className="text-sm text-amber-700">Clear the {openFlags} open check{openFlags > 1 ? 's' : ''} first.</p>}
         {notPrepared && <p className="text-sm text-amber-700">Prepare the DocuSign first (Signing section on the filing). The email can go out once it’s prepared.</p>}
         {err && <p className="text-sm text-red-600">{err}</p>}
 

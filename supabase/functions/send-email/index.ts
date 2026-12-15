@@ -424,8 +424,14 @@ Deno.serve(async (req) => {
     // Reminder and "did it go through" go out automatically; by hand only as a test
     const test = client_ ? !!body.test : true
     const to = ((body.to ?? []) as string[]).map((s) => s.trim().toLowerCase()).filter((s) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(s))
-    const { data: f } = await db.from('filings').select('id, tax_year, stage, status, entity_id, email_sent_at, sign_status, signers, sign_needed, entities(name)').eq('id', body.filing_id).single()
+    const { data: f } = await db.from('filings').select('id, tax_year, stage, status, entity_id, email_sent_at, sign_status, signers, sign_needed, last_pull_at, entities(name)').eq('id', body.filing_id).single()
     if (!f) return json({ error: 'Filing not found' }, 404)
+    // never email the client before a pull, or while any check is open (Fix in UT ones too, until the pull confirms them)
+    if (client_ && !body.preview) {
+      if (!f.last_pull_at) return json({ error: 'Pull from UltraTax first.' }, 400)
+      const { count } = await db.from('flags').select('id', { count: 'exact', head: true }).eq('filing_id', f.id).eq('status', 'open')
+      if ((count ?? 0) > 0) return json({ error: `Clear the ${count} open check${count === 1 ? '' : 's'} first.` }, 400)
+    }
     const { data: lines0 } = await db.from('payment_lines').select(LINE_COLS).eq('filing_id', f.id).order('department')
     if (!lines0?.length) return json({ error: 'There are no payments on this filing yet. Pull from UltraTax first.' }, 400)
     // payments with no date use the return / extension due date

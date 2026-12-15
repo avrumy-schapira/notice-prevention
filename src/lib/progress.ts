@@ -70,12 +70,12 @@ function progress0(f: Filing): Progress {
   if (!f.last_pull_at) return { status: 'Not started', next: 'Pull', tone: 'zinc', list: 'before' }
   if (['not_started', 'pulled_flags_open', 'ready_to_email'].includes(f.status))
     return open ? { status: 'Flags open', next: 'Fix flags', tone: 'amber', list: 'before' }
-      : fix === 'enter' ? { status: 'Will be fixed in UltraTax', next: 'Enter in UltraTax, then email client', tone: 'blue', list: 'before' }
-      : fix === 'pull' ? { status: 'Fixed in UltraTax', next: 'Update (pull) to confirm, then email client', tone: 'blue', list: 'before' }
+      : fix === 'enter' ? { status: 'Will be fixed in UltraTax', next: 'Enter in UltraTax', tone: 'blue', list: 'before' }
+      : fix === 'pull' ? { status: 'Fixed in UltraTax', next: 'Update (pull) to confirm', tone: 'blue', list: 'before' }
       // a return (or an extension with a DocuSign): the email goes out only once the DocuSign is prepared
       : signs(f) && f.sign_status === 'error' ? { status: 'DocuSign problem', next: 'Redo the DocuSign', tone: 'red', list: 'before' }
       : signs(f) && f.sign_status === 'preparing' ? { status: 'DocuSign not sent yet', next: 'Open DocuSign, press Send', tone: 'blue', list: 'before' }
-      : signs(f) && !['ready', 'sent', 'signed'].includes(f.sign_status ?? '') ? { status: 'Prepare DocuSign', next: 'Prepare DocuSign', tone: 'blue', list: 'before' }
+      : signs(f) && !['ready', 'sent', 'signed'].includes(f.sign_status ?? '') ? { status: 'Prepare DocuSign', next: '—', tone: 'blue', list: 'before' }
       : { status: 'Pulled', next: 'Email client', tone: 'blue', list: 'before' }
   const ch = changedLines(f)
   if (ch.length) return { status: ch.some((l) => l.sent_amount == null) ? 'New payment since email' : 'Payment changed since email', next: 'Send update', tone: 'amber', list: f.client_responded_at ? 'after' : 'before' }

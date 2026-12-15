@@ -429,9 +429,6 @@ Deno.serve(async (req) => {
     // never email the client before a pull, or while any check is open (Fix in UT ones too, until the pull confirms them)
     if (client_ && !body.preview) {
       if (!f.last_pull_at) return json({ error: 'Pull from UltraTax first.' }, 400)
-      // a return (or an extension with a DocuSign): only once the DocuSign is prepared
-      if ((f.stage === 'return' || f.sign_needed) && !['ready', 'sent', 'signed'].includes(f.sign_status ?? ''))
-        return json({ error: 'Prepare the DocuSign first (Signing section on the filing).' }, 400)
       const { count } = await db.from('flags').select('id', { count: 'exact', head: true }).eq('filing_id', f.id).eq('status', 'open')
       if ((count ?? 0) > 0) return json({ error: `Clear the ${count} open check${count === 1 ? '' : 's'} first.` }, 400)
     }

@@ -285,7 +285,6 @@ export function FilingPanel({ filingId }: { filingId: string }) {
   const dsNotReady = signs(f) && !['ready', 'signed'].includes(f.sign_status ?? '')
   // no email (first one or an update) before a pull, or while any check is open, Fix in UT ones included
   const noEmail = !f.last_pull_at || !f.payment_lines.length ? 'Pull from UltraTax first'
-    : signs(f) && !['ready', 'sent', 'signed'].includes(f.sign_status ?? '') ? 'Prepare the DocuSign first (Signing section)'
     : open.length ? `Clear the ${open.length} open check${open.length > 1 ? 's' : ''} first` : null
   const canAgent = !!f.entities.client_id && !f.entities.client_id.includes(' - ') && AGENT_TYPES.includes(f.entities.return_type ?? '')
   // after entering in UltraTax, the next pull is the final pull, but only once the client confirmed everything
@@ -382,7 +381,7 @@ export function FilingPanel({ filingId }: { filingId: string }) {
           </div>
         </Modal>
       )}
-      {emailing && <EmailModal filingId={filingId} entityId={f.entities.id} stage={f.stage} signing={signs(f)} openFlags={open.length} signReady={(emailing === 'update' ? ['ready', 'sent', 'signed'] : ['ready', 'signed']).includes(f.sign_status ?? '')} update={emailing === 'update'} onClose={() => setEmailing(false)} onSent={load} />}
+      {emailing && <EmailModal filingId={filingId} entityId={f.entities.id} stage={f.stage} signing={signs(f)} openFlags={open.length} signReady={['ready', 'signed'].includes(f.sign_status ?? '')} update={emailing === 'update'} onClose={() => setEmailing(false)} onSent={load} />}
       <Card>
         <div className="flex h-16 items-center justify-between border-b border-zinc-100 px-5">
           <ProgressLabel p={progress(f)} wide />

@@ -173,8 +173,10 @@ function PlanModal({ plan, rate, onClose, onChanged, siblings }: { plan: Plan; r
   const [emailing, setEmailing] = useState(false)
   const del = async () => {
     if (!confirm('Delete this payment plan and all its scheduled payments? This can’t be undone.')) return
-    const { error } = await supabase.from('payment_plans').delete().eq('id', plan.id)
+    // check it was really deleted: with an expired sign-in the delete matches nothing and gives no error
+    const { data, error } = await supabase.from('payment_plans').delete().eq('id', plan.id).select('id')
     if (error) return alert(`The plan was not deleted: ${error.message}`)
+    if (!data?.length) return alert('The plan was not deleted. Reload the page (or sign in again) and try again.')
     onClose(); onChanged()
   }
 

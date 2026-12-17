@@ -2,10 +2,10 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { Building2, ChevronRight, Wallet } from 'lucide-react'
 import { supabase } from '../lib/supabase'
-import { Card, Empty, Loading, PageHeader, SearchBox, SectionTitle } from '../components/ui'
+import { Card, Empty, Loading, PageHeader, SearchBox } from '../components/ui'
 import { Tabs, useTab } from '../components/Tabs'
 import { PlansList } from '../components/Plans'
-import { ReturnPayments } from '../components/ReturnPayments'
+import { UpcomingGroup } from '../components/UpcomingGroup'
 
 type E = { id: string; name: string }
 const TABS = ['entities', 'payments'] as const
@@ -55,8 +55,8 @@ export function GroupPage() {
         </Card>
       ) : (
         <div className="space-y-8">
-          <section><SectionTitle>Return payments</SectionTitle><ReturnPayments entityIds={ids} showEntity /></section>
-          <section><PlansList entityIds={ids} showEntity /></section>
+          <UpcomingGroup entityIds={ids} />
+          <section><PlansList entityIds={ids} showEntity runningOnly /></section>
         </div>
       )}
     </>

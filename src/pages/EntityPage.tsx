@@ -1,15 +1,13 @@
 import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { CalendarRange, ChevronRight, Landmark, Wallet } from 'lucide-react'
+import { CalendarRange, ChevronRight, Landmark } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { money, person } from '../lib/format'
 import type { FilingStatus } from '../lib/types'
-import { Card, Loading, PageHeader, SectionTitle, StatusBadge } from '../components/ui'
+import { Card, Loading, PageHeader, StatusBadge } from '../components/ui'
 import { Tabs, useTab } from '../components/Tabs'
-import { PlansList } from '../components/Plans'
 import { EntityBankInfo } from '../components/BankInfo'
-import { ReturnPayments } from '../components/ReturnPayments'
-import { YearPayments, loadYearSums, sumAll, type Sums } from '../components/YearPayments'
+import { loadYearSums, sumAll, type Sums } from '../components/YearPayments'
 
 type E = {
   id: string; name: string; client_id: string | null; return_type: string | null; assigned_preparer: string | null
@@ -17,13 +15,12 @@ type E = {
   client_groups: { id: string; name: string } | null
   filings: { id: string; tax_year: number; stage: 'extension' | 'return'; status: FilingStatus }[]
 }
-const TABS = ['years', 'payments', 'bank'] as const
+const TABS = ['years', 'bank'] as const
 
 export function EntityPage() {
   const { id } = useParams()
   const [e, setE] = useState<E | null>(null)
   const [tab, setTab] = useTab(TABS)
-  const [paidKey, setPaidKey] = useState(0)
   const [paid, setPaid] = useState<Record<number, Sums> | null>(null)
   const [tax, setTax] = useState<Record<number, number>>({})
 
@@ -31,7 +28,7 @@ export function EntityPage() {
     supabase.from('entities').select('id, name, client_id, return_type, assigned_preparer, karbon_status, email, phone, client_groups(id, name), filings(id, tax_year, stage, status)')
       .eq('id', id!).single().then(({ data }) => setE(data as unknown as E))
   }, [id])
-  useEffect(() => { loadYearSums(id!).then((r) => setPaid(r.byYear)) }, [id, paidKey])
+  useEffect(() => { loadYearSums(id!).then((r) => setPaid(r.byYear)) }, [id])
   // the year's tax: each department's total tax (UBT tax when there's no total)
   useEffect(() => {
     supabase.from('prior_year_amounts').select('tax_year, department, tax_type, amount').eq('entity_id', id!).in('tax_type', ['Total tax', 'UBT tax'])
@@ -60,7 +57,6 @@ export function EntityPage() {
         sub={[e.client_id, e.return_type, person(e.assigned_preparer)].filter((x) => x && x !== '—').join('  ·  ')} />
       <Tabs value={tab} onChange={setTab} tabs={[
         { id: 'years', label: 'Tax years', icon: <CalendarRange />, count: years.length },
-        { id: 'payments', label: 'Payments', icon: <Wallet /> },
         { id: 'bank', label: 'Bank & info', icon: <Landmark /> },
       ]} />
 
@@ -89,13 +85,6 @@ export function EntityPage() {
             })}
           </ul>
         </Card>
-      )}
-      {tab === 'payments' && (
-        <div className="space-y-8">
-          <YearPayments entityId={e.id} returnType={e.return_type} refreshKey={paidKey} onChanged={() => setPaidKey((k) => k + 1)} />
-          <section><SectionTitle>Return payments</SectionTitle><ReturnPayments entityIds={[e.id]} /></section>
-          <section><PlansList entityId={e.id} refreshKey={paidKey} onChanged={() => setPaidKey((k) => k + 1)} /></section>
-        </div>
       )}
       {tab === 'bank' && <EntityBankInfo entity={e} />}
     </>

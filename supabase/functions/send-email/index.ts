@@ -324,6 +324,53 @@ export function buildEstimatesDue(day: string, pays: EstPay[]) {
   }
 }
 
+// ---------- the plan report: every payment plan of a client for one year, sent by the admin from the plan window ----------
+type PlanRow = { department: string; schedule: string; tax_year: number; show_savings: boolean; who_pays: string; bank_accounts: { last4: string } | null
+  plan_payments: { due_date: string; amount: number; status: string; who_pays: string }[] }
+export function buildPlanReport(client: string, year: number, plans: PlanRow[], ratePct: number) {
+  const pays = plans.flatMap((pl) => pl.plan_payments.filter((p) => p.status !== 'skipped').map((p) => ({ ...p, pl })))
+    .sort((a, b) => a.due_date.localeCompare(b.due_date) || a.pl.department.localeCompare(b.pl.department))
+  const total = pays.reduce((s, p) => s + Number(p.amount), 0)
+  const save = plans.filter((pl) => pl.show_savings).reduce((s, pl) => s + savingsFor(pl.plan_payments.filter((p) => p.status !== 'skipped'), pl.schedule, pl.tax_year, ratePct), 0)
+  const how = (p: (typeof pays)[number]) => p.who_pays === 'client' ? 'You pay' : `We pay${p.pl.bank_accounts ? ` (acct ${p.pl.bank_accounts.last4})` : ''}`
+  const short = (d: string) => new Date(d + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
+  const name = (d: string) => PLAN_DEPT[d]?.name ?? d
+  const rows = pays.map((p) => [esc(short(p.due_date)), esc(name(p.pl.department)), money(p.amount), esc(how(p))])
+  const youPay = pays.some((p) => p.who_pays === 'client'), wePay = pays.some((p) => p.who_pays !== 'client')
+  const intro = `Here is your ${year} estimated tax payment plan. Paying these amounts on these dates keeps you on schedule with the IRS and the states.`
+  const notes = [
+    wePay ? 'Payments marked "We pay" are made by our office from your account on the date shown.' : '',
+    youPay ? 'Please make the payments marked "You pay" on or before the date shown, and send us the confirmation.' : '',
+  ].filter(Boolean)
+  const sv = save > 0 ? `Paying on schedule saves you about ${money(save)} in underpayment penalties.` : ''
+  const end = 'The full plan is attached as a PDF. Please let us know if anything should change.'
+  return {
+    subject: `Your ${year} estimated tax payment plan`,
+    html: shellCard(P(`Dear ${esc(client)},`) + P(esc(intro)) + tableCard(['Date', 'Paid to', 'Amount', 'How'], rows, ['left', 'left', 'right', 'left'])
+      + P(`<b>Total: ${money(total)}</b>`) + notes.map((n) => P(esc(n))).join('') + (sv ? P(esc(sv)) : '') + P(esc(end)) + P('Thank you,<br>Schapira CPA, P.C.')),
+    text: [`Dear ${client},`, '', intro, '', ...pays.map((p) => `- ${fmtDate(p.due_date)}, ${name(p.pl.department)}: ${money(p.amount)} (${how(p)})`), '', `Total: ${money(total)}`, '', ...notes, ...(sv ? [sv] : []), '', end, '', 'Thank you,', 'Schapira CPA, P.C.'].join('\n'),
+  }
+}
+async function planReport(db: DB, uid: string, body: { entity_id: string; year: number; to?: string[]; preview?: boolean; pdf?: { name: string; base64: string } }) {
+  const { data: e } = await db.from('entities').select('name, client_id').eq('id', body.entity_id).single()
+  if (!e) return { error: 'Client not found.' }
+  const { data: plans } = await db.from('payment_plans').select('id, department, schedule, tax_year, show_savings, who_pays, bank_accounts(last4), plan_payments(due_date, amount, status, who_pays)')
+    .eq('entity_id', body.entity_id).eq('tax_year', body.year)
+  if (!plans?.length) return { error: `No ${body.year} payment plans for this client.` }
+  const { data: r } = await db.from('app_settings').select('value').eq('key', 'underpayment_rate').maybeSingle()
+  const m = buildPlanReport((e as { name: string }).name, body.year, plans as unknown as PlanRow[], Number((r as { value: string } | null)?.value ?? 7))
+  if (body.preview) return { ok: true, subject: m.subject, html: m.html }
+  const to = (body.to ?? []).map((x) => x.trim()).filter(Boolean)
+  if (!to.length) return { error: 'Enter the client’s email.' }
+  if (to.some((x) => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x))) return { error: 'One of the emails is not valid.' }
+  const atts = body.pdf?.base64 ? [{ name: body.pdf.name, type: 'application/pdf', base64: body.pdf.base64 }] : []
+  const s = await gmailSend(db, 'review', to, m.subject, m.html, m.text, atts)
+  await db.from('email_log').insert({ filing_id: null, kind: 'plan_report', sent_to: to, subject: m.subject, sender: s.sender, sent_by: uid, gmail_id: s.gmailId, thread_id: s.threadId, message_id: s.messageId, test: false })
+  await db.from('payment_plans').update({ emailed_at: new Date().toISOString() }).in('id', (plans as { id: string }[]).map((p) => p.id))
+  await db.from('activity_log').insert({ entity_id: body.entity_id, actor: uid, action: 'plan_emailed', details: { year: body.year, to: to.join(', '), from: s.sender } })
+  return { ok: true, to, from: s.sender }
+}
+
 async function runEstimates(db: DB) {
   const out: unknown[] = []
   const { data: due } = await db.rpc('estimate_emails_due')
@@ -392,6 +439,7 @@ Deno.serve(async (req) => {
 
   try {
     const body = await req.json()
+    if (body.kind === 'plan_report') { const r = await planReport(db, u.user.id, body); return json(r) }
     // Resend / Renew a client link: the same link again, as a reply in the same thread, to the same people.
     // Renew also opens it again (expired or cancelled) for 30 more days.
     if (body.kind === 'resend') {

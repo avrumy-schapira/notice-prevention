@@ -2,14 +2,14 @@
 // payment plans, and where the extension and return work stands. The admin opens the work from here.
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { ArrowRight, Check } from 'lucide-react'
+import { ArrowRight, Check, Plus } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../lib/auth'
 import { date, method, money } from '../lib/format'
 import type { FilingStatus } from '../lib/types'
-import { Badge, Card, Empty, Loading, PageHeader, SectionTitle, StatusBadge } from '../components/ui'
+import { Badge, Button, Card, Empty, Loading, PageHeader, SectionTitle, StatusBadge } from '../components/ui'
 import { PlansList } from '../components/Plans'
-import { HOW, ORDER, paidTo } from '../components/YearPayments'
+import { HOW, ORDER, paidTo, RecordPayment } from '../components/YearPayments'
 
 type Info = { name: string; client_id: string | null; client_groups: { id: string; name: string } | null; filings: { id: string; tax_year: number; stage: 'extension' | 'return'; status: FilingStatus }[] }
 type Line = { key: string; to: string; when: string | null; what: string; detail?: string; amount: number; how: string; status: ReactNode; confirm?: { kind: 'plan' | 'one_time' | 'line'; id: string }; counts: boolean; refund?: boolean }
@@ -25,6 +25,7 @@ export function YearPage() {
   const [info, setInfo] = useState<Info | null>(null)
   const [data, setData] = useState<{ tax: Record<string, number>; lines: Line[] } | null>(null)
   const [key, setKey] = useState(0)
+  const [recording, setRecording] = useState(false)
 
   useEffect(() => {
     supabase.from('entities').select('name, client_id, client_groups(id, name), filings(id, tax_year, stage, status)').eq('id', id!).single()
@@ -124,7 +125,7 @@ export function YearPage() {
         <Totals tax={taxIn()} paid={paidIn()} />
 
         <section>
-          <SectionTitle>Tax and payments</SectionTitle>
+          <SectionTitle right={<Button onClick={() => setRecording(true)}><Plus />Record payment</Button>}>Tax and payments</SectionTitle>
           {!depts.length ? <Card><Empty title={`Nothing for ${year} yet`}>The tax shows once the return is pulled; payments show as they're scheduled or made.</Empty></Card> : (
             <div className="space-y-4">
               {depts.map((d) => {
@@ -168,6 +169,7 @@ export function YearPage() {
 
         <section><PlansList entityId={id!} year={y} refreshKey={key} onChanged={() => setKey((k) => k + 1)} /></section>
       </div>
+      {recording && <RecordPayment entityId={id!} year={y} lockYear onClose={() => setRecording(false)} onSaved={() => setKey((k) => k + 1)} />}
     </>
   )
 }

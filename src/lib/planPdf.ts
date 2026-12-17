@@ -11,7 +11,7 @@ const money = (n: number) => '$' + Number(n).toLocaleString('en-US', { minimumFr
 const day = (d: string) => new Date(d + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
 const how = (p: Pay, plan: PdfPlan) => p.who_pays === 'richelle' && plan.bank_accounts ? `Direct debit, account ending ${plan.bank_accounts.last4}` : 'You pay'
 
-export function planPdf(client: string, year: number, plans: PdfPlan[], savings?: number) {
+export function planPdf(client: string, year: number, plans: PdfPlan[], savings?: number, asBase64 = false) {
   const doc = new jsPDF({ unit: 'pt', format: 'letter' })
   const W = doc.internal.pageSize.getWidth()
   const M = 54
@@ -78,5 +78,8 @@ export function planPdf(client: string, year: number, plans: PdfPlan[], savings?
       .text('Payments due on a weekend or holiday are moved to the next business day. Please make sure the funds are in the account before each direct debit.', M, h - 36, { maxWidth: W - 2 * M - 40 })
       .text(`${i} / ${n}`, W - M, h - 36, { align: 'right' })
   }
-  doc.save(`${client.replace(/[^\w\- ]+/g, ' ').replace(/\s+/g, ' ').trim()} - ${year} estimated payments.pdf`)
+  const name = `${client.replace(/[^\w\- ]+/g, ' ').replace(/\s+/g, ' ').trim()} - ${year} estimated payments.pdf`
+  if (asBase64) return { name, base64: doc.output('datauristring').split(',')[1] }
+  doc.save(name)
+  return null
 }

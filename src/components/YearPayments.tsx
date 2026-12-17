@@ -121,8 +121,8 @@ export function YearPayments({ entityId, returnType, refreshKey, onChanged }: { 
 }
 
 // a payment made by hand, outside the plan; it can lower the plan's remaining payments by the same amount
-export function RecordPayment({ entityId, returnType, year, department, onClose, onSaved }: {
-  entityId: string; returnType?: string | null; year: number; department?: string; onClose: () => void; onSaved: () => void
+export function RecordPayment({ entityId, returnType, year, department, lockYear, onClose, onSaved }: {
+  entityId: string; returnType?: string | null; year: number; department?: string; lockYear?: boolean; onClose: () => void; onSaved: () => void
 }) {
   const [rt, setRt] = useState<string | null>(returnType ?? null)
   useEffect(() => {
@@ -177,7 +177,7 @@ export function RecordPayment({ entityId, returnType, year, department, onClose,
           <Field label="Paid to">
             <select className={`${inputCls} pr-8`} value={dept} onChange={(e) => setDept(e.target.value)}>{depts.map((d) => <option key={d.value} value={d.value}>{d.label}</option>)}</select>
           </Field>
-          <Field label="Tax year"><input className={inputCls} inputMode="numeric" value={y} onChange={(e) => setY(e.target.value)} /></Field>
+          {!lockYear && <Field label="Tax year"><input className={inputCls} inputMode="numeric" value={y} onChange={(e) => setY(e.target.value)} /></Field>}
         </div>
         <div className="grid grid-cols-3 gap-3">
           <Field label="Date"><input type="date" className={inputCls} value={paidOn} onChange={(e) => setPaidOn(e.target.value)} /></Field>

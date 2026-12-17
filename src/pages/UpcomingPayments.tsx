@@ -59,7 +59,7 @@ export function UpcomingPayments() {
               <Card>
                 <Table cols={[['Client'], ['Payment', '170px'], ['Amount', '120px', 'right'], ['Date', '120px'], ['Paid by', '150px'], ['', '230px', 'right']]}>
                   {g.list.map((r) => (
-                    <Tr key={r.id} onClick={() => nav(`/entity/${r.payment_plans.entity_id}?tab=payments`)}>
+                    <Tr key={r.id} onClick={() => nav(`/entity/${r.payment_plans.entity_id}/${r.payment_plans.tax_year}`)}>
                       <Td><Main>{r.payment_plans.entities.name}</Main><Sub>{r.payment_plans.entities.client_groups?.name ?? 'Not in a client group'}</Sub></Td>
                       <Td><Main>{deptLabel(r.payment_plans.department)}</Main><Sub>{r.payment_plans.tax_year} estimate</Sub></Td>
                       <Td right className="font-medium tabular-nums">{money(r.amount)}</Td>

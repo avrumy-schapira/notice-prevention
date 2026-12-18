@@ -327,19 +327,22 @@ export function buildEstimatesDue(day: string, pays: EstPay[]) {
 // ---------- the plan report: every payment plan of a client for one year, sent by the admin from the plan window ----------
 type PlanRow = { department: string; schedule: string; tax_year: number; show_savings: boolean; who_pays: string; bank_accounts: { last4: string } | null
   plan_payments: { due_date: string; amount: number; status: string; who_pays: string }[] }
+// the same payments and wording as the client PDF (src/lib/planPdf.ts): missed and skipped payments are left out
+const PDF_DEPT: Record<string, string> = { IRS: 'Federal', NY: 'New York', NJ: 'New Jersey', NYS: 'New York State (CT-400)', NYC: 'New York City (NYC-400)',
+  'NJ CBT': 'New Jersey (CBT-150)', 'NYC UBT': 'NYC UBT (NYC-5UB)', 'PTET NY': 'PTET (New York)' }
 export function buildPlanReport(client: string, year: number, plans: PlanRow[], ratePct: number) {
-  const pays = plans.flatMap((pl) => pl.plan_payments.filter((p) => p.status !== 'skipped').map((p) => ({ ...p, pl })))
-    .sort((a, b) => a.due_date.localeCompare(b.due_date) || a.pl.department.localeCompare(b.pl.department))
+  const pays = plans.flatMap((pl) => pl.plan_payments.filter((p) => p.status !== 'missed' && p.status !== 'skipped').map((p) => ({ ...p, pl })))
+    .sort((a, b) => a.due_date.localeCompare(b.due_date))
   const total = pays.reduce((s, p) => s + Number(p.amount), 0)
   const save = plans.filter((pl) => pl.show_savings).reduce((s, pl) => s + savingsFor(pl.plan_payments.filter((p) => p.status !== 'skipped'), pl.schedule, pl.tax_year, ratePct), 0)
-  const how = (p: (typeof pays)[number]) => p.who_pays === 'client' ? 'You pay' : `We pay${p.pl.bank_accounts ? ` (acct ${p.pl.bank_accounts.last4})` : ''}`
+  const how = (p: (typeof pays)[number]) => p.who_pays === 'richelle' && p.pl.bank_accounts ? `Direct debit, account ending ${p.pl.bank_accounts.last4}` : 'You pay'
   const short = (d: string) => new Date(d + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
-  const name = (d: string) => PLAN_DEPT[d]?.name ?? d
+  const name = (d: string) => PDF_DEPT[d] ?? d
   const rows = pays.map((p) => [esc(short(p.due_date)), esc(name(p.pl.department)), money(p.amount), esc(how(p))])
-  const youPay = pays.some((p) => p.who_pays === 'client'), wePay = pays.some((p) => p.who_pays !== 'client')
+  const youPay = pays.some((p) => how(p) === 'You pay'), wePay = pays.some((p) => how(p) !== 'You pay')
   const intro = `Here is your ${year} estimated tax payment plan. Paying these amounts on these dates keeps you on schedule with the IRS and the states.`
   const notes = [
-    wePay ? 'Payments marked "We pay" are made by our office from your account on the date shown.' : '',
+    wePay ? 'Direct debit payments are made by our office from your account on the date shown.' : '',
     youPay ? 'Please make the payments marked "You pay" on or before the date shown, and send us the confirmation.' : '',
   ].filter(Boolean)
   const sv = save > 0 ? `Paying on schedule saves you about ${money(save)} in underpayment penalties.` : ''
@@ -348,7 +351,7 @@ export function buildPlanReport(client: string, year: number, plans: PlanRow[], 
     subject: `Your ${year} estimated tax payment plan`,
     html: shellCard(P(`Dear ${esc(client)},`) + P(esc(intro)) + tableCard(['Date', 'Paid to', 'Amount', 'How'], rows, ['left', 'left', 'right', 'left'])
       + P(`<b>Total: ${money(total)}</b>`) + notes.map((n) => P(esc(n))).join('') + (sv ? P(esc(sv)) : '') + P(esc(end)) + P('Thank you,<br>Schapira CPA, P.C.')),
-    text: [`Dear ${client},`, '', intro, '', ...pays.map((p) => `- ${fmtDate(p.due_date)}, ${name(p.pl.department)}: ${money(p.amount)} (${how(p)})`), '', `Total: ${money(total)}`, '', ...notes, ...(sv ? [sv] : []), '', end, '', 'Thank you,', 'Schapira CPA, P.C.'].join('\n'),
+    text: [`Dear ${client},`, '', intro, '', ...pays.map((p) => `- ${short(p.due_date)}, ${name(p.pl.department)}: ${money(p.amount)} (${how(p)})`), '', `Total: ${money(total)}`, '', ...notes, ...(sv ? [sv] : []), '', end, '', 'Thank you,', 'Schapira CPA, P.C.'].join('\n'),
   }
 }
 async function planReport(db: DB, uid: string, body: { entity_id: string; year: number; to?: string[]; preview?: boolean; pdf?: { name: string; base64: string } }) {

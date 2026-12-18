@@ -1,4 +1,5 @@
 // Client PDF of a year's estimated payment plans: every payment by date, then one section per department.
+// Same payments and wording as the plan email (send-email buildPlanReport): missed and skipped payments are left out.
 import { jsPDF } from 'jspdf'
 import autoTable from 'jspdf-autotable'
 import { deptLabel } from './plans'
@@ -25,7 +26,7 @@ export function planPdf(client: string, year: number, plans: PdfPlan[], savings?
   doc.setFont('helvetica', 'bold').setFontSize(18).setTextColor(...ink).text(`${year} Estimated Tax Payments`, M, 108)
   doc.setFont('helvetica', 'normal').setFontSize(11).setTextColor(...grey).text(client, M, 128)
 
-  const all = plans.flatMap((pl) => pl.plan_payments.filter((p) => p.status !== 'missed').map((p) => ({ p, pl })))
+  const all = plans.flatMap((pl) => pl.plan_payments.filter((p) => p.status !== 'missed' && p.status !== 'skipped').map((p) => ({ p, pl })))
     .sort((a, b) => a.p.due_date.localeCompare(b.p.due_date))
   const total = all.reduce((s, x) => s + Number(x.p.amount), 0)
 

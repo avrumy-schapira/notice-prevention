@@ -336,7 +336,8 @@ export function buildPlanReport(client: string, year: number, plans: PlanRow[], 
     .sort((a, b) => a.due_date.localeCompare(b.due_date))
   const total = pays.reduce((s, p) => s + Number(p.amount), 0)
   const save = plans.filter((pl) => pl.show_savings).reduce((s, pl) => s + savingsFor(pl.plan_payments.filter((p) => p.status !== 'skipped' && p.status !== 'missed'), pl.schedule, pl.tax_year, ratePct), 0)
-  const method = (p: (typeof pays)[number]) => p.who_pays === 'richelle' && p.pl.bank_accounts ? `Direct debit, acct. ${p.pl.bank_accounts.last4}` : BY_CLIENT
+  // who makes each payment is set per payment: ours is a direct debit (account shown when one is on file)
+  const method = (p: (typeof pays)[number]) => p.who_pays === 'richelle' ? `Direct debit${p.pl.bank_accounts ? `, acct. ${p.pl.bank_accounts.last4}` : ''}` : BY_CLIENT
   const short = (d: string) => new Date(d + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
   const auth = (d: string) => AUTHORITY[d] ?? d
   // next payment date: everything due that day together
@@ -344,7 +345,7 @@ export function buildPlanReport(client: string, year: number, plans: PlanRow[], 
   const nextAmt = pays.filter((p) => p.due_date === nextDay).reduce((t, p) => t + Number(p.amount), 0)
   const hasDirect = pays.some((p) => method(p) !== BY_CLIENT), hasClient = pays.some((p) => method(p) === BY_CLIENT)
   const notes = [
-    hasDirect ? ['Direct debit', 'Our office submits the payment electronically from the account shown, on the date shown. Please make sure the funds are available.'] : null,
+    hasDirect ? ['Direct debit', 'Our office submits the payment electronically from your account on the date shown. Please make sure the funds are available.'] : null,
     hasClient ? ['Paid by client', 'Please submit the payment on or before the date shown and send us a copy of the confirmation.'] : null,
   ].filter(Boolean) as string[][]
   const sv = save > 0 ? `By paying on schedule, you avoid about ${money(save)} in underpayment penalties.` : ''

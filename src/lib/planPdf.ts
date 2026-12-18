@@ -13,7 +13,8 @@ export const AUTHORITY: Record<string, string> = { IRS: 'IRS', NY: 'New York Sta
 export const authority = (d: string) => AUTHORITY[d] ?? d
 export const DIRECT = 'Direct debit'
 export const BY_CLIENT = 'Paid by client'
-export const methodOf = (p: { who_pays: string }, bank: { last4: string } | null | undefined) => p.who_pays === 'richelle' && bank ? `${DIRECT}, acct. ${bank.last4}` : BY_CLIENT
+// who makes each payment is set per payment: ours is a direct debit (account shown when one is on file)
+export const methodOf = (p: { who_pays: string }, bank: { last4: string } | null | undefined) => p.who_pays === 'richelle' ? `${DIRECT}${bank ? `, acct. ${bank.last4}` : ''}` : BY_CLIENT
 
 const money = (n: number) => '$' + Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 const day = (d: string) => new Date(d + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
@@ -105,7 +106,7 @@ export function planPdf(client: string, year: number, plans: PdfPlan[], savings?
 
   // how the payments are made
   const notes: string[] = []
-  if (all.some(({ p, pl }) => methodOf(p, pl.bank_accounts) !== BY_CLIENT)) notes.push('Direct debit: our office submits the payment electronically from the account shown, on the date shown. Please make sure the funds are available.')
+  if (all.some(({ p, pl }) => methodOf(p, pl.bank_accounts) !== BY_CLIENT)) notes.push('Direct debit: our office submits the payment electronically from your account on the date shown. Please make sure the funds are available.')
   if (all.some(({ p, pl }) => methodOf(p, pl.bank_accounts) === BY_CLIENT)) notes.push('Paid by client: please submit the payment on or before the date shown and send us a copy of the confirmation.')
   if (notes.length) {
     y = lastY() + 26

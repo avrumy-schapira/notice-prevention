@@ -328,30 +328,55 @@ export function buildEstimatesDue(day: string, pays: EstPay[]) {
 type PlanRow = { department: string; schedule: string; tax_year: number; show_savings: boolean; who_pays: string; bank_accounts: { last4: string } | null
   plan_payments: { due_date: string; amount: number; status: string; who_pays: string }[] }
 // the same payments and wording as the client PDF (src/lib/planPdf.ts): missed and skipped payments are left out
-const PDF_DEPT: Record<string, string> = { IRS: 'Federal', NY: 'New York', NJ: 'New Jersey', NYS: 'New York State (CT-400)', NYC: 'New York City (NYC-400)',
-  'NJ CBT': 'New Jersey (CBT-150)', 'NYC UBT': 'NYC UBT (NYC-5UB)', 'PTET NY': 'PTET (New York)' }
-export function buildPlanReport(client: string, year: number, plans: PlanRow[], ratePct: number) {
+const AUTHORITY: Record<string, string> = { IRS: 'IRS', NY: 'New York State', NJ: 'New Jersey', NYS: 'New York State', NYC: 'New York City',
+  'NJ CBT': 'New Jersey', 'NYC UBT': 'New York City (UBT)', 'PTET NY': 'New York State (PTET)' }
+const BY_CLIENT = 'Paid by client'
+export function buildPlanReport(client: string, year: number, plans: PlanRow[], ratePct: number, today = new Date().toISOString().slice(0, 10)) {
   const pays = plans.flatMap((pl) => pl.plan_payments.filter((p) => p.status !== 'missed' && p.status !== 'skipped').map((p) => ({ ...p, pl })))
     .sort((a, b) => a.due_date.localeCompare(b.due_date))
   const total = pays.reduce((s, p) => s + Number(p.amount), 0)
-  const save = plans.filter((pl) => pl.show_savings).reduce((s, pl) => s + savingsFor(pl.plan_payments.filter((p) => p.status !== 'skipped'), pl.schedule, pl.tax_year, ratePct), 0)
-  const how = (p: (typeof pays)[number]) => p.who_pays === 'richelle' && p.pl.bank_accounts ? `Direct debit, account ending ${p.pl.bank_accounts.last4}` : 'You pay'
+  const save = plans.filter((pl) => pl.show_savings).reduce((s, pl) => s + savingsFor(pl.plan_payments.filter((p) => p.status !== 'skipped' && p.status !== 'missed'), pl.schedule, pl.tax_year, ratePct), 0)
+  const method = (p: (typeof pays)[number]) => p.who_pays === 'richelle' && p.pl.bank_accounts ? `Direct debit, acct. ${p.pl.bank_accounts.last4}` : BY_CLIENT
   const short = (d: string) => new Date(d + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
-  const name = (d: string) => PDF_DEPT[d] ?? d
-  const rows = pays.map((p) => [esc(short(p.due_date)), esc(name(p.pl.department)), money(p.amount), esc(how(p))])
-  const youPay = pays.some((p) => how(p) === 'You pay'), wePay = pays.some((p) => how(p) !== 'You pay')
-  const intro = `Here is your ${year} estimated tax payment plan. Paying these amounts on these dates keeps you on schedule with the IRS and the states.`
+  const auth = (d: string) => AUTHORITY[d] ?? d
+  // next payment date: everything due that day together
+  const nextDay = pays.find((p) => p.due_date >= today)?.due_date
+  const nextAmt = pays.filter((p) => p.due_date === nextDay).reduce((t, p) => t + Number(p.amount), 0)
+  const hasDirect = pays.some((p) => method(p) !== BY_CLIENT), hasClient = pays.some((p) => method(p) === BY_CLIENT)
   const notes = [
-    wePay ? 'Direct debit payments are made by our office from your account on the date shown.' : '',
-    youPay ? 'Please make the payments marked "You pay" on or before the date shown, and send us the confirmation.' : '',
-  ].filter(Boolean)
-  const sv = save > 0 ? `Paying on schedule saves you about ${money(save)} in underpayment penalties.` : ''
-  const end = 'The full plan is attached as a PDF. Please let us know if anything should change.'
+    hasDirect ? ['Direct debit', 'Our office submits the payment electronically from the account shown, on the date shown. Please make sure the funds are available.'] : null,
+    hasClient ? ['Paid by client', 'Please submit the payment on or before the date shown and send us a copy of the confirmation.'] : null,
+  ].filter(Boolean) as string[][]
+  const sv = save > 0 ? `By paying on schedule, you avoid about ${money(save)} in underpayment penalties.` : ''
+  const intro = `Please find below your ${year} estimated tax payment plan. Making these payments on the dates shown keeps you current with the tax authorities throughout the year.`
+  const end = 'The plan is also attached as a PDF. Please let us know if anything should change.'
+
+  // summary tiles
+  const tile = (label: string, value: string, sub = '') => `<td width="33%" valign="top" style="padding:14px 16px;background:#f6f7f9;border:1px solid #e4e4e7;border-radius:8px;">
+<div style="font-size:12px;color:#71717a;">${label}</div><div style="font-size:18px;font-weight:bold;color:#18181b;padding-top:4px;">${value}</div>${sub ? `<div style="font-size:12px;color:#71717a;padding-top:2px;">${sub}</div>` : ''}</td>`
+  const gap = '<td width="10" style="font-size:0;">&nbsp;</td>'
+  const tiles = `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:4px 0 24px 0;"><tr>
+${tile(`Total for ${year}`, money(total))}${gap}${tile('Number of payments', String(pays.length))}${gap}${tile('Next payment', nextDay ? short(nextDay) : '—', nextDay ? money(nextAmt) : '')}</tr></table>`
+  // schedule
+  const th = (t: string, al = 'left') => `<th align="${al}" style="padding:8px 10px;font-size:12px;font-weight:normal;color:#71717a;border-bottom:1px solid #d4d4d8;">${t}</th>`
+  const td = (t: string, al = 'left', extra = '') => `<td align="${al}" style="padding:10px;font-size:14px;border-bottom:1px solid #f0f0f2;${extra}">${t}</td>`
+  const sched = `<div style="font-size:15px;font-weight:bold;padding:0 0 6px 0;">Payment schedule</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;margin:0 0 22px 0;">
+<tr>${th('Date')}${th('Tax authority')}${th('Amount', 'right')}${th('Payment method')}</tr>
+${pays.map((p) => `<tr>${td(esc(short(p.due_date)), 'left', 'white-space:nowrap;')}${td(esc(auth(p.pl.department)), 'left', 'white-space:nowrap;')}${td(money(p.amount), 'right', 'white-space:nowrap;')}${td(esc(method(p)), 'left', 'color:#52525b;white-space:nowrap;')}</tr>`).join('')}
+<tr>${td('<b>Total</b>', 'left', 'background:#f6f7f9;border-bottom:0;')}${td('', 'left', 'background:#f6f7f9;border-bottom:0;')}${td(`<b>${money(total)}</b>`, 'right', 'background:#f6f7f9;border-bottom:0;white-space:nowrap;')}${td('', 'left', 'background:#f6f7f9;border-bottom:0;')}</tr></table>`
+  const how = notes.length ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 20px 0;"><tr><td style="padding:16px 18px;background:#f6f7f9;border:1px solid #e4e4e7;border-radius:8px;">
+<div style="font-size:14px;font-weight:bold;padding-bottom:6px;">How the payments are made</div>
+${notes.map(([h, t]) => `<div style="font-size:14px;line-height:1.55;padding-top:4px;"><b>${h}:</b> ${esc(t)}</div>`).join('')}</td></tr></table>` : ''
+  const savings = sv ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 20px 0;"><tr><td style="padding:12px 18px;background:#ecfdf5;border:1px solid #a7f3d0;border-radius:8px;font-size:14px;color:#065f46;">${esc(sv)}</td></tr></table>` : ''
+  const title = `<div style="font-size:20px;font-weight:bold;color:#18181b;">${year} Estimated Tax Payment Plan</div><div style="font-size:14px;color:#71717a;padding:2px 0 18px 0;">${esc(client)}</div>`
+
   return {
     subject: `Your ${year} estimated tax payment plan`,
-    html: shellCard(P(`Dear ${esc(client)},`) + P(esc(intro)) + tableCard(['Date', 'Paid to', 'Amount', 'How'], rows, ['left', 'left', 'right', 'left'])
-      + P(`<b>Total: ${money(total)}</b>`) + notes.map((n) => P(esc(n))).join('') + (sv ? P(esc(sv)) : '') + P(esc(end)) + P('Thank you,<br>Schapira CPA, P.C.')),
-    text: [`Dear ${client},`, '', intro, '', ...pays.map((p) => `- ${short(p.due_date)}, ${name(p.pl.department)}: ${money(p.amount)} (${how(p)})`), '', `Total: ${money(total)}`, '', ...notes, ...(sv ? [sv] : []), '', end, '', 'Thank you,', 'Schapira CPA, P.C.'].join('\n'),
+    html: shellCard(title + P(`Dear ${esc(client)},`) + P(esc(intro)) + tiles + sched + how + savings + P(esc(end)) + P('Sincerely,<br>Schapira CPA, P.C.')),
+    text: [`Dear ${client},`, '', intro, '', `Total for ${year}: ${money(total)} in ${pays.length} payments.`, '', 'Payment schedule:',
+      ...pays.map((p) => `- ${short(p.due_date)}  ${auth(p.pl.department)}  ${money(p.amount)}  (${method(p)})`), `Total: ${money(total)}`, '',
+      ...notes.map(([h, t]) => `${h}: ${t}`), ...(sv ? ['', sv] : []), '', end, '', 'Sincerely,', 'Schapira CPA, P.C.'].join('\n'),
   }
 }
 async function planReport(db: DB, uid: string, body: { entity_id: string; year: number; to?: string[]; preview?: boolean; pdf?: { name: string; base64: string } }) {

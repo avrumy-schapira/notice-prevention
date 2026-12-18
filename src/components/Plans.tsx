@@ -147,7 +147,7 @@ function PlanModal({ plan, rate, onClose, onChanged, siblings }: { plan: Plan; r
   }
   // the client's PDF: every plan of this entity for the year
   const pdf = () => planPdf(plan.entities?.name ?? 'Client', plan.tax_year, siblings,
-    siblings.filter((x) => x.show_savings).reduce((s, x) => s + penaltySavings(x.plan_payments, x.schedule, x.tax_year, rate), 0))
+    siblings.filter((x) => x.show_savings).reduce((s, x) => s + penaltySavings(x.plan_payments.filter((p) => p.status !== 'skipped' && p.status !== 'missed'), x.schedule, x.tax_year, rate), 0))
   const [recording, setRecording] = useState(false)
   // skip a payment: its amount moves to the later payments (total stays) or is dropped
   const [skipping, setSkipping] = useState<PlanPayment | null>(null)
@@ -284,7 +284,7 @@ function PlanModal({ plan, rate, onClose, onChanged, siblings }: { plan: Plan; r
         <div className="flex gap-2"><Button onClick={() => setRecording(true)}><Plus />Record payment</Button><Button onClick={pdf} title={`All ${plan.tax_year} plans for this client`}><FileDown />Client PDF</Button>
           {isAdmin && <Button variant="primary" onClick={() => setEmailing(true)}><Mail />{plan.emailed_at ? 'Email client again' : 'Email client'}</Button>}<Button onClick={onClose}>Close</Button></div></div>
       {emailing && <EmailPlan entityId={plan.entity_id} year={plan.tax_year} client={plan.entities?.name ?? 'Client'} makePdf={() => planPdf(plan.entities?.name ?? 'Client', plan.tax_year, siblings,
-        siblings.filter((x) => x.show_savings).reduce((s, x) => s + penaltySavings(x.plan_payments.filter((p) => p.status !== 'skipped'), x.schedule, x.tax_year, rate), 0), true)}
+        siblings.filter((x) => x.show_savings).reduce((s, x) => s + penaltySavings(x.plan_payments.filter((p) => p.status !== 'skipped' && p.status !== 'missed'), x.schedule, x.tax_year, rate), 0), true)}
         onClose={() => setEmailing(false)} onSent={() => { setEmailing(false); onChanged() }} />}
       {recording && <RecordPayment entityId={plan.entity_id} year={plan.tax_year} department={plan.department} lockYear onClose={() => setRecording(false)} onSaved={onChanged} />}
     </Modal>

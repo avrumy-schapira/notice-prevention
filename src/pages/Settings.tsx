@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Mail } from 'lucide-react'
+import { Mail, Plus, Trash2 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { dateTime } from '../lib/format'
 import { Button, Card, PageHeader, SectionTitle, Sub, Table, Td, Tr, control } from '../components/ui'
@@ -135,38 +135,80 @@ function Templates() {
   )
 }
 
-type User = { id: string; email: string; full_name: string | null; role: string; is_owner: boolean; created_at: string }
-const userRole = (u: User) => (u.is_owner ? 'owner' : u.role === 'admin' ? 'admin' : 'viewer')
-const ROLE_HINT: Record<string, string> = { owner: 'Everything, including Settings', admin: 'All work and client emails, no Settings', viewer: 'Clients and payments, no Work, no Settings' }
+type User = { email: string; full_name: string | null; role: string; is_owner: boolean; title: string | null; id?: string; signedIn: boolean }
+const userRole = (u: { role: string; is_owner: boolean }) => (u.is_owner ? 'owner' : u.role === 'admin' ? 'admin' : u.role === 'manager' ? 'officer' : 'staff')
+const USER_ROLES: [string, string, string][] = [
+  ['owner', 'Owner', 'Everything, including Settings and the agent'],
+  ['admin', 'Admin', 'Work and all its actions (pull, email, DocuSign, the agent); no Settings'],
+  ['officer', 'Officer', 'Everything staff sees, and can view Work (no actions)'],
+  ['staff', 'Staff', 'Clients, year pages and payments; no Work, no Settings'],
+]
 
+// people and their access: set ahead by email, applied when they first sign in with Google
 function Users() {
   const { session } = useAuth()
   const [rows, setRows] = useState<User[] | null>(null)
-  const load = () => supabase.from('profiles').select('id, email, full_name, role, is_owner, created_at').order('email').then(({ data }) => setRows((data as User[]) ?? []))
+  const [adding, setAdding] = useState<{ email: string; full_name: string; role: string; title: string } | null>(null)
+  const [err, setErr] = useState<string | null>(null)
+  const load = async () => {
+    const [p, i] = await Promise.all([
+      supabase.from('profiles').select('id, email, full_name, role, is_owner, title').order('email'),
+      supabase.from('user_invites').select('email, full_name, role, is_owner, title').order('email'),
+    ])
+    const prof = (p.data ?? []) as (User & { id: string })[]
+    const inv = ((i.data ?? []) as User[]).filter((x) => !prof.some((y) => y.email === x.email))
+    setRows([...prof.map((x) => ({ ...x, signedIn: true })), ...inv.map((x) => ({ ...x, signedIn: false }))].sort((a, b) => a.email.localeCompare(b.email)))
+  }
   useEffect(() => { load() }, [])
-  const set = async (u: User, role: string) => {
-    const { error } = await supabase.rpc('set_user_role', { p_user: u.id, p_role: role })
-    if (error) alert(error.message)
+  const save = async (u: { email: string; full_name: string | null; title: string | null }, role: string) => {
+    setErr(null)
+    const { error } = await supabase.rpc('save_user_invite', { p_email: u.email, p_name: u.full_name ?? '', p_role: role, p_title: u.title ?? '' })
+    if (error) return setErr(error.message)
+    setAdding(null); load()
+  }
+  const remove = async (u: User) => {
+    if (!confirm(`Remove ${u.email}? They haven't signed in yet.`)) return
+    const { error } = await supabase.rpc('delete_user_invite', { p_email: u.email })
+    if (error) return alert(error.message)
     load()
   }
   return (
     <>
+      <div className="mb-3 flex justify-end"><Button variant="primary" onClick={() => setAdding({ email: '', full_name: '', role: 'staff', title: '' })}><Plus />Add person</Button></div>
       <Card>
-        <Table cols={[['User'], ['Access', '200px'], ['', '320px']]}>
+        <Table cols={[['Person'], ['Title', '130px'], ['Access', '170px'], ['', '360px']]}>
           {(rows ?? []).map((u) => (
-            <Tr key={u.id}>
-              <Td><div className="font-medium">{u.full_name ?? u.email.split('@')[0]}</div><Sub>{u.email}</Sub></Td>
+            <Tr key={u.email}>
+              <Td><div className="font-medium">{u.full_name ?? u.email.split('@')[0]}</div><Sub>{u.email}{!u.signedIn && ' · not signed in yet'}</Sub></Td>
+              <Td className="text-zinc-600">{u.title ?? '—'}</Td>
               <Td>
-                <select className={`${control} w-40`} value={userRole(u)} disabled={u.id === session?.user.id} onChange={(e) => set(u, e.target.value)}>
-                  <option value="owner">Owner</option><option value="admin">Admin</option><option value="viewer">Viewer</option>
+                <select className={`${control} w-36`} value={userRole(u)} disabled={u.id === session?.user.id} onChange={(e) => save(u, e.target.value)}>
+                  {USER_ROLES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
                 </select>
               </Td>
-              <Td className="text-xs text-zinc-500">{ROLE_HINT[userRole(u)]}</Td>
+              <Td className="text-xs text-zinc-500"><span className="flex items-center justify-between gap-2">{USER_ROLES.find((r) => r[0] === userRole(u))?.[2]}
+                {!u.signedIn && <button onClick={() => remove(u)} className="text-zinc-400 hover:text-red-600" title="Remove"><Trash2 className="h-4 w-4" /></button>}</span></Td>
             </Tr>
           ))}
         </Table>
       </Card>
-      <p className="mt-3 text-xs text-zinc-500">Anyone with a @schapiracpa.com Google account shows here after their first sign-in, as Viewer.</p>
+      {err && <p className="mt-2 text-sm text-red-600">{err}</p>}
+      <p className="mt-3 text-xs text-zinc-500">People sign in with their @schapiracpa.com Google account. Someone not listed here gets Staff access at first sign-in.</p>
+      {adding && (
+        <Modal title="Add person" onClose={() => setAdding(null)}>
+          <div className="space-y-3">
+            <Field label="Email"><input className={inputCls} value={adding.email} onChange={(e) => setAdding({ ...adding, email: e.target.value })} placeholder="name@schapiracpa.com" /></Field>
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Name"><input className={inputCls} value={adding.full_name} onChange={(e) => setAdding({ ...adding, full_name: e.target.value })} /></Field>
+              <Field label="Title"><input className={inputCls} value={adding.title} onChange={(e) => setAdding({ ...adding, title: e.target.value })} placeholder="e.g. Preparer" /></Field>
+            </div>
+            <Field label="Access"><select className={inputCls} value={adding.role} onChange={(e) => setAdding({ ...adding, role: e.target.value })}>
+              {USER_ROLES.map(([v, l, h]) => <option key={v} value={v}>{l}: {h}</option>)}</select></Field>
+            {err && <p className="text-sm text-red-600">{err}</p>}
+            <div className="flex justify-end gap-2 border-t border-zinc-100 pt-4"><Button onClick={() => setAdding(null)}>Cancel</Button><Button variant="primary" onClick={() => save(adding, adding.role)}>Save</Button></div>
+          </div>
+        </Modal>
+      )}
     </>
   )
 }

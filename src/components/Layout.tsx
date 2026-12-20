@@ -8,9 +8,9 @@ import { checksOff } from '../lib/progress'
 export function Layout() {
   const { profile } = useAuth()
   useEffect(() => { supabase.from('check_settings').select('code').eq('enabled', false).then(({ data }) => { checksOff.clear(); for (const r of data ?? []) checksOff.add(r.code) }) }, [])
-  // Owner: everything. Admin: work + emails. Everyone else: no Work, no Settings
-  const admin = profile?.role === 'admin'
-  const roleName = profile?.is_owner ? 'Owner' : admin ? 'Admin' : 'Viewer'
+  // Owner: everything. Admin: Work and its actions. Officer: sees Work. Staff: no Work, no Settings
+  const admin = profile?.role === 'admin' || profile?.role === 'manager'
+  const roleName = profile?.is_owner ? 'Owner' : profile?.role === 'admin' ? 'Admin' : profile?.role === 'manager' ? 'Officer' : 'Staff'
   const item = ({ isActive }: { isActive: boolean }) =>
     `flex h-10 items-center gap-3 rounded-lg px-3 text-[14px] font-medium transition-colors [&>svg]:h-[18px] [&>svg]:w-[18px] ${isActive ? 'bg-zinc-100 text-zinc-900' : 'text-zinc-600 hover:bg-zinc-50 hover:text-zinc-900'}`
 

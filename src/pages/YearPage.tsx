@@ -126,7 +126,7 @@ export function YearPage() {
               <Card key={st} className="flex h-16 items-center justify-between px-5">
                 <span className="flex items-center gap-3 text-sm"><span className="w-20 text-zinc-500">{st === 'extension' ? 'Extension' : 'Return'}</span>
                   {f ? <StatusBadge status={f.status} /> : <span className="text-zinc-400">Not in yet</span>}</span>
-                {isAdmin && <Link to={`/entity/${id}/${year}/work?stage=${st}`} className="flex items-center gap-1.5 rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-sm font-medium hover:bg-zinc-50">Open<ArrowRight className="h-4 w-4" /></Link>}
+                {(isAdmin || profile?.role === 'manager') && <Link to={`/entity/${id}/${year}/work?stage=${st}`} className="flex items-center gap-1.5 rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-sm font-medium hover:bg-zinc-50">Open<ArrowRight className="h-4 w-4" /></Link>}
               </Card>
             )
           })}

@@ -37,7 +37,8 @@ export function Workload() {
 
   const open = async (w: W) => {
     if (!w.entity_id || !w.tax_year) return
-    if (profile?.role !== 'admin') return nav(`/entity/${w.entity_id}`)
+    // an officer sees the work but doesn't start it
+    if (profile?.role !== 'admin') return nav(`/entity/${w.entity_id}/${w.tax_year}/work?stage=${w.stage ?? 'return'}`)
     const stage = w.stage ?? 'return'
     const { error } = await supabase.from('filings').insert({ entity_id: w.entity_id, tax_year: w.tax_year, stage })
     if (error && !error.message.includes('duplicate')) return alert(error.message)

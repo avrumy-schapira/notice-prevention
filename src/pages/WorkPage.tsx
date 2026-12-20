@@ -26,7 +26,7 @@ export function WorkPage() {
   }
   const [stage, setStage] = useTab(STAGES, 'stage')
 
-  if (profile && profile.role !== 'admin') return <Navigate to={`/entity/${id}/${year}`} replace />
+  if (profile && profile.role !== 'admin' && profile.role !== 'manager') return <Navigate to={`/entity/${id}/${year}`} replace />
   if (!info) return <Card><Loading /></Card>
   const current = info.filings.find((f) => f.tax_year === Number(year) && f.stage === stage)
 

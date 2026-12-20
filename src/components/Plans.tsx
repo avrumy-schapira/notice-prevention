@@ -295,21 +295,42 @@ function PlanModal({ plan, rate, onClose, onChanged, siblings }: { plan: Plan; r
 function EmailPlan({ entityId, year, client, makePdf, onClose, onSent }: {
   entityId: string; year: number; client: string; makePdf: () => { name: string; base64: string } | null; onClose: () => void; onSent: () => void
 }) {
-  const [to, setTo] = useState('')
+  // To starts empty; the client's addresses are suggested under it (same as the return emails)
+  const [to, setTo] = useState<string[]>([])
+  const [typed, setTyped] = useState('')
+  const [suggest, setSuggest] = useState<{ email: string; name?: string }[]>([])
   const [prev, setPrev] = useState<{ subject: string; html: string } | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const isEmail = (x: string) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x)
   useEffect(() => {
-    Promise.all([
-      supabase.from('entities').select('email').eq('id', entityId).single(),
-      supabase.from('email_recipients').select('email').eq('entity_id', entityId),
-    ]).then(([e, r]) => setTo([...new Set([(e.data as { email: string | null } | null)?.email, ...((r.data ?? []) as { email: string }[]).map((x) => x.email)].filter(Boolean))].join(', ')))
+    (async () => {
+      const { data: saved } = await supabase.from('email_recipients').select('email').eq('entity_id', entityId)
+      const { data: e } = await supabase.from('entities').select('email, name, client_group_id').eq('id', entityId).single()
+      const rows: { email: string | null; name?: string }[] = [...((saved ?? []) as { email: string }[]).map((x) => ({ email: x.email }))]
+      if (e) rows.push(e as { email: string | null; name: string })
+      if (e?.client_group_id) {
+        const { data: g } = await supabase.from('entities').select('email, name').eq('client_group_id', e.client_group_id).neq('id', entityId).not('email', 'is', null)
+        rows.push(...((g ?? []) as { email: string | null; name: string }[]))
+      }
+      const seen = new Set<string>()
+      setSuggest(rows.filter((r) => r.email).map((r) => ({ email: r.email!.trim().toLowerCase(), name: r.name }))
+        .filter((r) => isEmail(r.email) && !seen.has(r.email) && !!seen.add(r.email)))
+    })()
     supabase.functions.invoke('send-email', { body: { kind: 'plan_report', entity_id: entityId, year, preview: true } })
       .then(({ data, error }) => data?.error || error ? setErr(data?.error ?? error?.message) : setPrev(data))
-  }, [entityId, year])
+  }, [entityId, year]) // eslint-disable-line react-hooks/exhaustive-deps
+  const add = (list = typed) => {
+    const parts = list.split(/[,;\s]+/).map((x) => x.trim().toLowerCase()).filter(Boolean)
+    setTo((t) => [...new Set([...t, ...parts.filter(isEmail)])]); setTyped(parts.filter((x) => !isEmail(x)).join(' '))
+  }
+  const more = suggest.filter((x) => !to.includes(x.email))
   const send = async () => {
-    setErr(null); setBusy(true)
-    const { data, error } = await supabase.functions.invoke('send-email', { body: { kind: 'plan_report', entity_id: entityId, year, to: to.split(/[,;\s]+/).filter(Boolean), pdf: makePdf() } })
+    setErr(null)
+    const all = [...new Set([...to, ...typed.split(/[,;\s]+/).map((x) => x.trim().toLowerCase()).filter(isEmail)])]
+    if (!all.length) return setErr('Add at least one email.')
+    setBusy(true)
+    const { data, error } = await supabase.functions.invoke('send-email', { body: { kind: 'plan_report', entity_id: entityId, year, to: all, pdf: makePdf() } })
     setBusy(false)
     if (error || data?.error) return setErr(data?.error ?? error?.message ?? 'Not sent.')
     alert(`Sent to ${(data.to as string[]).join(', ')} from ${data.from}.`)
@@ -318,12 +339,30 @@ function EmailPlan({ entityId, year, client, makePdf, onClose, onSent }: {
   return (
     <Modal wide="md" title={`Email the ${year} plan to ${client}`} onClose={onClose}>
       <div className="space-y-4">
-        <Field label="To"><input className={inputCls} value={to} onChange={(e) => setTo(e.target.value)} placeholder="client@example.com" /></Field>
+        <div>
+          <div className={`${inputCls} flex h-auto min-h-10 flex-wrap items-center gap-1.5 py-1.5`}>
+            <span className="text-sm text-zinc-500">To</span>
+            {to.map((x) => (
+              <span key={x} className="inline-flex h-6 items-center gap-1 rounded-md bg-zinc-100 pl-2 pr-1 text-xs">{x}
+                <button onClick={() => setTo(to.filter((y) => y !== x))} className="text-zinc-400 hover:text-zinc-900"><X className="h-3 w-3" /></button></span>
+            ))}
+            <input className="min-w-40 flex-1 bg-transparent text-sm outline-none" value={typed} placeholder={to.length ? '' : 'name@example.com'}
+              onChange={(x) => setTyped(x.target.value)} onBlur={() => add()} onKeyDown={(x) => { if (['Enter', ',', ';', ' '].includes(x.key)) { x.preventDefault(); add() } }} />
+          </div>
+          {more.length > 0 && (
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {more.map((x) => (
+                <button key={x.email} type="button" title={x.name} onClick={() => setTo([...to, x.email])}
+                  className="h-6 rounded-md border border-dashed border-zinc-300 px-2 text-xs text-zinc-600 hover:border-zinc-900 hover:text-zinc-900">+ {x.email}</button>
+              ))}
+            </div>
+          )}
+        </div>
         <div className="text-sm"><span className="text-zinc-500">Subject </span>{prev?.subject ?? '…'}</div>
         <div className="h-[420px] overflow-hidden rounded-lg border border-zinc-200">{prev ? <iframe title="Email preview" srcDoc={prev.html} className="h-full w-full" /> : <div className="p-4 text-sm text-zinc-400">Loading preview…</div>}</div>
         <p className="text-xs text-zinc-500">The plan PDF is attached.</p>
         {err && <p className="text-sm text-red-600">{err}</p>}
-        <div className="flex justify-end gap-2 border-t border-zinc-100 pt-4"><Button onClick={onClose}>Cancel</Button><Button variant="primary" disabled={busy || !prev || !to.trim()} onClick={send}><Mail />{busy ? 'Sending…' : 'Send'}</Button></div>
+        <div className="flex justify-end gap-2 border-t border-zinc-100 pt-4"><Button onClick={onClose}>Cancel</Button><Button variant="primary" disabled={busy || !prev || (!to.length && !typed.trim())} onClick={send}><Mail />{busy ? 'Sending…' : 'Send'}</Button></div>
       </div>
     </Modal>
   )

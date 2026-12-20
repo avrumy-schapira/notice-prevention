@@ -136,11 +136,11 @@ function Templates() {
 }
 
 type User = { email: string; full_name: string | null; role: string; is_owner: boolean; title: string | null; id?: string; signedIn: boolean }
-const userRole = (u: { role: string; is_owner: boolean }) => (u.is_owner ? 'owner' : u.role === 'admin' ? 'admin' : u.role === 'manager' ? 'officer' : 'staff')
+const userRole = (u: { role: string; is_owner: boolean }) => (u.is_owner ? 'owner' : u.role === 'admin' ? 'admin' : u.role === 'manager' ? 'manager' : 'staff')
 const USER_ROLES: [string, string, string][] = [
   ['owner', 'Owner', 'Everything, including Settings and the agent'],
   ['admin', 'Admin', 'Work and all its actions (pull, email, DocuSign, the agent); no Settings'],
-  ['officer', 'Officer', 'Everything staff sees, and can view Work (no actions)'],
+  ['manager', 'Manager', 'Everything staff sees, and can view Work (no actions)'],
   ['staff', 'Staff', 'Clients, year pages and payments; no Work, no Settings'],
 ]
 

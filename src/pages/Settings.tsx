@@ -86,7 +86,7 @@ function AutoSwitch() {
     <Card className="flex items-center gap-4 p-5">
       <div className="min-w-0 flex-1">
         <div className="text-sm font-medium">Automatic emails are {on === null ? '…' : on ? <span className="text-emerald-700">on</span> : <span className="text-zinc-900">off</span>}</div>
-        <div className="text-xs text-zinc-500">Every morning: a reminder before each payment date, and “did it go through” after (days set in General). Payments with no date use the return / extension due date. Each return also has its own switch.</div>
+        <div className="text-xs text-zinc-500">The master switch for every automatic email. Off means nothing is sent automatically. Each morning, for returns and extensions: one reminder per return before its payments (each return can turn its reminder off), and one “did it go through” after (always). Days are set in General. Estimated payment reminders go only for plans that have them turned on.</div>
       </div>
       <Button variant={on ? 'secondary' : 'primary'} disabled={on === null} onClick={flip}>{on ? 'Turn off' : 'Turn on'}</Button>
     </Card>

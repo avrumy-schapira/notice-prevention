@@ -44,8 +44,8 @@ export function UpcomingPayments() {
       <PageHeader title="Upcoming payments" sub="Estimated payments we make from the client’s account. Payments the client makes himself are not listed." />
       <div className="mb-5 flex flex-wrap items-center gap-2">
         <SearchBox value={q} onChange={setQ} placeholder="Search client" width="w-64" />
-        <Select value={dept} onChange={setDept} width="w-48"><option value="">All departments</option>{depts.map((d) => <option key={d} value={d}>{deptLabel(d)}</option>)}</Select>
-        <Select value={range} onChange={setRange} width="w-44"><option value="7">Next 7 days</option><option value="30">Next 30 days</option><option value="90">Next 90 days</option><option value="400">Rest of the year</option></Select>
+        <Select value={dept} onChange={setDept} width="w-48"><option value="">All Departments</option>{depts.map((d) => <option key={d} value={d}>{deptLabel(d)}</option>)}</Select>
+        <Select value={range} onChange={setRange} width="w-44"><option value="7">Next 7 Days</option><option value="30">Next 30 Days</option><option value="90">Next 90 Days</option><option value="400">Rest of the Year</option></Select>
       </div>
       {!rows ? <Card><Loading /></Card> : !groups.length ? <Card><Empty title="No payments due">Plans are set up on an entity’s year page.</Empty></Card> : (
         <div className="space-y-8">

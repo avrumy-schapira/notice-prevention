@@ -509,12 +509,12 @@ export function FilingPanel({ filingId }: { filingId: string }) {
 
       <section>
         <SectionTitle right={
-          <button onClick={isAdmin ? toggleAuto : undefined} disabled={!isAdmin} title={isAdmin ? 'Reminder 3 days before, “did it go through” a week after' : ''}
+          <button onClick={isAdmin ? toggleAuto : undefined} disabled={!isAdmin} title="One email for the whole return, 3 days before the payments. “Did it go through” a week after is always sent."
             className="inline-flex h-9 items-center gap-2 rounded-lg border border-zinc-300 bg-white px-3 text-sm font-medium hover:bg-zinc-50 disabled:cursor-default">
             <span className={`relative h-5 w-9 rounded-full transition-colors ${f.auto_emails ? 'bg-zinc-900' : 'bg-zinc-300'}`}>
               <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-all ${f.auto_emails ? 'left-[18px]' : 'left-0.5'}`} />
             </span>
-            Automatic emails {f.auto_emails ? 'on' : 'off'}
+            Reminder 3 days before {f.auto_emails ? 'on' : 'off'}
           </button>
         }>Payments</SectionTitle>
         <Card>

@@ -65,15 +65,16 @@ function build(kind: string, tpl: Tpl, client: string, year: number, stage: stri
   const Filing = stage === 'extension' ? `${year} Tax Extension` : `${year} Tax Return`
   let due = due0
   let day: string | null = onlyDate ?? null
+  // the reminder: one email for the whole return, every payment from the first coming date on
+  let laterToo = false
   if (kind === 'reminder') {
-    if (!day) {
-      const dates = [...new Set(due0.map((l) => l.payment_date).filter(Boolean))].sort() as string[]
-      day = dates.find((d) => d >= new Date().toISOString().slice(0, 10)) ?? dates[0] ?? null
-    }
-    if (day) due = due0.filter((l) => (l.payment_date ?? day) === day)
+    const dates = [...new Set(due0.map((l) => l.payment_date).filter(Boolean))].sort() as string[]
+    if (!day) day = dates.find((d) => d >= new Date().toISOString().slice(0, 10)) ?? dates[0] ?? null
+    if (day) due = due0.filter((l) => (l.payment_date ?? day)! >= day!)
+    laterToo = new Set(due.map((l) => l.payment_date ?? day)).size > 1
   }
   if (kind === 'paid_check') due = due0.filter((l) => l.payment_status === 'pending')
-  const dateTxt = day ? fmtDate(day) : (due[0]?.payment_date ? fmtDate(due[0].payment_date) : 'the due date')
+  const dateTxt = day ? fmtDate(day) + (laterToo ? ' and later' : '') : (due[0]?.payment_date ? fmtDate(due[0].payment_date) : 'the due date')
 
   // one line per payment: [before the amount, amount, after]
   const tag = (l: Line) => kind === 'update' ? ` (${l.sent_amount == null ? 'new' : 'updated'})` : ''
@@ -81,8 +82,8 @@ function build(kind: string, tpl: Tpl, client: string, year: number, stage: stri
     if (l.direction === 'refund') return [`Refund from ${pName(l)}${tag(l)}: `, money(l.amount), l.bank_last4 ? `, deposited to your account ending ${l.bank_last4}` : ', mailed to you as a paper check']
     if (kind === 'paid_check') return [`${pName(l)}: `, money(l.amount), l.payment_date ? ` on ${fmtDate(l.payment_date)}` : '']
     const how = l.method === 'efw'
-      ? ` by direct debit from your account ending ${l.bank_last4 ?? '—'}${kind === 'reminder' ? '' : l.payment_date ? ` on ${fmtDate(l.payment_date)}` : ' when the return is filed'}`
-      : `, which you pay yourself${kind !== 'reminder' && l.payment_date ? ` by ${fmtDate(l.payment_date)}` : ''}`
+      ? ` by direct debit from your account ending ${l.bank_last4 ?? '—'}${kind === 'reminder' && !laterToo ? '' : l.payment_date ? ` on ${fmtDate(l.payment_date)}` : ' when the return is filed'}`
+      : `, which you pay yourself${(kind !== 'reminder' || laterToo) && l.payment_date ? ` by ${fmtDate(l.payment_date)}` : ''}`
     return [`${pName(l)}${kind === 'reminder' ? '' : ` (${l.tax_type})`}${tag(l)}: `, money(l.amount), how]
   }
   // self-pay lines end with where to pay
@@ -106,7 +107,9 @@ function build(kind: string, tpl: Tpl, client: string, year: number, stage: stri
     money(l.amount), METHOD[l.method ?? ''] ?? 'Check', l.method === 'efw' && l.bank_last4 ? `ending ${l.bank_last4}` : '—', l.payment_date ? fmtDate(l.payment_date) : (l.method === 'efw' ? 'When filed' : '—')]
   let cardHtml = ''
   if (kind === 'paid_check') cardHtml = tableCard(['Department', 'Amount', 'Date'], due.map((l) => [payRow(l)[0], money(l.amount), l.payment_date ? fmtDate(l.payment_date) : '—']), ['left', 'right', 'left'])
-  else if (kind === 'reminder') cardHtml = tableCard(['Department', 'Amount', 'Method', 'Account'], due.map((l) => payRow(l).slice(0, 4)), ['left', 'right', 'left', 'left'])
+  else if (kind === 'reminder') cardHtml = laterToo
+    ? tableCard(['Department', 'Amount', 'Method', 'Account', 'Date'], due.map((l) => payRow(l)), ['left', 'right', 'left', 'left', 'left'])
+    : tableCard(['Department', 'Amount', 'Method', 'Account'], due.map((l) => payRow(l).slice(0, 4)), ['left', 'right', 'left', 'left'])
   else {
     if (due.length) cardHtml += `<div style="font-weight:bold;margin-top:8px;">Payments</div>` + tableCard(['Department', 'Amount', 'Method', 'Account', 'Date'], due.map(payRow), ['left', 'right', 'left', 'left', 'left'])
     if (refunds.length) cardHtml += `<div style="font-weight:bold;">Refunds</div>` + tableCard(['Department', 'Amount', 'Deposit to'], refunds.map((l) => [`<b>${pName(l)}</b>${tag2(l)}`, money(l.amount), l.bank_last4 ? `Account ending ${l.bank_last4}` : 'Paper check']), ['left', 'right', 'left'])
@@ -133,9 +136,9 @@ function build(kind: string, tpl: Tpl, client: string, year: number, stage: stri
   const banks = [...new Set(due.filter((l) => l.method === 'efw' && l.bank_last4).map((l) => l.bank_last4))]
   blocks.reminder_notes = {
     html: banks.map((b) => P(`Please make sure the funds are available in your account ending ${b}.`)).join('') +
-      self.map((l) => P(`${esc(pName(l))}, <b>${money(l.amount)}</b>: please make sure to pay this by ${dateTxt} at ${link_(payAt(l), payAt(l).replace('https://', ''))}.`)).join(''),
+      self.map((l) => P(`${esc(pName(l))}, <b>${money(l.amount)}</b>: please make sure to pay this by ${l.payment_date ? fmtDate(l.payment_date) : dateTxt} at ${link_(payAt(l), payAt(l).replace('https://', ''))}.`)).join(''),
     text: [...banks.map((b) => `Please make sure the funds are available in your account ending ${b}.`),
-      ...self.map((l) => `${pName(l)}, ${money(l.amount)}: please make sure to pay this by ${dateTxt} at ${payAt(l)}.`)].join('\n'),
+      ...self.map((l) => `${pName(l)}, ${money(l.amount)}: please make sure to pay this by ${l.payment_date ? fmtDate(l.payment_date) : dateTxt} at ${payAt(l)}.`)].join('\n'),
   }
   // a return: the client confirms the payments and signs on the same page
   const signToo = signing && kind === 'review'

@@ -84,13 +84,14 @@ export type Filing = {
   sign_status?: 'not_sent' | 'preparing' | 'ready' | 'sent' | 'signed' | 'declined' | 'voided' | 'error'
   signed_at?: string | null
   sign_error?: string | null
-  client_links?: { created_at: string; expires_at: string; used_at: string | null; cancelled_at: string | null }[]
+  client_links?: { created_at: string; expires_at: string; used_at: string | null; cancelled_at: string | null; purpose?: string; opened_at?: string | null; last_opened_at?: string | null; open_count?: number }[]
+  sign_signers?: { name: string; signed_at: string | null }[] | null
 }
 
 export const FILING_SELECT =
-  'id, tax_year, stage, status, auto_emails, last_pull_at, email_sent_at, client_responded_at, final_pull_at, filed_at, states_filed, ultratax_entered_at, sign_status, signed_at, sign_error, sign_needed, ' +
+  'id, tax_year, stage, status, auto_emails, sign_signers, last_pull_at, email_sent_at, client_responded_at, final_pull_at, filed_at, states_filed, ultratax_entered_at, sign_status, signed_at, sign_error, sign_needed, ' +
   'entities(id, name, client_id, return_type, assigned_preparer, karbon_url, client_group_id, client_groups(id, name)), ' +
-  'payment_lines(*), flags(status, check_code, payment_line_id, box), box_fix_requests(box, requested_at), client_links(created_at, expires_at, used_at, cancelled_at)'
+  'payment_lines(*), flags(status, check_code, payment_line_id, box), box_fix_requests(box, requested_at), client_links(created_at, expires_at, used_at, cancelled_at, purpose, opened_at, last_opened_at, open_count)'
 
 export const yearPath = (f: Pick<Filing, 'tax_year' | 'stage'> & { entities: { id: string } }) =>
   `/entity/${f.entities.id}/${f.tax_year}/work?stage=${f.stage}`

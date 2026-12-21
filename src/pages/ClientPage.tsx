@@ -74,6 +74,7 @@ export function ClientPage() {
   const [editing, setEditing] = useState<string | null>(null)
   const [otherAcct, setOtherAcct] = useState<string | null>(null) // row whose "different account" choice is open
 
+  useEffect(() => { if (token) supabase.rpc('portal_opened', { p_token: token }).then(() => {}) }, [token])
   const load = () => supabase.rpc('portal_get', { p_token: token }).then(({ data, error }) => setD(error ? { state: 'not_found' } as Data : data as Data))
   // signing: DocuSign's page, then back here (?signed=1&event=...)
   const [signing, setSigning] = useState(false)

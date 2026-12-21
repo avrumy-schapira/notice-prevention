@@ -75,11 +75,11 @@ async function api(path: string, init: RequestInit = {}) {
 
 // ---------- signers and status ----------
 // the client's signers (embedded: they sign on the site, DocuSign never emails them), in order, with their signature boxes
-type Who = { recipientId: string; clientUserId: string; name: string; email: string; status: string; order: number; boxes: number; optional: number }
+type Who = { recipientId: string; clientUserId: string; name: string; email: string; status: string; signedAt: string | null; order: number; boxes: number; optional: number }
 async function signersOf(envelopeId: string): Promise<Who[]> {
   const rs = await api(`/envelopes/${envelopeId}/recipients?include_tabs=true`)
   return ((rs.signers ?? []) as Record<string, unknown>[]).filter((x) => x.clientUserId)
-    .map((x) => ({ recipientId: String(x.recipientId), clientUserId: String(x.clientUserId), name: String(x.name ?? ''), email: String(x.email ?? ''), status: String(x.status ?? ''),
+    .map((x) => ({ recipientId: String(x.recipientId), clientUserId: String(x.clientUserId), name: String(x.name ?? ''), email: String(x.email ?? ''), status: String(x.status ?? ''), signedAt: x.signedDateTime ? String(x.signedDateTime) : null,
       order: Number(x.routingOrder ?? 1), boxes: (((x.tabs ?? {}) as Record<string, unknown[]>).signHereTabs ?? []).length,
       optional: ((((x.tabs ?? {}) as Record<string, Record<string, string>[]>).signHereTabs ?? []).filter((t) => String(t.optional) === 'true')).length }))
     .sort((a, b) => a.order - b.order || Number(a.recipientId) - Number(b.recipientId))
@@ -102,6 +102,9 @@ async function refresh(db: DB, filingId: string) {
     else if (optional.length) { st = 'error'; err = `A signature box for ${optional.map((x) => x.name).join(' and ')} is set as optional, so it could be skipped. Press Redo and make every signature box required.` }
     else st = 'ready'
   }
+  // each signer: signed or not yet (Client approvals shows "1 of 2 signed")
+  const who = mine.map((x) => ({ name: x.name, signed_at: x.status === 'completed' ? (x.signedAt ?? new Date().toISOString()) : null }))
+  await db.from('filings').update({ sign_signers: who }).eq('id', f.id)
   if (st !== f.sign_status) {
     await db.from('filings').update({ sign_status: st, signed_at: st === 'signed' ? (e.completedDateTime ?? new Date().toISOString()) : null, sign_error: err,
       ...(st === 'ready' ? { sign_sent_at: new Date().toISOString() } : {}) }).eq('id', f.id)

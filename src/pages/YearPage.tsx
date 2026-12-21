@@ -2,7 +2,7 @@
 // payment plans, and where the extension and return work stands. The admin opens the work from here.
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { ArrowRight, Check, Pencil, Plus } from 'lucide-react'
+import { ArrowRight, Check, Pencil, Plus, Trash2 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../lib/auth'
 import { date, method, money } from '../lib/format'
@@ -13,8 +13,8 @@ import { Field, inputCls, Modal } from '../components/Modal'
 import { HOW, ORDER, paidTo, RecordPayment } from '../components/YearPayments'
 
 type Info = { name: string; client_id: string | null; client_groups: { id: string; name: string } | null; filings: { id: string; tax_year: number; stage: 'extension' | 'return'; status: FilingStatus }[] }
-type Line = { key: string; to: string; when: string | null; what: string; detail?: string; amount: number; how: string; status: ReactNode; confirm?: { kind: 'plan' | 'one_time' | 'line'; id: string }; counts: boolean; refund?: boolean; edit?: Edit }
-type Edit = { kind: 'plan' | 'one_time' | 'line'; id: string; date: string; amount: number; method: string; note: string; scheduled?: boolean; orig?: { date: string; amount: number; method: string } }
+type Line = { key: string; to: string; when: string | null; what: string; detail?: string; amount: number; how: string; status: ReactNode; confirm?: { kind: 'plan' | 'one_time' | 'line'; id: string }; counts: boolean; refund?: boolean; removed?: boolean; edit?: Edit }
+type Edit = { kind: 'plan' | 'one_time' | 'line'; id: string; date: string; amount: number; method: string; note: string; scheduled?: boolean; removed?: boolean; orig?: { date: string; amount: number; method: string } }
 
 const TAX_DEPT: Record<string, string> = { IRS: 'Federal', NYS: 'New York State', NYC: 'New York City', NJ: 'New Jersey' }
 const today = () => new Date().toISOString().slice(0, 10)
@@ -41,7 +41,7 @@ export function YearPage() {
       supabase.from('plan_payments').select('id, seq, due_date, amount, status, who_pays, confirmation_received, note, payment_plans!inner(entity_id, tax_year, department, bank_accounts(last4), plan_payments(id))')
         .eq('payment_plans.entity_id', id!).eq('payment_plans.tax_year', y),
       supabase.from('recorded_payments').select('id, department, paid_on, amount, method, note, confirmed_at').eq('entity_id', id!).eq('tax_year', y),
-      supabase.from('payment_lines').select('id, department, tax_type, direction, amount, method, payment_date, bank_last4, response, payment_status, client_paid_response, actual_amount, actual_date, actual_method, actual_note, filings!inner(entity_id, tax_year, stage)')
+      supabase.from('payment_lines').select('id, department, tax_type, direction, amount, method, payment_date, bank_last4, response, payment_status, client_paid_response, actual_amount, actual_date, actual_method, actual_note, actual_removed, filings!inner(entity_id, tax_year, stage)')
         .eq('filings.entity_id', id!).eq('filings.tax_year', y),
       supabase.from('prior_year_amounts').select('department, amount').eq('entity_id', id!).eq('tax_year', y).eq('tax_type', 'Extension payment'),
     ])
@@ -69,7 +69,7 @@ export function YearPage() {
       lines.push({ key: r.id, to: paidTo(r.department), when: r.paid_on, what: 'One-time', detail: r.note ?? undefined, amount: Number(r.amount), how: HOW[r.method] ?? r.method, status: <Paid ok={!!r.confirmed_at} />, confirm: r.confirmed_at ? undefined : { kind: 'one_time', id: r.id }, counts: true,
         edit: { kind: 'one_time', id: r.id, date: r.paid_on, amount: Number(r.amount), method: r.method, note: r.note ?? '' } })
     }
-    type PL = { id: string; department: string; tax_type: string; direction: string; amount: number; method: string; payment_date: string | null; bank_last4: string | null; response: string | null; payment_status: string; client_paid_response: string | null; actual_amount: number | null; actual_date: string | null; actual_method: string | null; actual_note: string | null; filings: { stage: string } }
+    type PL = { id: string; department: string; tax_type: string; direction: string; amount: number; method: string; payment_date: string | null; bank_last4: string | null; response: string | null; payment_status: string; client_paid_response: string | null; actual_amount: number | null; actual_date: string | null; actual_method: string | null; actual_note: string | null; actual_removed: boolean; filings: { stage: string } }
     const plines = (pl.data ?? []) as unknown as PL[]
     for (const l of plines) {
       const refund = l.direction === 'refund'
@@ -80,10 +80,10 @@ export function YearPage() {
         key: l.id, to: paidTo(l.department), when, what: refund ? 'Refund' : l.filings.stage === 'extension' ? 'Extension' : 'With return',
         detail: [/extension payment|balance due/i.test(l.tax_type) ? '' : l.tax_type, edited ? `edited${l.actual_note ? `: ${l.actual_note}` : ''}` : ''].filter(Boolean).join(' · ') || undefined,
         amount: amt, how: refund ? '—' : `${method(m)}${l.bank_last4 && m === 'efw' ? ` ·${l.bank_last4}` : ''}`,
-        status: refund ? <span className="text-zinc-300">—</span> : lineStatus({ ...l, payment_date: when }),
-        confirm: !refund && lineNeedsConfirm({ ...l, payment_date: when }) ? { kind: 'line', id: l.id } : undefined,
-        counts: !refund, refund,
-        edit: refund ? undefined : { kind: 'line', id: l.id, date: when ?? '', amount: amt, method: m, note: l.actual_note ?? '', orig: { date: l.payment_date ?? '', amount: Number(l.amount), method: l.method } },
+        status: refund ? <span className="text-zinc-300">—</span> : l.actual_removed ? <Badge>Removed</Badge> : lineStatus({ ...l, payment_date: when }),
+        confirm: !refund && !l.actual_removed && lineNeedsConfirm({ ...l, payment_date: when }) ? { kind: 'line', id: l.id } : undefined,
+        counts: !refund && !l.actual_removed, refund, removed: l.actual_removed,
+        edit: refund ? undefined : { kind: 'line', id: l.id, date: when ?? '', amount: amt, method: m, note: l.actual_note ?? '', removed: l.actual_removed, orig: { date: l.payment_date ?? '', amount: Number(l.amount), method: l.method } },
       })
     }
     // the extension payment from loaded data, when no extension was pulled on the site
@@ -162,7 +162,7 @@ export function YearPage() {
                             <tr key={l.key} className="group h-12">
                               <td className="whitespace-nowrap px-5 tabular-nums">{l.when ? date(l.when) : <span className="text-zinc-300">—</span>}</td>
                               <td className="truncate px-4">{l.what}{l.detail && <span className="text-zinc-400"> · {l.detail}</span>}</td>
-                              <td className={`px-4 text-right tabular-nums ${l.refund ? 'text-emerald-700' : 'font-medium'}`}>{l.refund ? '−' : ''}{money(l.amount)}</td>
+                              <td className={`px-4 text-right tabular-nums ${l.removed ? 'text-zinc-400 line-through' : l.refund ? 'text-emerald-700' : 'font-medium'}`}>{l.refund ? '−' : ''}{money(l.amount)}</td>
                               <td className="truncate px-4 pl-10 text-zinc-600">{l.how}</td>
                               <td className="px-4 pr-3"><span className="flex items-center gap-2">{l.status}{l.confirm && <button onClick={() => confirmPay(l.confirm!)} className="text-xs font-medium text-zinc-500 underline-offset-2 hover:text-zinc-900 hover:underline">Confirm</button>}
                                 {l.edit && <button onClick={() => setEditing(l.edit!)} title="Change this payment" className="ml-auto rounded p-1 text-zinc-400 opacity-0 hover:bg-zinc-100 hover:text-zinc-700 group-hover:opacity-100"><Pencil className="h-3.5 w-3.5" /></button>}</span></td>
@@ -262,6 +262,25 @@ function EditPayment({ e, onClose, onSaved }: { e: Edit; onClose: () => void; on
     if (error) return setErr(error.message)
     onSaved()
   }
+  const del = async () => {
+    const what = e.kind === 'line' ? 'Remove this payment from the year? The filing keeps what UltraTax has; you can restore it here.'
+      : e.kind === 'plan' ? 'Delete this plan payment? The plan total goes down by its amount.' : 'Delete this payment? This can’t be undone.'
+    if (!confirm(what)) return
+    setBusy(true)
+    const { error } = e.kind === 'plan' ? await supabase.rpc('delete_plan_payment', { p_id: e.id })
+      : e.kind === 'one_time' ? await supabase.from('recorded_payments').delete().eq('id', e.id).select('id').single()
+        : await supabase.rpc('remove_payment_line', { p_line: e.id, p_removed: true })
+    setBusy(false)
+    if (error) return setErr(error.message)
+    onSaved()
+  }
+  const restore = async () => {
+    setBusy(true)
+    const { error } = await supabase.rpc('remove_payment_line', { p_line: e.id, p_removed: false })
+    setBusy(false)
+    if (error) return setErr(error.message)
+    onSaved()
+  }
   const changedFromUt = e.orig && (e.orig.amount !== e.amount || e.orig.date !== e.date || e.orig.method !== e.method || !!e.note)
   return (
     <Modal wide="md" title="Change payment" onClose={onClose}>
@@ -279,7 +298,10 @@ function EditPayment({ e, onClose, onSaved }: { e: Edit; onClose: () => void; on
         {e.kind === 'plan' && <p className="text-xs text-zinc-500">The plan total changes by the difference in amount.</p>}
         {err && <p className="text-sm text-red-600">{err}</p>}
         <div className="flex items-center justify-between border-t border-zinc-100 pt-4">
-          <span>{changedFromUt && <Button onClick={() => save(true)} disabled={busy}>Back to UltraTax</Button>}</span>
+          <span className="flex gap-2">
+            {e.removed ? <Button onClick={restore} disabled={busy}>Restore</Button> : <Button variant="danger" onClick={del} disabled={busy}><Trash2 />{e.kind === 'line' ? 'Remove' : 'Delete'}</Button>}
+            {changedFromUt && !e.removed && <Button onClick={() => save(true)} disabled={busy}>Back to UltraTax</Button>}
+          </span>
           <span className="flex gap-2"><Button onClick={onClose}>Cancel</Button><Button variant="primary" disabled={busy} onClick={() => save()}>{busy ? 'Saving…' : 'Save'}</Button></span>
         </div>
       </div>

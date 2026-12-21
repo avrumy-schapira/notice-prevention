@@ -92,7 +92,7 @@ const detailText = (d: Record<string, unknown> | null) => {
 const family = (a: string) => a.startsWith('final_pull') ? 'final' : a.startsWith('pull') ? 'pull' : /ultratax|entered/.test(a) ? 'entry' : null
 const mergeLog = <T extends { action: string }>(rows: T[]) =>
   rows.filter((x, i) => !(x.action.endsWith('_requested') && family(x.action) && rows.slice(0, i).some((y) => family(y.action) === family(x.action) && !y.action.endsWith('_requested'))))
-const who = (email?: string | null) => { const n = email?.split('@')[0]; return n ? n.charAt(0).toUpperCase() + n.slice(1) : 'System' }
+const who = (email?: string | null) => (email ? person(email) : 'System')
 
 const STEPS = ['Pulled', 'Emailed', 'Client answered', 'Final pull', 'Filed'] as const
 

@@ -1,12 +1,21 @@
 import { NavLink, Outlet } from 'react-router-dom'
 import { Building2, ClipboardList, Hourglass, BadgeCheck, CalendarClock, LogOut, Settings } from 'lucide-react'
 import { signOut, useAuth } from '../lib/auth'
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { checksOff } from '../lib/progress'
+import { person, setPeople } from '../lib/format'
 
 export function Layout() {
   const { profile } = useAuth()
+  // first names for everyone (person()); the page draws again once they're in
+  const [peopleIn, setPeopleIn] = useState(false)
+  useEffect(() => {
+    Promise.all([supabase.from('user_invites').select('email, full_name'), supabase.from('profiles').select('email, full_name')]).then(([i, p]) => {
+      setPeople([...((i.data ?? []) as { email: string; full_name: string | null }[]), ...((p.data ?? []) as { email: string; full_name: string | null }[]).filter((x) => x.full_name)])
+      setPeopleIn(true)
+    }, () => setPeopleIn(true))
+  }, [])
   useEffect(() => { supabase.from('check_settings').select('code').eq('enabled', false).then(({ data }) => { checksOff.clear(); for (const r of data ?? []) checksOff.add(r.code) }) }, [])
   // Owner: everything. Admin: Work and its actions. Manager: sees Work. Staff: no Work, no Settings
   const admin = profile?.role === 'admin' || profile?.role === 'manager'
@@ -43,7 +52,7 @@ export function Layout() {
             <div className="flex h-12 items-center gap-3 px-3">
               <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-zinc-100 text-xs font-semibold uppercase text-zinc-700">{profile?.email?.[0]}</div>
               <div className="min-w-0 flex-1 leading-tight">
-                <div className="truncate text-sm font-medium">{(n => n.charAt(0).toUpperCase() + n.slice(1))(profile?.full_name ?? profile?.email?.split('@')[0] ?? '')}</div>
+                <div className="truncate text-sm font-medium">{person(profile?.email ?? profile?.full_name)}</div>
                 <div className="text-xs text-zinc-500">{roleName}</div>
               </div>
               <button onClick={signOut} title="Sign out" className="flex h-8 w-8 items-center justify-center rounded-lg text-zinc-400 hover:bg-zinc-100 hover:text-zinc-900"><LogOut className="h-4 w-4" /></button>
@@ -54,7 +63,7 @@ export function Layout() {
 
       <main className="min-w-0 flex-1 overflow-y-auto bg-zinc-50">
         <div className="mx-auto max-w-6xl px-10 py-8">
-          <Outlet />
+          {peopleIn ? <Outlet /> : null}
         </div>
       </main>
     </div>

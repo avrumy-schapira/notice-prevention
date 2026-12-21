@@ -50,7 +50,7 @@ export function Workload() {
   const started = new Set(filings.map((x) => `${x.entities.id}|${x.tax_year}|${x.stage}`))
   const s = f.search.trim().toLowerCase()
   const newWork = (work ?? []).filter((w) => !started.has(`${w.entity_id}|${w.tax_year}|${w.stage}`))
-    .filter((w) => (!f.stage || w.stage === f.stage) && (!f.group || w.entities?.client_groups?.name === f.group) && (!f.preparer || w.entities?.assigned_preparer === f.preparer)
+    .filter((w) => (!f.stage || w.stage === f.stage) && (!f.group || w.entities?.client_groups?.name === f.group) && (!f.preparer || person(w.entities?.assigned_preparer) === f.preparer)
       && (!s || [w.entities?.name, w.entities?.client_groups?.name].some((v) => v?.toLowerCase().includes(s))))
   // two lists: before the email (needs the admin), and after the client confirmed. Waiting on the client is not shown.
   const rows = applyFilters(filings, f).map((x) => ({ x, p: progress(x) })).sort((a, b) => (since(a.x) ?? '').localeCompare(since(b.x) ?? ''))

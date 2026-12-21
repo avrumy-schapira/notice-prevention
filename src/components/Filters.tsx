@@ -9,7 +9,7 @@ export const emptyFilters: FilterState = { status: '', preparer: '', stage: '', 
 export function applyFilters(filings: Filing[], f: FilterState) {
   const s = f.search.trim().toLowerCase()
   return filings.filter((x) =>
-    (!f.status || x.status === f.status) && (!f.preparer || x.entities.assigned_preparer === f.preparer) &&
+    (!f.status || x.status === f.status) && (!f.preparer || person(x.entities.assigned_preparer) === f.preparer) &&
     (!f.stage || x.stage === f.stage) && (!f.group || x.entities.client_groups?.name === f.group) &&
     (!s || [x.entities.name, x.entities.client_id, x.entities.client_groups?.name].some((v) => v?.toLowerCase().includes(s))))
 }
@@ -31,7 +31,7 @@ export function Filters({ filings, value, onChange, statuses, showPayDate, hideS
       )}
       <Select value={value.preparer} onChange={set('preparer')} width="w-auto max-w-80">
         <option value="">All preparers</option>
-        {uniq(filings.map((f) => f.entities.assigned_preparer)).map((p) => <option key={p} value={p}>{person(p)}</option>)}
+        {uniq(filings.map((f) => person(f.entities.assigned_preparer)).filter((p) => p !== '—')).map((p) => <option key={p} value={p}>{p}</option>)}
       </Select>
       <Select value={value.stage} onChange={set('stage')} width="w-auto max-w-80">
         <option value="">Returns + extensions</option><option value="extension">Extension</option><option value="return">Return</option>

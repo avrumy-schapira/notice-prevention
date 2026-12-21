@@ -15,9 +15,23 @@ export const METHOD_LABEL: Record<string, string> = {
 }
 export const method = (m: string | null | undefined) => (m ? METHOD_LABEL[m] ?? m : '—')
 
-export const person = (email: string | null | undefined) => {
-  if (!email) return '—'
-  if (!email.includes('@')) return email
-  const n = email.split('@')[0]
-  return n.charAt(0).toUpperCase() + n.slice(1)
+// people show by first name everywhere: their email, Karbon's "First Last" or a login name all map to the
+// first name in Settings → Users (loaded once at sign-in)
+const NAMES = new Map<string, string>()
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1).toLowerCase()
+export function setPeople(list: { email: string; full_name: string | null }[]) {
+  NAMES.clear()
+  for (const p of list) {
+    const e = p.email.trim().toLowerCase(), local = e.split('@')[0]
+    const first = p.full_name?.trim().split(/\s+/)[0] || cap(local)
+    NAMES.set(e, first); NAMES.set(local, first)
+    if (p.full_name?.trim()) NAMES.set(p.full_name.trim().toLowerCase(), first)
+  }
+}
+export const person = (v: string | null | undefined) => {
+  if (!v || !v.trim()) return '—'
+  const k = v.trim().toLowerCase()
+  const hit = NAMES.get(k) ?? NAMES.get(k.split('@')[0])
+  if (hit) return hit
+  return cap(k.includes('@') ? k.split('@')[0] : k.split(/\s+/)[0])
 }

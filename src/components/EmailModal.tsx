@@ -29,6 +29,7 @@ export function EmailModal({ filingId, entityId, stage, signing = stage === 'ret
   const [signer, setSigner] = useState<string | null>(null)
   const [prep, setPrep] = useState<string | null>(null)
   const [ccPrep, setCcPrep] = useState(true)
+  useEffect(() => { supabase.from('app_settings').select('value').eq('key', 'cc_preparer_default').maybeSingle().then(({ data }) => { if (data) setCcPrep(data.value !== 'off') }) }, [])
   const [typed, setTyped] = useState('')
   const [file, setFile] = useState<{ name: string; type: string; base64: string } | null>(null)
   const [tpl, setTpl] = useState<Tpl | null>(null)

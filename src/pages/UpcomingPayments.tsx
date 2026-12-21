@@ -16,6 +16,7 @@ export function UpcomingPayments() {
   const [dept, setDept] = useState('')
   const [q, setQ] = useState('')
   const [range, setRange] = useState('30')
+  useEffect(() => { supabase.from('app_settings').select('value').eq('key', 'upcoming_range').maybeSingle().then(({ data }) => { if (data && ['7', '30', '90', '400'].includes(data.value)) setRange(data.value) }) }, [])
 
   const load = useCallback(async () => {
     const until = new Date(Date.now() + Number(range) * 86_400_000).toISOString().slice(0, 10)

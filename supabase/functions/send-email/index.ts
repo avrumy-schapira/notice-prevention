@@ -489,7 +489,8 @@ Deno.serve(async (req) => {
       const { data: pe } = await db.from('email_log').select('subject, sent_to, thread_id, gmail_id, message_id').eq('link_token', l.token).order('sent_at', { ascending: true }).limit(1)
       const first = (pe ?? [])[0] as { subject: string; sent_to: string[]; thread_id: string | null; gmail_id: string | null; message_id: string | null } | undefined
       if (!first) return json({ error: 'No email was sent with this link.' }, 400)
-      const until = renew ? new Date(Date.now() + 30 * 864e5).toISOString() : l.expires_at as string
+      const { data: ld } = await db.rpc('app_int', { p_key: 'client_link_days', p_default: 30 })
+      const until = renew ? new Date(Date.now() + (Number(ld) || 30) * 864e5).toISOString() : l.expires_at as string
       const untilTxt = new Date(until).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'America/New_York' })
       const href = `${SITE}/c/${l.token}`
       const label = l.purpose === 'paid_check' ? 'Confirm payments' : lf.stage === 'return' || lf.sign_needed ? 'Confirm Payments & Sign' : 'Review your payments'

@@ -12,10 +12,14 @@ const iso = (d: Date) => d.toISOString().slice(0, 10)
 export function UpcomingGroup({ entityIds }: { entityIds: string[] }) {
   const nav = useNavigate()
   const [rows, setRows] = useState<Row[] | null>(null)
+  const [months, setMonths] = useState(3)
   useEffect(() => {
     if (!entityIds.length) { setRows([]); return }
-    const from = iso(new Date()), end = new Date(); end.setMonth(end.getMonth() + 3); const to = iso(end)
-    Promise.all([
+    (async () => {
+    const { data: gm } = await supabase.from('app_settings').select('value').eq('key', 'group_months').maybeSingle()
+    const n = Math.max(1, Number(gm?.value) || 3); setMonths(n)
+    const from = iso(new Date()), end = new Date(); end.setMonth(end.getMonth() + n); const to = iso(end)
+    await Promise.all([
       supabase.from('plan_payments').select('id, due_date, amount, who_pays, payment_plans!inner(entity_id, tax_year, department, bank_accounts(last4), entities(name))')
         .in('payment_plans.entity_id', entityIds).eq('status', 'scheduled').gte('due_date', from).lte('due_date', to),
       supabase.from('payment_lines').select('id, department, amount, method, bank_last4, payment_date, filings!inner(entity_id, tax_year, stage, entities(name))')
@@ -32,13 +36,14 @@ export function UpcomingGroup({ entityIds }: { entityIds: string[] }) {
       ].sort((a, b) => a.when.localeCompare(b.when) || a.entity.localeCompare(b.entity))
       setRows(r)
     })
+    })()
   }, [entityIds])
 
   return (
     <section>
-      <SectionTitle>Scheduled in the next 3 months</SectionTitle>
+      <SectionTitle>Scheduled in the next {months} {months === 1 ? 'month' : 'months'}</SectionTitle>
       <Card>
-        {!rows ? <Loading rows={3} /> : !rows.length ? <Empty title="Nothing scheduled in the next 3 months" /> : (
+        {!rows ? <Loading rows={3} /> : !rows.length ? <Empty title={`Nothing scheduled in the next ${months} ${months === 1 ? 'month' : 'months'}`} /> : (
           <Table cols={[['Date', '140px'], ['Entity'], ['Paid to', '170px'], ['Payment', '140px'], ['Amount', '140px', 'right'], ['How', '180px']]}>
             {rows.map((r) => (
               <Tr key={r.key} onClick={() => nav(`/entity/${r.entityId}/${r.year}`)}>

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { Mail, Plus, Trash2 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { dateTime } from '../lib/format'
@@ -8,7 +8,6 @@ import { Tabs, useTab } from '../components/Tabs'
 import { useAuth } from '../lib/auth'
 import { PLACEHOLDERS } from '../components/EmailModal'
 
-type S = { key: string; value: string; note: string | null }
 type Sender = { email: string; connected_at: string; roles: string[] }
 type Tpl = { kind: string; subject: string; body: string; updated_at: string }
 
@@ -72,64 +71,89 @@ function Senders() {
   )
 }
 
-// one switch per automatic email; Richelle's list also needs the address it goes to
-const AUTO: [string, string, string][] = [
-  ['auto_reminder', 'Return / extension reminder', 'One email per return, a few days before its payments (days set in General). Each return can also turn its own off.'],
-  ['auto_paid_check', 'Return / extension “did it go through”', 'One email per return, a week after its payments, asking the client to confirm each one went through.'],
-  ['auto_estimate_reminder', 'Estimated payment reminder', 'To the client, 3 days before each plan payment. Only for plans with “Remind client” checked.'],
-  ['auto_estimates_due', 'Estimated payments due today', 'To Richelle, each morning a payment is due: the list of estimated payments to make that day.'],
-]
-function AutoSwitch() {
+// ---------- compact settings: one line each, saved as soon as it changes ----------
+function useAppSettings(keys: string[]) {
   const [vals, setVals] = useState<Record<string, string> | null>(null)
-  const [addr, setAddr] = useState('')
-  const [savedAddr, setSavedAddr] = useState(false)
+  const [saved, setSaved] = useState<string | null>(null)
   useEffect(() => {
-    supabase.from('app_settings').select('key, value').in('key', [...AUTO.map((a) => a[0]), 'estimates_email']).then(({ data }) => {
-      const m = Object.fromEntries(((data ?? []) as { key: string; value: string }[]).map((r) => [r.key, r.value]))
-      setVals(m); setAddr(m.estimates_email ?? '')
-    })
-  }, [])
-  const flip = async (k: string, label: string) => {
-    const v = vals?.[k] === 'on' ? 'off' : 'on'
-    if (v === 'on' && !confirm(`Turn on “${label}”? It goes out automatically every morning.`)) return
+    supabase.from('app_settings').select('key, value').in('key', keys)
+      .then(({ data }) => setVals(Object.fromEntries(((data ?? []) as { key: string; value: string }[]).map((r) => [r.key, r.value]))))
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  const set = async (k: string, v: string) => {
+    if (vals?.[k] === v) return
+    setVals((x) => ({ ...x, [k]: v }))
     const { error } = await supabase.from('app_settings').update({ value: v }).eq('key', k)
     if (error) return alert(error.message)
-    setVals({ ...vals, [k]: v })
+    setSaved(k); setTimeout(() => setSaved((x) => (x === k ? null : x)), 1500)
   }
-  const saveAddr = async () => {
-    const { error } = await supabase.from('app_settings').update({ value: addr.trim() }).eq('key', 'estimates_email')
-    if (error) return alert(error.message)
-    setSavedAddr(true); setTimeout(() => setSavedAddr(false), 2000)
-  }
+  return { vals, set, saved }
+}
+function Toggle({ on, onChange, disabled }: { on: boolean; onChange: (v: boolean) => void; disabled?: boolean }) {
   return (
-    <Card>
-      <ul className="divide-y divide-zinc-100">
-        {AUTO.map(([k, label, hint]) => {
-          const on = vals?.[k] === 'on'
-          return (
-            <li key={k} className="px-5 py-4">
-              <div className="flex items-center gap-4">
-                <div className="min-w-0 flex-1"><div className="text-sm font-medium">{label}</div><div className="text-xs text-zinc-500">{hint}</div></div>
-                <button onClick={() => flip(k, label)} disabled={!vals} className="inline-flex items-center gap-2 text-sm font-medium">
-                  <span className={`relative h-5 w-9 rounded-full transition-colors ${on ? 'bg-zinc-900' : 'bg-zinc-300'}`}>
-                    <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-all ${on ? 'left-[18px]' : 'left-0.5'}`} />
-                  </span>
-                  <span className="w-7 text-left">{on ? 'On' : 'Off'}</span>
-                </button>
-              </div>
-              {k === 'auto_estimates_due' && (
-                <div className="mt-3 flex items-center gap-2">
-                  <span className="text-xs text-zinc-500">Send to</span>
-                  <input className={`${inputCls} h-8 max-w-xs text-sm`} value={addr} onChange={(e) => setAddr(e.target.value)} placeholder="richelle@schapiracpa.com" />
-                  <Button onClick={saveAddr}>Save</Button>{savedAddr && <span className="text-xs text-emerald-600">Saved</span>}
-                  {on && !addr.trim() && <span className="text-xs text-amber-700">No address: nothing is sent</span>}
-                </div>
-              )}
-            </li>
-          )
-        })}
-      </ul>
-    </Card>
+    <button type="button" role="switch" aria-checked={on} disabled={disabled} onClick={() => onChange(!on)}
+      className={`relative h-5 w-9 shrink-0 rounded-full transition-colors disabled:opacity-50 ${on ? 'bg-zinc-900' : 'bg-zinc-300'}`}>
+      <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all ${on ? 'left-[18px]' : 'left-0.5'}`} />
+    </button>
+  )
+}
+function NumBox({ value, onSave, w = 'w-14' }: { value: string | undefined; onSave: (v: string) => void; w?: string }) {
+  const [v, setV] = useState(value ?? '')
+  useEffect(() => setV(value ?? ''), [value])
+  return <input className={`h-8 ${w} rounded-md border border-zinc-300 bg-white px-2 text-center text-sm tabular-nums outline-none focus:border-zinc-900`} inputMode="decimal" value={v}
+    onChange={(e) => setV(e.target.value)} onBlur={() => v.trim() && onSave(v.trim())} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} />
+}
+function SRow({ label, hint, saved, children }: { label: string; hint?: string; saved?: boolean; children: ReactNode }) {
+  return (
+    <li className="flex min-h-14 items-center gap-4 px-5 py-2.5">
+      <div className="min-w-0 flex-1"><div className="text-sm font-medium">{label}</div>{hint && <div className="truncate text-xs text-zinc-500" title={hint}>{hint}</div>}</div>
+      {saved && <span className="text-xs text-emerald-600">Saved</span>}
+      <div className="flex shrink-0 items-center gap-2 text-sm text-zinc-600">{children}</div>
+    </li>
+  )
+}
+const on_ = (v?: string) => v === 'on'
+
+function EmailSettings() {
+  const { vals, set, saved } = useAppSettings(['auto_reminder', 'auto_paid_check', 'auto_estimate_reminder', 'auto_estimates_due', 'reminder_days_before', 'check_days_after',
+    'estimates_email', 'client_link_days', 'cc_preparer_default'])
+  const v = vals ?? {}
+  const sw = (k: string, label: string) => <Toggle on={on_(v[k])} disabled={!vals} onChange={(x) => {
+    if (x && !confirm(`Turn on “${label}”? It goes out automatically every morning.`)) return
+    set(k, x ? 'on' : 'off')
+  }} />
+  return (
+    <div className="space-y-6">
+      <Card>
+        <div className="border-b border-zinc-100 px-5 py-3 text-sm font-semibold">Automatic emails</div>
+        <ul className="divide-y divide-zinc-100">
+          <SRow label="Return / extension reminder" hint="One email per return before its payments. Each return can also turn its own off." saved={saved === 'reminder_days_before'}>
+            <NumBox value={v.reminder_days_before} onSave={(x) => set('reminder_days_before', x)} /><span className="w-20">days before</span>{sw('auto_reminder', 'Return / extension reminder')}
+          </SRow>
+          <SRow label="Did it go through" hint="One email per return after its payments, asking the client to confirm each one." saved={saved === 'check_days_after'}>
+            <NumBox value={v.check_days_after} onSave={(x) => set('check_days_after', x)} /><span className="w-20">days after</span>{sw('auto_paid_check', 'Did it go through')}
+          </SRow>
+          <SRow label="Estimated payment reminder" hint="To the client before each plan payment, for plans with “Remind client” checked.">
+            {sw('auto_estimate_reminder', 'Estimated payment reminder')}
+          </SRow>
+          <SRow label="Estimated payments due today" hint="Each morning a payment is due: the list of payments to make that day." saved={saved === 'estimates_email'}>
+            <span>to</span><input className="h-8 w-56 rounded-md border border-zinc-300 bg-white px-2 text-sm outline-none focus:border-zinc-900" placeholder="richelle@schapiracpa.com"
+              defaultValue={v.estimates_email ?? ''} key={vals ? 'l' : 'x'} onBlur={(e) => set('estimates_email', e.target.value.trim())} />
+            {sw('auto_estimates_due', 'Estimated payments due today')}
+          </SRow>
+        </ul>
+      </Card>
+      <Card>
+        <div className="border-b border-zinc-100 px-5 py-3 text-sm font-semibold">Client emails</div>
+        <ul className="divide-y divide-zinc-100">
+          <SRow label="Client link stays open" hint="The link to confirm payments and sign, from the day it's sent." saved={saved === 'client_link_days'}>
+            <NumBox value={v.client_link_days} onSave={(x) => set('client_link_days', x)} /><span className="w-20">days</span><span className="w-9" />
+          </SRow>
+          <SRow label="CC preparer" hint="Whether “CC preparer” starts checked when emailing a client.">
+            <Toggle on={on_(v.cc_preparer_default)} disabled={!vals} onChange={(x) => set('cc_preparer_default', x ? 'on' : 'off')} />
+          </SRow>
+        </ul>
+      </Card>
+    </div>
   )
 }
 
@@ -363,24 +387,23 @@ function Rules() {
 }
 
 function General() {
-  const [rows, setRows] = useState<S[]>([])
-  const [saved, setSaved] = useState(false)
-  useEffect(() => { supabase.from('app_settings').select('*').not('key', 'in', '(auto_emails,auto_reminder,auto_paid_check,auto_estimate_reminder,auto_estimates_due,estimates_email)').order('key').then(({ data }) => setRows((data as S[]) ?? [])) }, [])
-  const save = async () => {
-    for (const r of rows) {
-      const { error } = await supabase.from('app_settings').update({ value: r.value }).eq('key', r.key)
-      if (error) return alert(error.message)
-    }
-    setSaved(true); setTimeout(() => setSaved(false), 2000)
-  }
+  const { vals, set, saved } = useAppSettings(['underpayment_rate', 'upcoming_range', 'group_months'])
+  const v = vals ?? {}
   return (
-    <Card className="max-w-xl space-y-5 p-6">
-      {rows.map((r, i) => (
-        <Field key={r.key} label={r.key.charAt(0).toUpperCase() + r.key.slice(1).replaceAll('_', ' ')} hint={r.note}>
-          <input className={inputCls} value={r.value} onChange={(e) => setRows(rows.map((x, j) => j === i ? { ...x, value: e.target.value } : x))} />
-        </Field>
-      ))}
-      <div className="flex items-center gap-3"><Button variant="primary" onClick={save}>Save</Button>{saved && <span className="text-sm text-emerald-600">Saved</span>}</div>
+    <Card>
+      <ul className="divide-y divide-zinc-100">
+        <SRow label="Underpayment rate" hint="IRS underpayment interest rate, for the penalty savings shown on plans." saved={saved === 'underpayment_rate'}>
+          <NumBox value={v.underpayment_rate} onSave={(x) => set('underpayment_rate', x)} />% a year
+        </SRow>
+        <SRow label="Upcoming Payments opens with" saved={saved === 'upcoming_range'}>
+          <select className="h-8 rounded-md border border-zinc-300 bg-white px-2 text-sm" value={v.upcoming_range ?? '30'} onChange={(e) => set('upcoming_range', e.target.value)}>
+            <option value="7">Next 7 days</option><option value="30">Next 30 days</option><option value="90">Next 90 days</option><option value="400">Rest of the year</option>
+          </select>
+        </SRow>
+        <SRow label="Group payments show" hint="How far ahead a group's Payments tab lists scheduled payments." saved={saved === 'group_months'}>
+          next<NumBox value={v.group_months} onSave={(x) => set('group_months', x)} />months
+        </SRow>
+      </ul>
     </Card>
   )
 }
@@ -433,7 +456,7 @@ export function Settings() {
         {tab === 'users' && <Users />}
         {tab === 'emails' && <>
           <section><SectionTitle>Senders</SectionTitle><Senders /></section>
-          <section><SectionTitle>Automatic emails</SectionTitle><AutoSwitch /></section>
+          <section><EmailSettings /></section>
           <section><SectionTitle>Templates</SectionTitle><Templates /></section>
         </>}
         {tab === 'rules' && <Rules />}

@@ -66,7 +66,7 @@ export function PaymentConfirmations() {
       <PageHeader title="Payment confirmations" sub="Extension and return payments whose date has passed, to confirm they went through."
         crumbs={group ? [{ label: 'Payment confirmations', to: '/payments' }, { label: group.name }] : undefined} />
       {error && <p className="mb-3 text-sm text-red-600">{error}</p>}
-      {!group && <Filters filings={filings} value={flt} onChange={setFlt} hideStatus />}
+      {!group && <Filters filings={filings} value={flt} onChange={setFlt} hideStatus hideGroup />}
       {loading ? <Card><Loading /></Card> : !rows.length ? <Card><Empty title="All payments are confirmed" /></Card> : group ? (
         <div className="space-y-6">
           {byEntity.map((e) => (

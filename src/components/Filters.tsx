@@ -16,8 +16,8 @@ export function applyFilters(filings: Filing[], f: FilterState) {
 
 const uniq = (a: (string | null | undefined)[]) => [...new Set(a.filter(Boolean) as string[])].sort()
 
-export function Filters({ filings, value, onChange, statuses, showPayDate, hideStatus }: {
-  filings: Filing[]; value: FilterState; onChange: (f: FilterState) => void; statuses?: FilingStatus[]; showPayDate?: boolean; hideStatus?: boolean
+export function Filters({ filings, value, onChange, statuses, showPayDate, hideStatus, hideGroup }: {
+  filings: Filing[]; value: FilterState; onChange: (f: FilterState) => void; statuses?: FilingStatus[]; showPayDate?: boolean; hideStatus?: boolean; hideGroup?: boolean
 }) {
   const set = (k: keyof FilterState) => (v: string) => onChange({ ...value, [k]: v })
   return (
@@ -36,10 +36,12 @@ export function Filters({ filings, value, onChange, statuses, showPayDate, hideS
       <Select value={value.stage} onChange={set('stage')} width="w-auto max-w-80">
         <option value="">Returns + extensions</option><option value="extension">Extension</option><option value="return">Return</option>
       </Select>
-      <Select value={value.group} onChange={set('group')} width="w-auto max-w-80">
-        <option value="">All client groups</option>
-        {uniq(filings.map((f) => f.entities.client_groups?.name)).map((g) => <option key={g}>{g}</option>)}
-      </Select>
+      {!hideGroup && (
+        <Select value={value.group} onChange={set('group')} width="w-auto max-w-80">
+          <option value="">All client groups</option>
+          {uniq(filings.map((f) => f.entities.client_groups?.name)).map((g) => <option key={g}>{g}</option>)}
+        </Select>
+      )}
       {showPayDate && <input type="date" value={value.payDate} onChange={(e) => set('payDate')(e.target.value)} title="Payment date" className={`${control} w-44`} />}
     </div>
   )

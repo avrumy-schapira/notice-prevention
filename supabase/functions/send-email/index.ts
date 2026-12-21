@@ -248,11 +248,13 @@ async function getTpl(db: DB, kind: string): Promise<Tpl> {
 
 // Daily run (pg_cron): reminders ~3 days before, "did it go through" ~7 days after, from the automatic sender
 async function runAuto(db: DB) {
-  const { data: on } = await db.from('app_settings').select('value').eq('key', 'auto_emails').maybeSingle()
-  if ((on?.value ?? 'off').toLowerCase() !== 'on') return { skipped: 'Automatic emails are off in Settings.' }
+  // one switch per automatic email (Settings → Emails)
+  const { data: sw } = await db.from('app_settings').select('key, value').in('key', ['auto_reminder', 'auto_paid_check', 'auto_estimate_reminder', 'auto_estimates_due'])
+  const isOn = (k: string) => (((sw ?? []) as { key: string; value: string }[]).find((r) => r.key === k)?.value ?? 'off').toLowerCase() === 'on'
   const { data: due } = await db.rpc('auto_emails_due')
   const out: unknown[] = []
   for (const d of (due ?? []) as { filing_id: string; kind: 'reminder' | 'paid_check'; pay_date: string; line_ids: string[] }[]) {
+    if (!isOn(d.kind === 'reminder' ? 'auto_reminder' : 'auto_paid_check')) continue
     const key = `${d.kind}:${d.pay_date}`
     try {
       const { data: f } = await db.from('filings').select('id, tax_year, stage, entity_id, entities(name)').eq('id', d.filing_id).single()
@@ -279,7 +281,7 @@ async function runAuto(db: DB) {
       out.push({ filing: d.filing_id, key, error: String(e) })
     }
   }
-  return { done: out, estimates: await runEstimates(db) }
+  return { done: out, estimates: await runEstimates(db, isOn) }
 }
 
 // ---------- estimated payment plans ----------
@@ -403,7 +405,7 @@ async function planReport(db: DB, uid: string, body: { entity_id: string; year: 
   return { ok: true, to, from: s.sender }
 }
 
-async function runEstimates(db: DB) {
+async function runEstimates(db: DB, isOn: (k: string) => boolean) {
   const out: unknown[] = []
   const { data: due } = await db.rpc('estimate_emails_due')
   const { data: rs } = await db.from('app_settings').select('key, value').in('key', ['underpayment_rate', 'estimates_email'])
@@ -411,6 +413,7 @@ async function runEstimates(db: DB) {
   const rate = Number(setting('underpayment_rate')) || 7
   for (const d of (due ?? []) as { kind: 'estimate_reminder' | 'estimates_due'; entity_id: string | null; pay_date: string; payment_ids: string[] }[]) {
     const key = `${d.kind}:${d.pay_date}`
+    if (!isOn(d.kind === 'estimates_due' ? 'auto_estimates_due' : 'auto_estimate_reminder')) continue
     try {
       const { data: ps } = await db.from('plan_payments').select(EST_COLS).in('id', d.payment_ids)
       const pays = (ps ?? []) as unknown as EstPay[]

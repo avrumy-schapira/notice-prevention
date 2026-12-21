@@ -72,23 +72,63 @@ function Senders() {
   )
 }
 
+// one switch per automatic email; Richelle's list also needs the address it goes to
+const AUTO: [string, string, string][] = [
+  ['auto_reminder', 'Return / extension reminder', 'One email per return, a few days before its payments (days set in General). Each return can also turn its own off.'],
+  ['auto_paid_check', 'Return / extension “did it go through”', 'One email per return, a week after its payments, asking the client to confirm each one went through.'],
+  ['auto_estimate_reminder', 'Estimated payment reminder', 'To the client, 3 days before each plan payment. Only for plans with “Remind client” checked.'],
+  ['auto_estimates_due', 'Estimated payments due today', 'To Richelle, each morning a payment is due: the list of estimated payments to make that day.'],
+]
 function AutoSwitch() {
-  const [on, setOn] = useState<boolean | null>(null)
-  useEffect(() => { supabase.from('app_settings').select('value').eq('key', 'auto_emails').maybeSingle().then(({ data }) => setOn(data?.value === 'on')) }, [])
-  const flip = async () => {
-    const v = !on
-    if (v && !confirm('Turn on automatic emails? Reminders and “did it go through” emails will go to the clients’ saved email addresses every morning.')) return
-    const { error } = await supabase.from('app_settings').update({ value: v ? 'on' : 'off' }).eq('key', 'auto_emails')
+  const [vals, setVals] = useState<Record<string, string> | null>(null)
+  const [addr, setAddr] = useState('')
+  const [savedAddr, setSavedAddr] = useState(false)
+  useEffect(() => {
+    supabase.from('app_settings').select('key, value').in('key', [...AUTO.map((a) => a[0]), 'estimates_email']).then(({ data }) => {
+      const m = Object.fromEntries(((data ?? []) as { key: string; value: string }[]).map((r) => [r.key, r.value]))
+      setVals(m); setAddr(m.estimates_email ?? '')
+    })
+  }, [])
+  const flip = async (k: string, label: string) => {
+    const v = vals?.[k] === 'on' ? 'off' : 'on'
+    if (v === 'on' && !confirm(`Turn on “${label}”? It goes out automatically every morning.`)) return
+    const { error } = await supabase.from('app_settings').update({ value: v }).eq('key', k)
     if (error) return alert(error.message)
-    setOn(v)
+    setVals({ ...vals, [k]: v })
+  }
+  const saveAddr = async () => {
+    const { error } = await supabase.from('app_settings').update({ value: addr.trim() }).eq('key', 'estimates_email')
+    if (error) return alert(error.message)
+    setSavedAddr(true); setTimeout(() => setSavedAddr(false), 2000)
   }
   return (
-    <Card className="flex items-center gap-4 p-5">
-      <div className="min-w-0 flex-1">
-        <div className="text-sm font-medium">Automatic emails are {on === null ? '…' : on ? <span className="text-emerald-700">on</span> : <span className="text-zinc-900">off</span>}</div>
-        <div className="text-xs text-zinc-500">The master switch for every automatic email. Off means nothing is sent automatically. Each morning, for returns and extensions: one reminder per return before its payments (each return can turn its reminder off), and one “did it go through” after (always). Days are set in General. Estimated payment reminders go only for plans that have them turned on.</div>
-      </div>
-      <Button variant={on ? 'secondary' : 'primary'} disabled={on === null} onClick={flip}>{on ? 'Turn off' : 'Turn on'}</Button>
+    <Card>
+      <ul className="divide-y divide-zinc-100">
+        {AUTO.map(([k, label, hint]) => {
+          const on = vals?.[k] === 'on'
+          return (
+            <li key={k} className="px-5 py-4">
+              <div className="flex items-center gap-4">
+                <div className="min-w-0 flex-1"><div className="text-sm font-medium">{label}</div><div className="text-xs text-zinc-500">{hint}</div></div>
+                <button onClick={() => flip(k, label)} disabled={!vals} className="inline-flex items-center gap-2 text-sm font-medium">
+                  <span className={`relative h-5 w-9 rounded-full transition-colors ${on ? 'bg-zinc-900' : 'bg-zinc-300'}`}>
+                    <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-all ${on ? 'left-[18px]' : 'left-0.5'}`} />
+                  </span>
+                  <span className="w-7 text-left">{on ? 'On' : 'Off'}</span>
+                </button>
+              </div>
+              {k === 'auto_estimates_due' && (
+                <div className="mt-3 flex items-center gap-2">
+                  <span className="text-xs text-zinc-500">Send to</span>
+                  <input className={`${inputCls} h-8 max-w-xs text-sm`} value={addr} onChange={(e) => setAddr(e.target.value)} placeholder="richelle@schapiracpa.com" />
+                  <Button onClick={saveAddr}>Save</Button>{savedAddr && <span className="text-xs text-emerald-600">Saved</span>}
+                  {on && !addr.trim() && <span className="text-xs text-amber-700">No address: nothing is sent</span>}
+                </div>
+              )}
+            </li>
+          )
+        })}
+      </ul>
     </Card>
   )
 }
@@ -325,7 +365,7 @@ function Rules() {
 function General() {
   const [rows, setRows] = useState<S[]>([])
   const [saved, setSaved] = useState(false)
-  useEffect(() => { supabase.from('app_settings').select('*').neq('key', 'auto_emails').order('key').then(({ data }) => setRows((data as S[]) ?? [])) }, [])
+  useEffect(() => { supabase.from('app_settings').select('*').not('key', 'in', '(auto_emails,auto_reminder,auto_paid_check,auto_estimate_reminder,auto_estimates_due,estimates_email)').order('key').then(({ data }) => setRows((data as S[]) ?? [])) }, [])
   const save = async () => {
     for (const r of rows) {
       const { error } = await supabase.from('app_settings').update({ value: r.value }).eq('key', r.key)

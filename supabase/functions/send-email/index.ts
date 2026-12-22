@@ -257,12 +257,14 @@ async function runAuto(db: DB) {
     if (!isOn(d.kind === 'reminder' ? 'auto_reminder' : 'auto_paid_check')) continue
     const key = `${d.kind}:${d.pay_date}`
     try {
-      const { data: f } = await db.from('filings').select('id, tax_year, stage, entity_id, entities(name)').eq('id', d.filing_id).single()
-      const { data: recs } = await db.from('email_recipients').select('email').eq('entity_id', f!.entity_id)
-      const to = (recs ?? []).map((r) => r.email)
+      const { data: f } = await db.from('filings').select('id, tax_year, stage, entity_id, entities(name, assigned_preparer)').eq('id', d.filing_id).single()
+      // only the people the return email went to (not everyone saved on the client, not the CC'd preparer)
+      const { data: sent } = await db.from('email_log').select('sent_to').eq('filing_id', f!.id).in('kind', ['review', 'review_copy', 'update']).eq('test', false)
+      const prep = String((f!.entities as unknown as { assigned_preparer: string | null }).assigned_preparer ?? '').trim().toLowerCase()
+      const to = [...new Set(((sent ?? []) as { sent_to: string[] }[]).flatMap((r) => r.sent_to ?? []).map((x) => x.trim().toLowerCase()))].filter((x) => x && x !== prep)
       if (!to.length) {
         const { data: prev } = await db.from('activity_log').select('id').eq('filing_id', f!.id).eq('action', 'auto_email_skipped').eq('details->>key', key).limit(1)
-        if (!prev?.length) await db.from('activity_log').insert({ filing_id: f!.id, entity_id: f!.entity_id, action: 'auto_email_skipped', details: { key, reason: 'no client email saved' } })
+        if (!prev?.length) await db.from('activity_log').insert({ filing_id: f!.id, entity_id: f!.entity_id, action: 'auto_email_skipped', details: { key, reason: 'the return email was not sent to anyone' } })
         out.push({ filing: f!.id, key, skipped: 'no email' }); continue
       }
       const { data: lines } = await db.from('payment_lines').select(LINE_COLS).in('id', d.line_ids)

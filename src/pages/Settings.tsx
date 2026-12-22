@@ -114,7 +114,7 @@ function SRow({ label, hint, saved, children }: { label: string; hint?: string; 
 const on_ = (v?: string) => v === 'on'
 
 function EmailSettings() {
-  const { vals, set, saved } = useAppSettings(['auto_reminder', 'auto_paid_check', 'auto_estimate_reminder', 'auto_estimates_due', 'reminder_days_before', 'check_days_after',
+  const { vals, set, saved } = useAppSettings(['auto_reminder', 'auto_paid_check', 'auto_estimate_reminder', 'auto_estimates_due', 'reminder_days_before', 'check_days_after', 'reminder_skip_days',
     'estimates_email', 'client_link_days', 'cc_preparer_default'])
   const v = vals ?? {}
   const sw = (k: string, label: string) => <Toggle on={on_(v[k])} disabled={!vals} onChange={(x) => {
@@ -126,8 +126,11 @@ function EmailSettings() {
       <Card>
         <div className="border-b border-zinc-100 px-5 py-3 text-sm font-semibold">Automatic emails</div>
         <ul className="divide-y divide-zinc-100">
-          <SRow label="Return / extension reminder" hint="One email per return before its payments. Each return can also turn its own off." saved={saved === 'reminder_days_before'}>
+          <SRow label="Return / extension reminder" hint="One email per return before its payments, to the people the return email went to. Each return can also turn its own off." saved={saved === 'reminder_days_before'}>
             <NumBox value={v.reminder_days_before} onSave={(x) => set('reminder_days_before', x)} /><span className="w-20">days before</span>{sw('auto_reminder', 'Return / extension reminder')}
+          </SRow>
+          <SRow label="Skip the reminder after an answer" hint="No reminder when the client answered the return email this close to the payment." saved={saved === 'reminder_skip_days'}>
+            within<NumBox value={v.reminder_skip_days} onSave={(x) => set('reminder_skip_days', x)} /><span className="w-20">days</span><span className="w-9" />
           </SRow>
           <SRow label="Did it go through" hint="One email per return after its payments, asking the client to confirm each one." saved={saved === 'check_days_after'}>
             <NumBox value={v.check_days_after} onSave={(x) => set('check_days_after', x)} /><span className="w-20">days after</span>{sw('auto_paid_check', 'Did it go through')}

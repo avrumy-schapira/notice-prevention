@@ -472,11 +472,13 @@ Deno.serve(async (req) => {
   const asUser = createClient(URL_, Deno.env.get('SUPABASE_ANON_KEY')!, { global: { headers: { Authorization: auth } } })
   const { data: role } = await asUser.rpc('my_role')
   const { data: u } = await asUser.auth.getUser()
-  if (role !== 'admin' || !u?.user) return json({ error: 'Only the admin can send client emails.' }, 403)
+  if (!u?.user || !['admin', 'manager', 'staff'].includes(String(role))) return json({ error: 'Sign in again.' }, 403)
 
   try {
     const body = await req.json()
+    // the plan email: anyone at the firm; every other client email: the admin, owner and managers
     if (body.kind === 'plan_report') { const r = await planReport(db, u.user.id, body); return json(r) }
+    if (role !== 'admin' && role !== 'manager') return json({ error: 'Only the admin and managers can send client emails.' }, 403)
     // Resend / Renew a client link: the same link again, as a reply in the same thread, to the same people.
     // Renew also opens it again (expired or cancelled) for 30 more days.
     if (body.kind === 'resend') {

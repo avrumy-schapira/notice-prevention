@@ -99,6 +99,8 @@ const STEPS = ['Pulled', 'Emailed', 'Client answered', 'Final pull', 'Filed'] as
 export function FilingPanel({ filingId }: { filingId: string }) {
   const { profile, session } = useAuth()
   const isAdmin = profile?.role === 'admin'
+  // client emails (email, update, link): the admin, owner and managers
+  const canEmail = isAdmin || profile?.role === 'manager'
   const [f, setF] = useState<Filing | null>(null)
   const [flags, setFlags] = useState<Flag[]>([])
   const [log, setLog] = useState<Log[]>([])
@@ -385,16 +387,16 @@ export function FilingPanel({ filingId }: { filingId: string }) {
       <Card>
         <div className="flex h-16 items-center justify-between border-b border-zinc-100 px-5">
           <ProgressLabel p={progress(f)} wide />
-          {isAdmin && (
+          {canEmail && (
             <div className="flex gap-2">
-              {finalDue
+              {isAdmin && (finalDue
                 ? <Button disabled={!!active} onClick={() => pull('final_pull')}><Download />Final pull</Button>
-                : !filed && <Button disabled={!!active} onClick={() => pull('pull')}>{f.last_pull_at ? <RefreshCw /> : <Download />}{f.last_pull_at ? 'Update' : 'Pull'}</Button>}
+                : !filed && <Button disabled={!!active} onClick={() => pull('pull')}>{f.last_pull_at ? <RefreshCw /> : <Download />}{f.last_pull_at ? 'Update' : 'Pull'}</Button>)}
               {!filed && (ch.length
                 ? <Button disabled={!!noEmail} title={noEmail ?? ''} onClick={() => setEmailing('update')}><Mail />Send update</Button>
                 : <Button disabled={!!noEmail || dsNotReady} title={noEmail ?? (dsNotReady ? 'Prepare the DocuSign first (Signing section)' : '')} onClick={() => setEmailing('email')}><Mail />Email client</Button>)}
-              {!filed && <Button disabled={!!active} onClick={openEntry}><Upload />Enter in UltraTax</Button>}
-              {!filed && <Button variant="primary" onClick={markFiled}><Send />Mark as filed</Button>}
+              {isAdmin && !filed && <Button disabled={!!active} onClick={openEntry}><Upload />Enter in UltraTax</Button>}
+              {isAdmin && !filed && <Button variant="primary" onClick={markFiled}><Send />Mark as filed</Button>}
             </div>
           )}
         </div>
@@ -558,7 +560,7 @@ export function FilingPanel({ filingId }: { filingId: string }) {
         </section>
       )}
 
-      <ClientLink filingId={filingId} filed={filed} isAdmin={isAdmin} refreshKey={log} onChanged={load} />
+      <ClientLink filingId={filingId} filed={filed} isAdmin={canEmail} refreshKey={log} onChanged={load} />
 
       {signs(f) && <SigningSection filingId={filingId} signStatus={f.sign_status} signedAt={f.signed_at} signError={f.sign_error} canEdit={isAdmin && !filed}
         onRemove={f.stage === 'extension' ? () => setSignNeeded(false) : undefined} onChanged={load} />}

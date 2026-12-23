@@ -114,8 +114,7 @@ export function PlansList({ entityIds, entityId, showEntity, refreshKey, onChang
 
 // ---------- one plan ----------
 function PlanModal({ plan, rate, onClose, onChanged, siblings }: { plan: Plan; rate: number; onClose: () => void; onChanged: () => void; siblings: Plan[] }) {
-  const { session, profile } = useAuth()
-  const isAdmin = profile?.role === 'admin'
+  const { session } = useAuth()
   const pays = [...plan.plan_payments].sort((a, b) => a.seq - b.seq)
   const savings = penaltySavings(pays.filter((x) => x.status !== 'skipped'), plan.schedule, plan.tax_year, rate)
   const owned = useOwnedPtet(plan.department === 'NY' ? plan.entity_id : null)
@@ -282,7 +281,7 @@ function PlanModal({ plan, rate, onClose, onChanged, siblings }: { plan: Plan; r
       </label>
       <div className="mt-6 flex justify-between"><Button variant="danger" onClick={del}><Trash2 />Delete plan</Button>
         <div className="flex gap-2"><Button onClick={() => setRecording(true)}><Plus />Record payment</Button><Button onClick={pdf} title={`All ${plan.tax_year} plans for this client`}><FileDown />Client PDF</Button>
-          {isAdmin && <Button variant="primary" onClick={() => setEmailing(true)}><Mail />{plan.emailed_at ? 'Email client again' : 'Email client'}</Button>}<Button onClick={onClose}>Close</Button></div></div>
+          <Button variant="primary" onClick={() => setEmailing(true)}><Mail />{plan.emailed_at ? 'Email client again' : 'Email client'}</Button><Button onClick={onClose}>Close</Button></div></div>
       {emailing && <EmailPlan entityId={plan.entity_id} year={plan.tax_year} client={plan.entities?.name ?? 'Client'} makePdf={() => planPdf(plan.entities?.name ?? 'Client', plan.tax_year, siblings,
         siblings.filter((x) => x.show_savings).reduce((s, x) => s + penaltySavings(x.plan_payments.filter((p) => p.status !== 'skipped' && p.status !== 'missed'), x.schedule, x.tax_year, rate), 0), true)}
         onClose={() => setEmailing(false)} onSent={() => { setEmailing(false); onChanged() }} />}

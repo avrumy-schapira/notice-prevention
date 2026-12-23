@@ -390,13 +390,16 @@ function Rules() {
 }
 
 function General() {
-  const { vals, set, saved } = useAppSettings(['underpayment_rate', 'upcoming_range', 'group_months'])
+  const { vals, set, saved } = useAppSettings(['underpayment_rate', 'upcoming_range', 'group_months', 'moved_date_days'])
   const v = vals ?? {}
   return (
     <Card>
       <ul className="divide-y divide-zinc-100">
         <SRow label="Underpayment rate" hint="IRS underpayment interest rate, for the penalty savings shown on plans." saved={saved === 'underpayment_rate'}>
           <NumBox value={v.underpayment_rate} onSave={(x) => set('underpayment_rate', x)} />% a year
+        </SRow>
+        <SRow label="A payment date that passed moves" hint="Fix in UT / Enter in UltraTax. Never past the deadline; after the original deadline it's the next business day (tax rule)." saved={saved === 'moved_date_days'}>
+          <NumBox value={v.moved_date_days} onSave={(x) => set('moved_date_days', x)} />days ahead
         </SRow>
         <SRow label="Upcoming Payments opens with" saved={saved === 'upcoming_range'}>
           <select className="h-8 rounded-md border border-zinc-300 bg-white px-2 text-sm" value={v.upcoming_range ?? '30'} onChange={(e) => set('upcoming_range', e.target.value)}>

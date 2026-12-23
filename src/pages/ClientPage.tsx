@@ -435,7 +435,8 @@ export function ClientPage() {
                         <div className="hidden text-sm text-zinc-500 sm:block">{r.l.payment_date ? short(r.l.payment_date) : ''}</div>
                         <div className="text-sm text-zinc-500">{answerText(r.l)}</div>
                       </div>
-                      <div className="shrink-0 text-[15px] font-semibold tabular-nums">{money(r.amount)}</div>
+                      {/* a fixed width, so the middle columns line up whatever the amount */}
+                      <div className="shrink-0 text-right text-[15px] font-semibold tabular-nums sm:w-36">{money(r.amount)}</div>
                     </div>
                   ))}
                 </div>

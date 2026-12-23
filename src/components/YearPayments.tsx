@@ -11,8 +11,8 @@ import { Field, inputCls, Modal } from './Modal'
 
 // plan departments and return departments -> who it's paid to
 const PAID_TO: Record<string, string> = { IRS: 'Federal', NY: 'New York State', NYS: 'New York State', NYC: 'New York City', 'NYC UBT': 'New York City',
-  NJ: 'New Jersey', 'NJ CBT': 'New Jersey', 'PTET NY': 'PTET (New York)' }
-export const ORDER = ['Federal', 'New York State', 'New York City', 'New Jersey', 'PTET (New York)']
+  NJ: 'New Jersey', 'NJ CBT': 'New Jersey', 'PTET NY': 'PTET (New York)', 'BAIT NJ': 'BAIT (New Jersey)' }
+export const ORDER = ['Federal', 'New York State', 'New York City', 'New Jersey', 'PTET (New York)', 'BAIT (New Jersey)']
 export const paidTo = (d: string) => PAID_TO[d] ?? d
 export const HOW: Record<string, string> = { efw: 'Direct debit', check: 'Check', credit_card: 'Credit card', other: 'Other' }
 

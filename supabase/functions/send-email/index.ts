@@ -291,7 +291,7 @@ async function runAuto(db: DB) {
 const PLAN_DEPT: Record<string, { key: string; name: string }> = {
   IRS: { key: 'IRS', name: 'IRS' }, NY: { key: 'NYS', name: 'New York State' }, NJ: { key: 'NJ', name: 'New Jersey' },
   NYS: { key: 'NYS', name: 'New York State' }, NYC: { key: 'NYC', name: 'New York City' }, 'NJ CBT': { key: 'NJ', name: 'New Jersey' },
-  'NYC UBT': { key: 'NYC', name: 'New York City (UBT)' }, 'PTET NY': { key: 'NYS', name: 'New York State (PTET)' },
+  'NYC UBT': { key: 'NYC', name: 'New York City (UBT)' }, 'PTET NY': { key: 'NYS', name: 'New York State (PTET)' }, 'BAIT NJ': { key: 'NJ', name: 'New Jersey (BAIT)' },
 }
 export type EstPay = { id: string; due_date: string; amount: number; who_pays: string
   payment_plans: { department: string; tax_year: number; entity_id: string; schedule: string; show_savings: boolean; bank_accounts: { last4: string } | null; entities: { name: string } | null } }
@@ -303,7 +303,7 @@ export const estLine = (p: EstPay): Line => {
     method: p.who_pays === 'richelle' ? 'efw' : 'check', bank_last4: p.payment_plans.bank_accounts?.last4 ?? null, payment_date: p.due_date, payment_status: 'pending' }
 }
 // penalty avoided by paying on schedule instead of at the return due date (same as the site's plan screen)
-const yearEnd = (schedule: string, year: number) => schedule === 'ptet' ? `${year + 1}-03-15` : `${year + 1}-04-15`
+const yearEnd = (schedule: string, year: number) => schedule === 'ptet' || schedule === 'bait' ? `${year + 1}-03-15` : `${year + 1}-04-15`
 export function savingsFor(pays: { due_date: string; amount: number }[], schedule: string, year: number, ratePct: number) {
   const end = new Date(yearEnd(schedule, year) + 'T00:00:00Z').getTime()
   return Math.round(pays.reduce((s, p) => s + Number(p.amount) * (ratePct / 100) * Math.max(0, (end - new Date(p.due_date + 'T00:00:00Z').getTime()) / 864e5) / 365, 0))
@@ -336,7 +336,7 @@ type PlanRow = { department: string; schedule: string; tax_year: number; show_sa
   plan_payments: { due_date: string; amount: number; status: string; who_pays: string }[] }
 // the same payments and wording as the client PDF (src/lib/planPdf.ts): missed and skipped payments are left out
 const AUTHORITY: Record<string, string> = { IRS: 'IRS', NY: 'New York State', NJ: 'New Jersey', NYS: 'New York State', NYC: 'New York City',
-  'NJ CBT': 'New Jersey', 'NYC UBT': 'New York City (UBT)', 'PTET NY': 'New York State (PTET)' }
+  'NJ CBT': 'New Jersey', 'NYC UBT': 'New York City (UBT)', 'PTET NY': 'New York State (PTET)', 'BAIT NJ': 'New Jersey (BAIT)' }
 const BY_CLIENT = 'Paid by client'
 export function buildPlanReport(client: string, year: number, plans: PlanRow[], ratePct: number, today = new Date().toISOString().slice(0, 10)) {
   const pays = plans.flatMap((pl) => pl.plan_payments.filter((p) => p.status !== 'missed' && p.status !== 'skipped').map((p) => ({ ...p, pl })))

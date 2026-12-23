@@ -10,7 +10,8 @@ import { money } from '../lib/format'
 import { Button } from './ui'
 import { inputCls } from './Modal'
 
-export type Ptet = { entity_id: string; tax_year: number; elected: boolean; liability: number | null; payments: number | null }
+export type Ptet = { entity_id: string; tax_year: number; state?: string; elected: boolean; liability: number | null; payments: number | null }
+export type PassState = 'NY' | 'NJ'
 type Owner = { id: string; owner_group_id: string; pct: number; client_groups: { id: string; name: string } | null }
 
 const num = (s: string) => Number(String(s).replace(/[$,%\s]/g, ''))
@@ -21,33 +22,34 @@ const pctText = (n: number) => `${Number(n.toFixed(4))}%`
 export type PtetForm = { elected: boolean; liability: string; payments: string }
 export const emptyPtetForm: PtetForm = { elected: false, liability: '', payments: '' }
 
-export async function loadPtetYear(entityId: string, year: number): Promise<PtetForm> {
-  const { data } = await supabase.from('entity_ptet').select('elected, liability, payments').eq('entity_id', entityId).eq('tax_year', year).maybeSingle()
+// NY PTET (NYS website) or NJ BAIT (NJ PTE-100), per state
+export async function loadPtetYear(entityId: string, year: number, state: PassState = 'NY'): Promise<PtetForm> {
+  const { data } = await supabase.from('entity_ptet').select('elected, liability, payments').eq('entity_id', entityId).eq('tax_year', year).eq('state', state).maybeSingle()
   const r = data as { elected: boolean; liability: number | null; payments: number | null } | null
   return r ? { elected: r.elected, liability: r.liability != null ? String(Number(r.liability)) : '', payments: r.payments != null ? String(Number(r.payments)) : '' } : emptyPtetForm
 }
 
-export async function savePtetYear(entityId: string, year: number, f: PtetForm, userId?: string) {
-  const v = { entity_id: entityId, tax_year: year, elected: f.elected,
+export async function savePtetYear(entityId: string, year: number, f: PtetForm, userId?: string, state: PassState = 'NY') {
+  const v = { entity_id: entityId, tax_year: year, state, elected: f.elected,
     liability: f.elected && f.liability.trim() ? num(f.liability) : null, payments: f.elected && f.payments.trim() ? num(f.payments) : null,
     updated_at: new Date().toISOString() }
-  if (Number.isNaN(v.liability) || Number.isNaN(v.payments)) return 'Last year’s PTET and payments must be numbers.'
-  const { error } = await supabase.from('entity_ptet').upsert(v, { onConflict: 'entity_id,tax_year' })
+  if (Number.isNaN(v.liability) || Number.isNaN(v.payments)) return `Last year’s ${state === 'NJ' ? 'BAIT' : 'PTET'} and payments must be numbers.`
+  const { error } = await supabase.from('entity_ptet').upsert(v, { onConflict: 'entity_id,tax_year,state' })
   if (error) return error.message
-  await supabase.from('activity_log').insert({ entity_id: entityId, actor: userId, action: 'ptet_saved', details: { year, elected: v.elected, liability: v.liability, payments: v.payments } })
+  await supabase.from('activity_log').insert({ entity_id: entityId, actor: userId, action: 'ptet_saved', details: { state, year, elected: v.elected, liability: v.liability, payments: v.payments } })
   return null
 }
 
 const box = 'h-9 rounded-lg border border-zinc-300 bg-white px-3 text-right text-sm tabular-nums outline-none focus:border-zinc-900'
 
 // Last year's PTET: elected, PTET on the filed return, payments (NYS website)
-export function PtetLastYear({ year, form, onChange }: { year: number; form: PtetForm; onChange: (f: PtetForm) => void }) {
+export function PtetLastYear({ year, form, onChange, state = 'NY' }: { year: number; form: PtetForm; onChange: (f: PtetForm) => void; state?: PassState }) {
   return (
     <div className="space-y-3 px-4 py-3">
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.elected} onChange={(e) => onChange({ ...form, elected: e.target.checked })} />Elected {year}</label>
       {form.elected && (
         <div className="grid grid-cols-2 gap-4">
-          <label className="text-sm text-zinc-600" title="From the NYS PTET website"><div className="mb-1">PTET (filed)</div>
+          <label className="text-sm text-zinc-600" title={state === 'NJ' ? 'From the NJ PTE-100' : 'From the NYS PTET website'}><div className="mb-1">{state === 'NJ' ? 'BAIT' : 'PTET'} (filed)</div>
             <input className={`${box} w-full`} inputMode="decimal" value={form.liability} onChange={(e) => onChange({ ...form, liability: e.target.value })} placeholder="$0" /></label>
           <label className="text-sm text-zinc-600"><div className="mb-1">Payments</div>
             <input className={`${box} w-full`} inputMode="decimal" value={form.payments} onChange={(e) => onChange({ ...form, payments: e.target.value })} placeholder="$0" /></label>
@@ -166,7 +168,7 @@ export function OwnersEditor({ entityId }: { entityId: string }) {
 export type OwnedPtet = { entityId: string; name: string; pct: number; ptet: Ptet[]; plans: { tax_year: number; target_amount: number; prepayments: number | null }[] }
 
 // every entity owned by this client group that has NY PTET entered (elected in any year)
-export function useOwnedPtet(entityId: string | null) {
+export function useOwnedPtet(entityId: string | null, state: PassState = 'NY') {
   const [rows, setRows] = useState<OwnedPtet[] | null>(null)
   useEffect(() => {
     if (!entityId) { setRows([]); return }
@@ -175,22 +177,23 @@ export function useOwnedPtet(entityId: string | null) {
       const gid = (e as { client_group_id: string | null } | null)?.client_group_id
       if (!gid) return setRows([])
       const { data } = await supabase.from('entity_owners')
-        .select('pct, entities(id, name, entity_ptet(entity_id, tax_year, elected, liability, payments), payment_plans(tax_year, department, target_amount, prepayments))').eq('owner_group_id', gid)
+        .select('pct, entities(id, name, entity_ptet(entity_id, tax_year, state, elected, liability, payments), payment_plans(tax_year, department, target_amount, prepayments))').eq('owner_group_id', gid)
       type R = { pct: number; entities: { id: string; name: string; entity_ptet: Ptet[]; payment_plans: { tax_year: number; department: string; target_amount: number; prepayments: number | null }[] } | null }
       // a PTET entity: elected in any year, or it has a PTET plan
       const list: OwnedPtet[] = []
       for (const r of (data ?? []) as unknown as R[]) {
         const e = r.entities
         if (!e || e.id === entityId) continue
-        const plans = e.payment_plans.filter((p) => p.department === 'PTET NY')
-        if (!e.entity_ptet.some((p) => p.elected) && !plans.length) continue
-        list.push({ entityId: e.id, name: e.name, pct: Number(r.pct), ptet: e.entity_ptet,
+        const plans = e.payment_plans.filter((p) => p.department === (state === 'NJ' ? 'BAIT NJ' : 'PTET NY'))
+        const mine = e.entity_ptet.filter((p) => (p.state ?? 'NY') === state)
+        if (!mine.some((p) => p.elected) && !plans.length) continue
+        list.push({ entityId: e.id, name: e.name, pct: Number(r.pct), ptet: mine,
           plans: plans.map((p) => ({ tax_year: p.tax_year, target_amount: Number(p.target_amount), prepayments: p.prepayments != null ? Number(p.prepayments) : null })) })
       }
       list        .sort((a, b) => a.name.localeCompare(b.name))
       setRows(list)
     })()
-  }, [entityId])
+  }, [entityId, state])
   return rows
 }
 

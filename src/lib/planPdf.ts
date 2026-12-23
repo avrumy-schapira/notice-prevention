@@ -9,7 +9,7 @@ export type PdfPlan = { department: string; tax_year: number; frequency: string;
 
 // the tax authority as the client sees it (same names as the email)
 export const AUTHORITY: Record<string, string> = { IRS: 'IRS', NY: 'New York State', NJ: 'New Jersey', NYS: 'New York State', NYC: 'New York City',
-  'NJ CBT': 'New Jersey', 'NYC UBT': 'New York City (UBT)', 'PTET NY': 'New York State (PTET)' }
+  'NJ CBT': 'New Jersey', 'NYC UBT': 'New York City (UBT)', 'PTET NY': 'New York State (PTET)', 'BAIT NJ': 'New Jersey (BAIT)' }
 export const authority = (d: string) => AUTHORITY[d] ?? d
 export const DIRECT = 'Direct debit'
 export const BY_CLIENT = 'Paid by client'

@@ -1,7 +1,11 @@
 // Estimated payment plans: safe-harbor suggestions, due dates, schedules and penalty savings.
 // Rules follow "Tax Payment Planner | Simple Rules" (Payment System folder).
 
-export type Schedule = 'individual' | 'corporation' | 'ny_corp' | 'ptet'
+export type Schedule = 'individual' | 'corporation' | 'ny_corp' | 'ptet' | 'bait'
+// PTET (NY) and BAIT (NJ): the business pays tax for its owners, who get a credit
+export const isPassThrough = (s: Schedule | string) => s === 'ptet' || s === 'bait'
+export const passState = (s: Schedule | string): 'NY' | 'NJ' => (s === 'bait' ? 'NJ' : 'NY')
+export const passName = (s: Schedule | string) => (s === 'bait' ? 'BAIT' : 'PTET')
 export type Frequency = 'quarterly' | 'monthly' | 'custom'
 
 // One plan per department. Individuals: New York = NYS + NYC together (one tax, one payment).
@@ -17,6 +21,7 @@ export const DEPARTMENTS: Dept[] = [
   { value: 'NJ CBT', label: 'New Jersey (CBT-150)', schedule: 'corporation', data: 'NJ', tax: 'Total tax' },
   { value: 'NYC UBT', label: 'NYC UBT (NYC-5UB)', schedule: 'individual', data: 'NYC', tax: 'UBT tax' },
   { value: 'PTET NY', label: 'PTET (New York)', schedule: 'ptet', data: null, tax: '' },
+  { value: 'BAIT NJ', label: 'BAIT (New Jersey)', schedule: 'bait', data: null, tax: '' },
 ]
 export const deptLabel = (v: string) => DEPARTMENTS.find((d) => d.value === v)?.label ?? v
 // the departments a plan can be made for, by the entity's return type (unknown: the individual ones + PTET)
@@ -24,9 +29,9 @@ export function deptsFor(returnType: string | null): Dept[] {
   const pick = (...v: string[]) => v.map((x) => DEPARTMENTS.find((d) => d.value === x)!)
   if (returnType === '1040') return pick('IRS', 'NY', 'NJ')
   if (returnType === '1120') return pick('NYS', 'NYC', 'NJ CBT')
-  if (returnType === '1120-S') return pick('NYS', 'NYC', 'NJ CBT', 'PTET NY')
-  if (returnType === '1065') return pick('NYC UBT', 'PTET NY')
-  return pick('IRS', 'NY', 'NJ', 'PTET NY')
+  if (returnType === '1120-S') return pick('NYS', 'NYC', 'NJ CBT', 'PTET NY', 'BAIT NJ')
+  if (returnType === '1065') return pick('NYC UBT', 'PTET NY', 'BAIT NJ')
+  return pick('IRS', 'NY', 'NJ', 'PTET NY', 'BAIT NJ')
 }
 
 // ---------- dates ----------
@@ -69,7 +74,8 @@ export function nextBusinessDay(d: string): string {
 //  ny_corp (NYS CT-300/CT-400, NYC-300/NYC-400; first one = the mandatory first installment) and PTET: Mar 15, Jun 15, Sep 15, Dec 15
 //  corporation (NJ CBT-150): Apr 15, Jun 15, Sep 15, Dec 15
 export function deadlines(schedule: Schedule, year: number): string[] {
-  const raw = schedule === 'individual'
+  // BAIT (PTE-150): Apr 15, Jun 15, Sep 15, Jan 15, like individuals
+  const raw = schedule === 'individual' || schedule === 'bait'
     ? [mk(year, 4, 15), mk(year, 6, 15), mk(year, 9, 15), mk(year + 1, 1, 15)]
     : schedule === 'ptet' || schedule === 'ny_corp'
       ? [mk(year, 3, 15), mk(year, 6, 15), mk(year, 9, 15), mk(year, 12, 15)]
@@ -78,7 +84,7 @@ export function deadlines(schedule: Schedule, year: number): string[] {
 }
 // Date the full balance would otherwise be paid (return due date)
 export const yearEndDue = (schedule: Schedule, year: number) =>
-  nextBusinessDay(iso(schedule === 'ptet' ? mk(year + 1, 3, 15) : mk(year + 1, 4, 15)))
+  nextBusinessDay(iso(isPassThrough(schedule) ? mk(year + 1, 3, 15) : mk(year + 1, 4, 15)))
 
 // ---------- suggested target ----------
 export type TargetInput = {
@@ -89,18 +95,18 @@ export type Suggestion = { amount: number; basis: string; explain: string; warni
 
 export function suggestTarget(i: TargetInput): Suggestion {
   const credits = (i.withholding || 0) + (i.overpayment || 0)
-  if (i.schedule === 'ptet') {
+  if (isPassThrough(i.schedule)) {
     if (i.ptetStarting) {
       const amt = Math.max(0, Math.round(1.2 * i.priorTax))
       return { amount: amt, basis: 'ptet_start_120', explain: '120% of last year’s relevant tax, split between PTET and personal estimates.',
         warning: 'Planning suggestion only. Not a safe harbor and does not satisfy the 90%-of-current-year test.' }
     }
     if (i.ptetElectedLastYear) {
-      return { amount: Math.max(0, Math.round(i.priorTax - (i.overpayment || 0))), basis: 'ptet_prior_100', explain: '100% of last year’s PTET liability (prior-year safe harbor).' }
+      return { amount: Math.max(0, Math.round(i.priorTax - (i.overpayment || 0))), basis: 'ptet_prior_100', explain: `100% of last year’s ${passName(i.schedule)} liability (prior-year safe harbor).` }
     }
     return { amount: Math.max(0, Math.round(0.9 * i.currentEstimate - (i.overpayment || 0))), basis: 'ptet_current_90',
-      explain: 'Not elected last year, so the prior-year safe harbor isn’t available: 90% of this year’s expected PTET.',
-      warning: i.currentEstimate ? undefined : 'Enter this year’s expected PTET.' }
+      explain: `Not elected last year, so the prior-year safe harbor isn’t available: 90% of this year’s expected ${passName(i.schedule)}.`,
+      warning: i.currentEstimate ? undefined : `Enter this year’s expected ${passName(i.schedule)}.` }
   }
   if (i.schedule === 'corporation') {
     return { amount: Math.max(0, Math.round(i.priorTax - (i.overpayment || 0))), basis: 'corp_prior_100', explain: '100% of last year’s tax.',

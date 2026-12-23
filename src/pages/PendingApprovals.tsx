@@ -49,7 +49,8 @@ export function PendingApprovals() {
                       <Tr key={f.id} onClick={() => nav(yearPath(f))}>
                         <Td><span className="font-medium tabular-nums">{f.tax_year}</span><Sub>{stageLabel(f.stage)}</Sub></Td>
                         <Td className="text-zinc-600">{date(f.email_sent_at)}</Td>
-                        <Td>{link?.opened_at ? <><div>Opened {date(link.last_opened_at ?? link.opened_at)}</div><Sub>{link.open_count === 1 ? 'once' : `${link.open_count} times, first ${date(link.opened_at).replace(/, \d{4}$/, '')}`}</Sub></> : <span className="text-zinc-400">Not opened</span>}</Td>
+                        <Td>{link?.opened_at ? <><div>Opened {date(link.last_opened_at ?? link.opened_at)}</div><Sub>{(link.open_count ?? 0) <= 1 ? 'once' : `${link.open_count} times, first ${date(link.opened_at).replace(/, \d{4}$/, '')}`}</Sub></>
+                          : link?.used_at ? <div>Opened {date(link.used_at)}</div> : <span className="text-zinc-400">Not opened</span>}</Td>
                         <Td><PaymentsCell f={f} /></Td>
                         <Td><SignCell f={f} /></Td>
                         <Td right className="tabular-nums text-zinc-600">{days(daysSince(f.email_sent_at))}</Td>

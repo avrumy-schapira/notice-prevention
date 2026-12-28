@@ -328,18 +328,30 @@ export function buildEstimateReminder(tpl: Tpl, client: string, day: string, pay
 }
 // Richelle's email on the due day: every estimated payment due that day
 // added = a payment for today saved after the morning email went out
-export function buildEstimatesDue(day: string, pays: EstPay[], added = false) {
+// Richelle's list: a plain email, as if typed (no card, no letterhead)
+export function buildEstimatesDue(day: string, pays: EstPay[], added = false, firstName = '') {
   const sorted = [...pays].sort((a, b) => (a.payment_plans.entities?.name ?? '').localeCompare(b.payment_plans.entities?.name ?? ''))
   const total = sorted.reduce((s, p) => s + Number(p.amount), 0)
-  const rows = sorted.map((p) => [esc(p.payment_plans.entities?.name ?? '—'), esc(PLAN_DEPT[p.payment_plans.department]?.name ?? p.payment_plans.department), money(p.amount),
-    p.who_pays === 'richelle' ? 'Richelle' : 'Client', p.who_pays === 'richelle' ? (p.payment_plans.bank_accounts ? `ending ${p.payment_plans.bank_accounts.last4}` : '—') : 'Client pays himself'])
-  const title = added ? 'Tax payment added for today' : 'Tax payments to make today'
-  const head = `${fmtDate(day)}: ${sorted.length} ${sorted.length === 1 ? 'payment' : 'payments'}, ${money(total)}.`
-  const foot = 'Mark each one Made on the Upcoming Payments page once it is done.'
+  const rows = sorted.map((p) => [p.payment_plans.entities?.name ?? '—', PLAN_DEPT[p.payment_plans.department]?.name ?? p.payment_plans.department, money(p.amount),
+    p.payment_plans.bank_accounts ? `ending ${p.payment_plans.bank_accounts.last4}` : '—'])
+  const one = sorted.length === 1
+  const hi = firstName ? `Hi ${firstName},` : 'Hi,'
+  const intro = added
+    ? `${one ? 'A tax payment was' : 'Tax payments were'} just added for today, ${fmtDate(day)}. Please make ${one ? 'it' : 'them'} today:`
+    : `Please make the following tax ${one ? 'payment' : 'payments'} today, ${fmtDate(day)}:`
+  const foot = `Once ${one ? 'it is' : 'each one is'} done, please mark it Made on the Upcoming Payments page.`
+  const cell = (c: string, left: boolean, th = false) => `<${th ? 'th' : 'td'} align="${left ? 'left' : 'center'}" style="padding:6px 18px 6px 0;border-bottom:1px solid #dddddd;white-space:nowrap;${th ? 'font-weight:bold;' : ''}">${esc(c)}</${th ? 'th' : 'td'}>`
+  const head = ['Client', 'Department', 'Amount', 'Account']
+  const table = `<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;margin:4px 0 12px 0;font-family:Arial,Helvetica,sans-serif;font-size:14px;">`
+    + `<tr>${head.map((h, i) => cell(h, i === 0, true)).join('')}</tr>`
+    + rows.map((r) => `<tr>${r.map((c, i) => cell(c, i === 0)).join('')}</tr>`).join('')
+    + (one ? '' : `<tr>${cell('Total', true, true)}${cell('', false)}${cell(money(total), false, true)}${cell('', false)}</tr>`)
+    + `</table>`
+  const p = (t: string) => `<div style="margin:0 0 12px 0;">${esc(t)}</div>`
   return {
-    subject: `${title}: ${sorted.length}, ${money(total)}`,
-    html: staffCard(esc(title), P(esc(head)) + tableCard(['Client', 'Department', 'Amount', 'Who pays', 'Account'], rows, ['left', 'left', 'right', 'left', 'left'], true) + P(esc(foot))),
-    text: [title, head, ...sorted.map((p, i) => `- ${rows[i][0]}, ${PLAN_DEPT[p.payment_plans.department]?.name ?? p.payment_plans.department}: ${money(p.amount)} (${rows[i][3]}, ${rows[i][4]})`), foot].join('\n'),
+    subject: added ? `Tax ${one ? 'payment' : 'payments'} added for today` : `Tax payments to make today`,
+    html: `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#222222;">${p(hi)}${p(intro)}${table}${p(foot)}<div>Thanks</div></div>`,
+    text: [hi, '', intro, ...rows.map((r) => `- ${r[0]}, ${r[1]}: ${r[2]} (${r[3]})`), ...(one ? [] : [`Total: ${money(total)}`]), '', foot, '', 'Thanks'].join('\n'),
   }
 }
 
@@ -437,7 +449,9 @@ async function runEstimates(db: DB, isOn: (k: string) => boolean, added = false)
       if (d.kind === 'estimates_due') {
         const to = setting('estimates_email').split(/[,;\s]+/).map((x) => x.trim().toLowerCase()).filter((x) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x))
         if (!to.length) { out.push({ key, skipped: 'no estimates email in Settings' }); continue }
-        const m = buildEstimatesDue(d.pay_date, pays, added)
+        const { data: inv } = await db.from('user_invites').select('full_name').eq('email', to[0]).maybeSingle()
+        const first = ((inv as { full_name: string | null } | null)?.full_name ?? '').trim().split(/\s+/)[0] ?? ''
+        const m = buildEstimatesDue(d.pay_date, pays, added, first)
         const s = await gmailSend(db, 'auto', to, m.subject, m.html, m.text, [])
         await db.from('email_log').insert({ filing_id: null, kind: 'estimates_due', sent_to: to, subject: m.subject, sender: s.sender, gmail_id: s.gmailId, thread_id: s.threadId, message_id: s.messageId, test: false })
         await db.from('plan_payments').update({ staff_notice_at: now }).in('id', d.payment_ids)

@@ -42,9 +42,18 @@ function shellCard(inner: string) {
 <div style="font-family:Arial,Helvetica,sans-serif;font-size:12px;color:#a1a1aa;padding-top:16px;">Schapira CPA, P.C.</div>
 </td></tr></table></body></html>`
 }
-function tableCard(head: string[], rows: string[][], align: string[]) {
-  const th = head.map((h, i) => `<th align="${align[i]}" style="padding:8px 10px;font-size:12px;color:#71717a;font-weight:normal;border-bottom:1px solid #e4e4e7;">${h}</th>`).join('')
-  const tr = rows.map((r) => '<tr>' + r.map((c, i) => `<td align="${align[i]}" style="padding:10px;font-size:14px;border-bottom:1px solid #f4f4f5;">${c}</td>`).join('') + '</tr>').join('')
+// internal emails to staff (Richelle's payments list): wide, a title, no firm letterhead
+function staffCard(title: string, inner: string) {
+  return `<!doctype html><html><body style="margin:0;padding:0;background:#f4f4f5;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f4f5;padding:32px 12px;"><tr><td align="center">
+<table role="presentation" width="900" cellpadding="0" cellspacing="0" style="max-width:900px;width:100%;background:#ffffff;border:1px solid #e4e4e7;border-radius:12px;font-family:Arial,Helvetica,sans-serif;color:#18181b;">
+<tr><td style="padding:28px 32px 32px 32px;font-size:15px;line-height:1.6;"><div style="font-size:20px;font-weight:bold;margin:0 0 16px 0;">${title}</div>${inner}</td></tr>
+</table></td></tr></table></body></html>`
+}
+function tableCard(head: string[], rows: string[][], align: string[], nowrap = false) {
+  const nw = nowrap ? 'white-space:nowrap;' : ''
+  const th = head.map((h, i) => `<th align="${align[i]}" style="padding:8px 10px;font-size:12px;color:#71717a;font-weight:normal;border-bottom:1px solid #e4e4e7;${nw}">${h}</th>`).join('')
+  const tr = rows.map((r) => '<tr>' + r.map((c, i) => `<td align="${align[i]}" style="padding:10px;font-size:14px;border-bottom:1px solid #f4f4f5;${nw}">${c}</td>`).join('') + '</tr>').join('')
   return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;margin:8px 0 20px 0;">${'<tr>' + th + '</tr>'}${tr}</table>`
 }
 const buttonCard = (href: string, label: string) =>
@@ -190,10 +199,10 @@ function buildUpdate(year: number, stage: string, lines: Line[]) {
 
 const b64 = (s: string) => btoa(unescape(encodeURIComponent(s)))
 const wrap = (s: string) => s.replace(/(.{76})/g, '$1\r\n')
-function mime(from: string, to: string[], subject: string, html: string, text: string, atts: { name: string; type: string; base64: string }[], extra: string[] = []) {
+function mime(from: string, to: string[], subject: string, html: string, text: string, atts: { name: string; type: string; base64: string }[], extra: string[] = [], fromName = 'Schapira CPA, P.C.') {
   const mixed = 'mix_' + crypto.randomUUID(), alt = 'alt_' + crypto.randomUUID()
   const parts = [
-    `From: "Schapira CPA, P.C." <${from}>`, `To: ${to.join(', ')}`, `Subject: =?UTF-8?B?${b64(subject)}?=`, ...extra, 'MIME-Version: 1.0',
+    `From: "${fromName}" <${from}>`, `To: ${to.join(', ')}`, `Subject: =?UTF-8?B?${b64(subject)}?=`, ...extra, 'MIME-Version: 1.0',
     `Content-Type: multipart/mixed; boundary="${mixed}"`, '', `--${mixed}`, `Content-Type: multipart/alternative; boundary="${alt}"`, '',
     `--${alt}`, 'Content-Type: text/plain; charset=UTF-8', 'Content-Transfer-Encoding: base64', '', wrap(b64(text)),
     `--${alt}`, 'Content-Type: text/html; charset=UTF-8', 'Content-Transfer-Encoding: base64', '', wrap(b64(html)), `--${alt}--`,
@@ -226,7 +235,8 @@ async function gmailSend(db: DB, role: 'review' | 'auto', to: string[], subject:
   const extra = [`Message-ID: ${messageId}`, ...(thread.cc?.length ? [`Cc: ${thread.cc.join(', ')}`] : []), ...(thread.inReplyTo ? [`In-Reply-To: ${thread.inReplyTo}`, `References: ${thread.inReplyTo}`] : [])]
   const send = (threadId?: string | null) => fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
     method: 'POST', headers: { Authorization: `Bearer ${at.access_token}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ raw: mime(sender.email, to, subject, html, text, atts, extra), ...(threadId ? { threadId } : {}) }),
+    // the automatic mailbox shows its own name, as on Google
+    body: JSON.stringify({ raw: mime(sender.email, to, subject, html, text, atts, extra, role === 'auto' ? 'Tax Payments' : 'Schapira CPA, P.C.'), ...(threadId ? { threadId } : {}) }),
   })
   let sr = await send(thread.threadId)
   // thread not in this mailbox (e.g. the first email went from another sender): send without it
@@ -323,12 +333,13 @@ export function buildEstimatesDue(day: string, pays: EstPay[], added = false) {
   const total = sorted.reduce((s, p) => s + Number(p.amount), 0)
   const rows = sorted.map((p) => [esc(p.payment_plans.entities?.name ?? '—'), esc(PLAN_DEPT[p.payment_plans.department]?.name ?? p.payment_plans.department), money(p.amount),
     p.who_pays === 'richelle' ? 'Richelle' : 'Client', p.who_pays === 'richelle' ? (p.payment_plans.bank_accounts ? `ending ${p.payment_plans.bank_accounts.last4}` : '—') : 'Client pays himself'])
-  const head = `${added ? 'Added for today' : 'Estimated payments due today'}, ${fmtDate(day)}: ${sorted.length} ${sorted.length === 1 ? 'payment' : 'payments'}, ${money(total)}.`
+  const title = added ? 'Tax payment added for today' : 'Tax payments to make today'
+  const head = `${fmtDate(day)}: ${sorted.length} ${sorted.length === 1 ? 'payment' : 'payments'}, ${money(total)}.`
   const foot = 'Mark each one Made on the Upcoming Payments page once it is done.'
   return {
-    subject: `${added ? 'Added for today' : 'Estimated payments due today'}: ${sorted.length}, ${money(total)}`,
-    html: shellCard(P(esc(head)) + tableCard(['Client', 'Department', 'Amount', 'Who pays', 'Account'], rows, ['left', 'left', 'right', 'left', 'left']) + P(esc(foot))),
-    text: [head, ...sorted.map((p, i) => `- ${rows[i][0]}, ${PLAN_DEPT[p.payment_plans.department]?.name ?? p.payment_plans.department}: ${money(p.amount)} (${rows[i][3]}, ${rows[i][4]})`), foot].join('\n'),
+    subject: `${title}: ${sorted.length}, ${money(total)}`,
+    html: staffCard(esc(title), P(esc(head)) + tableCard(['Client', 'Department', 'Amount', 'Who pays', 'Account'], rows, ['left', 'left', 'right', 'left', 'left'], true) + P(esc(foot))),
+    text: [title, head, ...sorted.map((p, i) => `- ${rows[i][0]}, ${PLAN_DEPT[p.payment_plans.department]?.name ?? p.payment_plans.department}: ${money(p.amount)} (${rows[i][3]}, ${rows[i][4]})`), foot].join('\n'),
   }
 }
 

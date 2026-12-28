@@ -332,23 +332,27 @@ export function buildEstimateReminder(tpl: Tpl, client: string, day: string, pay
 export function buildEstimatesDue(day: string, pays: EstPay[], added = false, firstName = '') {
   const sorted = [...pays].sort((a, b) => (a.payment_plans.entities?.name ?? '').localeCompare(b.payment_plans.entities?.name ?? ''))
   const rows = sorted.map((p) => [p.payment_plans.entities?.name ?? '—', PLAN_DEPT[p.payment_plans.department]?.name ?? p.payment_plans.department, money(p.amount)])
-  const one = sorted.length === 1
+  const n = sorted.length, one = n === 1
+  const when = new Date(day + 'T12:00:00Z').toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' })
   const hi = firstName ? `Hi ${firstName},` : 'Hi,'
-  const intro = added
-    ? `${one ? 'A tax payment was' : 'Tax payments were'} just added for today, ${fmtDate(day)}. Please make ${one ? 'it' : 'them'} today:`
-    : `Please make the following tax ${one ? 'payment' : 'payments'} today, ${fmtDate(day)}:`
-  const foot = `Once ${one ? 'it is' : 'each one is'} done, please mark it Made on the Upcoming Payments page.`
-  const cell = (c: string, left: boolean, th = false) => `<${th ? 'th' : 'td'} align="${left ? 'left' : 'center'}" style="text-align:${left ? 'left' : 'center'};padding:10px 28px 10px 0;border-bottom:1px solid #dddddd;white-space:nowrap;${th ? 'font-weight:bold;' : ''}">${esc(c)}</${th ? 'th' : 'td'}>`
-  const head = ['Client', 'Department', 'Amount']
-  const table = `<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;margin:4px 0 20px 0;font-family:Arial,Helvetica,sans-serif;font-size:14px;">`
-    + `<tr>${head.map((h, i) => cell(h, i === 0, true)).join('')}</tr>`
-    + rows.map((r) => `<tr>${r.map((c, i) => cell(c, i === 0)).join('')}</tr>`).join('')
-    + `</table>`
-  const p = (t: string) => `<p style="margin:0 0 18px 0;line-height:1.6;">${esc(t)}</p>`
+  const ask = added
+    ? `${one ? 'A tax payment was' : `${n} tax payments were`} just added for today. Please make ${one ? 'it' : 'them'} today, ${when}.`
+    : `Please make ${one ? 'this tax payment' : `these ${n} tax payments`} today, ${when}.`
+  const upcoming = `${SITE}/upcoming`
+  const bd = 'border-bottom:1px solid #e5e5e5;'
+  const th = (t: string, i: number) => `<th align="${i ? 'center' : 'left'}" style="text-align:${i ? 'center' : 'left'};padding:${i === 0 ? '10px 32px 10px 12px' : i === 2 ? '10px 12px 10px 32px' : '10px 32px'};font-weight:bold;white-space:nowrap;">${t}</th>`
+  const td = (t: string, i: number) => `<td align="${i ? 'center' : 'left'}" style="text-align:${i ? 'center' : 'left'};padding:${i === 0 ? '12px 32px 12px 12px' : i === 2 ? '12px 12px 12px 32px' : '12px 32px'};${bd}white-space:nowrap;">${i === 2 ? `<b>${esc(t)}</b>` : esc(t)}</td>`
+  const table = `<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;margin:0 0 22px 0;font-family:Arial,Helvetica,sans-serif;font-size:15px;">`
+    + `<tr style="background:#f2f2f2;">${['Client', 'Pay to', 'Amount'].map(th).join('')}</tr>`
+    + rows.map((r) => `<tr>${r.map(td).join('')}</tr>`).join('') + `</table>`
+  const p = (html: string, mb = 18) => `<p style="margin:0 0 ${mb}px 0;line-height:1.6;">${html}</p>`
   return {
-    subject: added ? `Tax ${one ? 'payment' : 'payments'} added for today` : `Tax payments to make today`,
-    html: `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#222222;">${p(hi)}${p(intro)}${table}${p(foot)}<p style="margin:0;line-height:1.6;">Thanks</p></div>`,
-    text: [hi, '', intro, ...rows.map((r) => `- ${r[0]}, ${r[1]}: ${r[2]}`), '', foot, '', 'Thanks'].join('\n'),
+    subject: `Pay today: ${n} tax ${one ? 'payment' : 'payments'}${added ? ' added' : ''}`,
+    html: `<div style="font-family:Arial,Helvetica,sans-serif;font-size:15px;color:#222222;">${p(esc(hi))}`
+      + `<p style="margin:0 0 16px 0;line-height:1.6;font-size:17px;"><b>${esc(ask)}</b></p>${table}`
+      + p(`When ${one ? 'it is' : 'each one is'} done, mark it Made on the <a href="${upcoming}" style="color:#1155cc;">Upcoming Payments page</a>.`, 36)
+      + `<p style="margin:0;line-height:1.6;">Thank you</p></div>`,
+    text: [hi, '', ask, '', ...rows.map((r) => `- ${r[0]}, ${r[1]}: ${r[2]}`), '', `When ${one ? 'it is' : 'each one is'} done, mark it Made on the Upcoming Payments page: ${upcoming}`, '', '', 'Thank you'].join('\n'),
   }
 }
 

@@ -19,8 +19,8 @@ const GMAIL_MSG: Record<string, [string, string]> = {
   failed: ['Google didn’t connect. Click Connect again.', 'text-red-600'],
 }
 const ROLES: [string, string, string][] = [
-  ['review', 'Review emails', 'Sent by the admin before filing. Will be Mendel’s Gmail.'],
-  ['auto', 'Automatic emails', 'Reminders and “did it go through”. Will be payments@schapiracpa.com.'],
+  ['review', 'Review emails', 'Return review emails, updates and plan emails sent from the site.'],
+  ['auto', 'Automatic emails', 'Reminders, “did it go through” and estimated payment emails.'],
 ]
 const TPL_NAME: Record<string, string> = { review: 'Review payments', reminder: 'Payment reminder', paid_check: 'Did it go through?', update: 'Update (reply in the same thread)', estimate_reminder: 'Estimated payment reminder ({savings} = penalty savings, when shown to the client)' }
 

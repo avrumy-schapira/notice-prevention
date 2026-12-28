@@ -335,24 +335,25 @@ export function buildEstimatesDue(day: string, pays: EstPay[], added = false, fi
   const n = sorted.length, one = n === 1
   const when = new Date(day + 'T12:00:00Z').toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' })
   const hi = firstName ? `Hi ${firstName},` : 'Hi,'
-  const ask = added
-    ? `${one ? 'A tax payment was' : `${n} tax payments were`} just added for today. Please make ${one ? 'it' : 'them'} today, ${when}.`
-    : `Please make ${one ? 'this tax payment' : `these ${n} tax payments`} today, ${when}.`
+  const title = added ? `Tax ${one ? 'payment' : 'payments'} added for today` : `Tax ${one ? 'payment' : 'payments'} to make today`
+  const sub = one ? when : `${when} · ${n} payments`
+  const done = `When ${one ? 'it is' : 'each one is'} done, mark it Made on the`
   const upcoming = `${SITE}/upcoming`
-  const bd = 'border-bottom:1px solid #e5e5e5;'
-  const th = (t: string, i: number) => `<th align="${i ? 'center' : 'left'}" style="text-align:${i ? 'center' : 'left'};padding:${i === 0 ? '10px 32px 10px 12px' : i === 2 ? '10px 12px 10px 32px' : '10px 32px'};font-weight:bold;white-space:nowrap;">${t}</th>`
-  const td = (t: string, i: number) => `<td align="${i ? 'center' : 'left'}" style="text-align:${i ? 'center' : 'left'};padding:${i === 0 ? '12px 32px 12px 12px' : i === 2 ? '12px 12px 12px 32px' : '12px 32px'};${bd}white-space:nowrap;">${i === 2 ? `<b>${esc(t)}</b>` : esc(t)}</td>`
-  const table = `<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;margin:0 0 22px 0;font-family:Arial,Helvetica,sans-serif;font-size:15px;">`
+  const AL = ['left', 'center', 'right'], W = ['55%', '25%', '20%']
+  const th = (t: string, i: number) => `<th align="${AL[i]}" width="${W[i]}" style="text-align:${AL[i]};padding:10px 12px;font-weight:bold;white-space:nowrap;">${t}</th>`
+  const td = (t: string, i: number) => `<td align="${AL[i]}" style="text-align:${AL[i]};padding:12px;border-bottom:1px solid #e5e5e5;white-space:nowrap;">${i === 2 ? `<b>${esc(t)}</b>` : esc(t)}</td>`
+  const table = `<table width="600" cellpadding="0" cellspacing="0" style="border-collapse:collapse;width:600px;max-width:100%;margin:0 0 22px 0;font-family:Arial,Helvetica,sans-serif;font-size:15px;">`
     + `<tr style="background:#f2f2f2;">${['Client', 'Pay to', 'Amount'].map(th).join('')}</tr>`
     + rows.map((r) => `<tr>${r.map(td).join('')}</tr>`).join('') + `</table>`
-  const p = (html: string, mb = 18) => `<p style="margin:0 0 ${mb}px 0;line-height:1.6;">${html}</p>`
   return {
     subject: `Pay today: ${n} tax ${one ? 'payment' : 'payments'}${added ? ' added' : ''}`,
-    html: `<div style="font-family:Arial,Helvetica,sans-serif;font-size:15px;color:#222222;">${p(esc(hi))}`
-      + `<p style="margin:0 0 16px 0;line-height:1.6;font-size:17px;"><b>${esc(ask)}</b></p>${table}`
-      + p(`When ${one ? 'it is' : 'each one is'} done, mark it Made on the <a href="${upcoming}" style="color:#1155cc;">Upcoming Payments page</a>.`, 36)
+    html: `<div style="font-family:Arial,Helvetica,sans-serif;font-size:15px;color:#222222;">`
+      + `<p style="margin:0 0 18px 0;line-height:1.6;">${esc(hi)}</p>`
+      + `<p style="margin:0 0 4px 0;line-height:1.4;font-size:18px;"><b>${esc(title)}</b></p>`
+      + `<p style="margin:0 0 16px 0;line-height:1.6;color:#555555;">${esc(sub)}</p>${table}`
+      + `<p style="margin:0 0 36px 0;line-height:1.6;">${done} <a href="${upcoming}" style="color:#1155cc;">Upcoming Payments page</a>.</p>`
       + `<p style="margin:0;line-height:1.6;">Thank you</p></div>`,
-    text: [hi, '', ask, '', ...rows.map((r) => `- ${r[0]}, ${r[1]}: ${r[2]}`), '', `When ${one ? 'it is' : 'each one is'} done, mark it Made on the Upcoming Payments page: ${upcoming}`, '', '', 'Thank you'].join('\n'),
+    text: [hi, '', title, sub, '', ...rows.map((r) => `- ${r[0]}, ${r[1]}: ${r[2]}`), '', `${done} Upcoming Payments page: ${upcoming}`, '', '', 'Thank you'].join('\n'),
   }
 }
 

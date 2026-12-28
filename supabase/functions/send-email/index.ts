@@ -331,9 +331,7 @@ export function buildEstimateReminder(tpl: Tpl, client: string, day: string, pay
 // Richelle's list: a plain email, as if typed (no card, no letterhead)
 export function buildEstimatesDue(day: string, pays: EstPay[], added = false, firstName = '') {
   const sorted = [...pays].sort((a, b) => (a.payment_plans.entities?.name ?? '').localeCompare(b.payment_plans.entities?.name ?? ''))
-  const total = sorted.reduce((s, p) => s + Number(p.amount), 0)
-  const rows = sorted.map((p) => [p.payment_plans.entities?.name ?? '—', PLAN_DEPT[p.payment_plans.department]?.name ?? p.payment_plans.department, money(p.amount),
-    p.payment_plans.bank_accounts ? `ending ${p.payment_plans.bank_accounts.last4}` : '—'])
+  const rows = sorted.map((p) => [p.payment_plans.entities?.name ?? '—', PLAN_DEPT[p.payment_plans.department]?.name ?? p.payment_plans.department, money(p.amount)])
   const one = sorted.length === 1
   const hi = firstName ? `Hi ${firstName},` : 'Hi,'
   const intro = added
@@ -341,17 +339,16 @@ export function buildEstimatesDue(day: string, pays: EstPay[], added = false, fi
     : `Please make the following tax ${one ? 'payment' : 'payments'} today, ${fmtDate(day)}:`
   const foot = `Once ${one ? 'it is' : 'each one is'} done, please mark it Made on the Upcoming Payments page.`
   const cell = (c: string, left: boolean, th = false) => `<${th ? 'th' : 'td'} align="${left ? 'left' : 'center'}" style="padding:6px 18px 6px 0;border-bottom:1px solid #dddddd;white-space:nowrap;${th ? 'font-weight:bold;' : ''}">${esc(c)}</${th ? 'th' : 'td'}>`
-  const head = ['Client', 'Department', 'Amount', 'Account']
+  const head = ['Client', 'Department', 'Amount']
   const table = `<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;margin:4px 0 12px 0;font-family:Arial,Helvetica,sans-serif;font-size:14px;">`
     + `<tr>${head.map((h, i) => cell(h, i === 0, true)).join('')}</tr>`
     + rows.map((r) => `<tr>${r.map((c, i) => cell(c, i === 0)).join('')}</tr>`).join('')
-    + (one ? '' : `<tr>${cell('Total', true, true)}${cell('', false)}${cell(money(total), false, true)}${cell('', false)}</tr>`)
     + `</table>`
   const p = (t: string) => `<div style="margin:0 0 12px 0;">${esc(t)}</div>`
   return {
     subject: added ? `Tax ${one ? 'payment' : 'payments'} added for today` : `Tax payments to make today`,
     html: `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#222222;">${p(hi)}${p(intro)}${table}${p(foot)}<div>Thanks</div></div>`,
-    text: [hi, '', intro, ...rows.map((r) => `- ${r[0]}, ${r[1]}: ${r[2]} (${r[3]})`), ...(one ? [] : [`Total: ${money(total)}`]), '', foot, '', 'Thanks'].join('\n'),
+    text: [hi, '', intro, ...rows.map((r) => `- ${r[0]}, ${r[1]}: ${r[2]}`), '', foot, '', 'Thanks'].join('\n'),
   }
 }
 

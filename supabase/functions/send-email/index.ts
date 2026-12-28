@@ -338,16 +338,16 @@ export function buildEstimatesDue(day: string, pays: EstPay[], added = false, fi
     ? `${one ? 'A tax payment was' : 'Tax payments were'} just added for today, ${fmtDate(day)}. Please make ${one ? 'it' : 'them'} today:`
     : `Please make the following tax ${one ? 'payment' : 'payments'} today, ${fmtDate(day)}:`
   const foot = `Once ${one ? 'it is' : 'each one is'} done, please mark it Made on the Upcoming Payments page.`
-  const cell = (c: string, left: boolean, th = false) => `<${th ? 'th' : 'td'} align="${left ? 'left' : 'center'}" style="padding:6px 18px 6px 0;border-bottom:1px solid #dddddd;white-space:nowrap;${th ? 'font-weight:bold;' : ''}">${esc(c)}</${th ? 'th' : 'td'}>`
+  const cell = (c: string, left: boolean, th = false) => `<${th ? 'th' : 'td'} align="${left ? 'left' : 'center'}" style="text-align:${left ? 'left' : 'center'};padding:10px 28px 10px 0;border-bottom:1px solid #dddddd;white-space:nowrap;${th ? 'font-weight:bold;' : ''}">${esc(c)}</${th ? 'th' : 'td'}>`
   const head = ['Client', 'Department', 'Amount']
-  const table = `<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;margin:4px 0 12px 0;font-family:Arial,Helvetica,sans-serif;font-size:14px;">`
+  const table = `<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;margin:4px 0 20px 0;font-family:Arial,Helvetica,sans-serif;font-size:14px;">`
     + `<tr>${head.map((h, i) => cell(h, i === 0, true)).join('')}</tr>`
     + rows.map((r) => `<tr>${r.map((c, i) => cell(c, i === 0)).join('')}</tr>`).join('')
     + `</table>`
-  const p = (t: string) => `<div style="margin:0 0 12px 0;">${esc(t)}</div>`
+  const p = (t: string) => `<p style="margin:0 0 18px 0;line-height:1.6;">${esc(t)}</p>`
   return {
     subject: added ? `Tax ${one ? 'payment' : 'payments'} added for today` : `Tax payments to make today`,
-    html: `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#222222;">${p(hi)}${p(intro)}${table}${p(foot)}<div>Thanks</div></div>`,
+    html: `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#222222;">${p(hi)}${p(intro)}${table}${p(foot)}<p style="margin:0;line-height:1.6;">Thanks</p></div>`,
     text: [hi, '', intro, ...rows.map((r) => `- ${r[0]}, ${r[1]}: ${r[2]}`), '', foot, '', 'Thanks'].join('\n'),
   }
 }

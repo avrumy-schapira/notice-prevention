@@ -28,9 +28,9 @@ type Line = { id: string; label?: string; department: string; tax_type: string; 
 const changed = (l: Line) => l.sent_amount == null || Number(l.amount) !== Number(l.sent_amount) || (!!l.efw_on_requested_at && l.sent_method !== 'efw')
 
 function shell(inner: string) {
-  return `<!doctype html><html><body style="margin:0;padding:0;"><div style="font-family:Georgia,'Times New Roman',serif;font-size:14px;line-height:1.55;color:#222222;">${inner}</div></body></html>`
+  return `<!doctype html><html><body style="margin:0;padding:0;"><div style="font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.6;color:#222222;">${inner}</div></body></html>`
 }
-const P = (inner: string) => `<p style="margin:0 0 12px 0;">${inner}</p>`
+const P = (inner: string) => `<p style="margin:0 0 18px 0;line-height:1.6;">${inner}</p>`
 // every other email (update, reminder, did it go through): the card layout
 function shellCard(inner: string) {
   return `<!doctype html><html><body style="margin:0;padding:0;background:#f4f4f5;">
@@ -59,7 +59,13 @@ function tableCard(head: string[], rows: string[][], align: string[], nowrap = f
 const buttonCard = (href: string, label: string) =>
   `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:8px 0 24px 0;"><tr><td style="background:#18181b;border-radius:8px;"><a href="${href}" style="display:inline-block;padding:12px 22px;color:#ffffff;text-decoration:none;font-weight:bold;font-size:15px;">${label}</a></td></tr></table>`
 const link_ = (href: string, label: string) => `<a href="${href}" style="color:#1155cc;">${label}</a>`
-const btn = (href: string, label: string) => `<p style="margin:14px 0 14px 0;"><a href="${href}" style="display:inline-block;background:#1f3a5f;color:#ffffff;padding:10px 20px;border-radius:4px;text-decoration:none;font-family:Arial,Helvetica,sans-serif;font-size:14px;">${label}</a></p>`
+function cleanTable(head: string[], rows: string[][], amountCol = 1) {
+  const al = (i: number) => (i === 0 ? 'left' : 'center')
+  const th = head.map((h, i) => `<th align="${al(i)}" style="text-align:${al(i)};padding:10px 12px;font-weight:bold;white-space:nowrap;">${h}</th>`).join('')
+  const tr = rows.map((r) => '<tr>' + r.map((c, i) => `<td align="${al(i)}" style="text-align:${al(i)};padding:12px;border-bottom:1px solid #e5e5e5;white-space:nowrap;">${i === amountCol ? `<b>${c}</b>` : c}</td>`).join('') + '</tr>').join('')
+  return `<table width="600" cellpadding="0" cellspacing="0" style="border-collapse:collapse;width:600px;max-width:100%;margin:0 0 22px 0;font-family:Arial,Helvetica,sans-serif;font-size:15px;"><tr style="background:#f2f2f2;">${th}</tr>${tr}</table>`
+}
+const btn = (href: string, label: string) => `<p style="margin:4px 0 22px 0;"><a href="${href}" style="display:inline-block;background:#18181b;color:#ffffff;padding:11px 22px;border-radius:6px;text-decoration:none;font-family:Arial,Helvetica,sans-serif;font-size:15px;font-weight:bold;">${label}</a></p>`
 const TD = 'padding:6px 14px 6px 0;border-bottom:1px solid #e5e5e5;vertical-align:top;'
 
 type Tpl = { subject: string; body: string }
@@ -101,7 +107,8 @@ function build(kind: string, tpl: Tpl, client: string, year: number, stage: stri
   const rows = [...due, ...refunds]
   const blocks: Record<string, { html: string; text: string }> = {}
   // the review email (from Mendel): a short table — payment, amount, date, account
-  const plain = kind === 'review'
+  // every client email is a plain email now (same look as the review email); the card layout is only the plan report
+  const plain = true
   const sd = (d: string | null) => d ? new Date(d + 'T12:00:00Z').toLocaleDateString('en-US', { timeZone: 'UTC' }) : ''
   const short = (l: Line) => [
     l.direction === 'refund' ? `${pName(l)} refund` : pName(l), money(l.amount),
@@ -126,14 +133,12 @@ function build(kind: string, tpl: Tpl, client: string, year: number, stage: stri
   blocks.payments = {
     // review email: one table for payments, one for refunds
     html: !plain ? cardHtml : [
-      [due, 'Payments', ['Paid to', 'Amount', 'Date', 'Account'], (l: Line) => { const c = short(l); return [esc(c[0]), c[1], c[2], c[3]] }],
+      [due, 'Payments', kind === 'paid_check' ? ['Paid to', 'Amount', 'Date'] : ['Paid to', 'Amount', 'Date', 'Account'],
+        (l: Line) => { const c = short(l); return kind === 'paid_check' ? [esc(c[0]), c[1], sd(l.payment_date)] : [esc(c[0]), c[1], c[2], c[3]] }],
       [refunds, 'Refunds', ['From', 'Amount', 'Deposit to'], (l: Line) => [esc(pName(l)), money(l.amount), l.bank_last4 ? `Account ending ${l.bank_last4}` : 'Paper check']],
     ].filter(([ls]) => (ls as Line[]).length).map(([ls, title, head, row], _i, all) =>
       // a title only when there are both payments and refunds
-      (all.length > 1 ? `<p style="margin:0 0 4px 0;"><b>${title}</b></p>` : '') + `<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;margin:0 0 14px 0;font-size:14px;">`
-      + `<tr>${(head as string[]).map((h) => `<td style="${TH}${h === 'Amount' ? 'text-align:right;' : ''}">${h}</td>`).join('')}</tr>`
-      + (ls as Line[]).map((l) => `<tr>${(row as (l: Line) => string[])(l).map((c, i) => `<td style="${TC}${i === 1 ? 'text-align:right;' : ''}">${c}</td>`).join('')}</tr>`).join('')
-      + '</table>').join(''),
+      (all.length > 1 ? P(`<b>${title}</b>`) : '') + cleanTable(head as string[], (ls as Line[]).map((l) => (row as (l: Line) => string[])(l)))).join(''),
     text: rows.map((l) => { const [a, m, b] = parts(l); return `- ${a}${m}${b}${where(l, false)}` }).join('\n'),
   }
   const self = due.filter((l) => l.method !== 'efw')
@@ -151,7 +156,7 @@ function build(kind: string, tpl: Tpl, client: string, year: number, stage: stri
   }
   // a return: the client confirms the payments and signs on the same page
   const signToo = signing && kind === 'review'
-  const label = kind === 'paid_check' ? 'Let us know if these payments went through' : kind === 'update' ? 'Review the update' : signToo ? 'Confirm Payments & Sign' : 'Review your payment information'
+  const label = kind === 'paid_check' ? 'Confirm payments' : kind === 'update' ? 'Review the update' : signToo ? 'Confirm Payments & Sign' : 'Review your payments'
   blocks.button = kind === 'reminder' ? { html: '', text: '' } : { html: plain ? btn(link, label) : buttonCard(link, kind === 'paid_check' ? 'Confirm payments' : signToo ? 'Confirm Payments & Sign' : 'Review update'), text: `${label}: ${link}` }
   // the copy to everyone but the signer: no button, just who has it
   if (copyFor) blocks.button = { html: P(`<i>This is a copy. The link to review and confirm was sent to ${esc(copyFor)}.</i>`), text: `This is a copy. The link to review and confirm was sent to ${copyFor}.` }
@@ -177,7 +182,8 @@ function build(kind: string, tpl: Tpl, client: string, year: number, stage: stri
       continue
     }
     if (!p) continue
-    htmlParts.push(plain ? P(esc(inline(p)).replace(/\n/g, '<br>')) : `<p style="margin:0 0 16px 0;">${esc(inline(p)).replace(/\n/g, '<br>')}</p>`)
+    const signOff = /^(thank|sincerely|best|regards|warm)/i.test(p)
+    htmlParts.push(plain ? (signOff ? `<p style="margin:36px 0 0 0;line-height:1.6;">${esc(inline(p)).replace(/\n/g, '<br>')}</p>` : P(esc(inline(p)).replace(/\n/g, '<br>'))) : `<p style="margin:0 0 16px 0;">${esc(inline(p)).replace(/\n/g, '<br>')}</p>`)
     textParts.push(inline(p))
   }
   return { subject: inline(tpl.subject), html: (plain ? shell : shellCard)(htmlParts.join('\n')), text: textParts.join('\n\n'), lines: due }
@@ -194,7 +200,7 @@ function buildUpdate(year: number, stage: string, lines: Line[]) {
     return l.sent_amount == null ? `there is a new ${what} of ${money(l.amount)}${how}` : `the ${what} is now ${money(l.amount)}${how}`
   }
   const text = `Quick update on your ${filing}: ${lines.map(one).join('; ')}.`
-  return { html: shellCard(P(esc(text))), text }
+  return { html: shell(P(esc(text))), text }
 }
 
 const b64 = (s: string) => btoa(unescape(encodeURIComponent(s)))
@@ -534,7 +540,7 @@ Deno.serve(async (req) => {
       const untilTxt = new Date(until).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'America/New_York' })
       const href = `${SITE}/c/${l.token}`
       const label = l.purpose === 'paid_check' ? 'Confirm payments' : lf.stage === 'return' || lf.sign_needed ? 'Confirm Payments & Sign' : 'Review your payments'
-      const html = shellCard(P('Here is your link again.') + buttonCard(href, label) + `<p style="margin:0;color:#71717a;font-size:13px;">This link works until ${untilTxt}.</p>`)
+      const html = shell(P('Here is your link again.') + btn(href, label) + `<p style="margin:0;color:#555555;">This link works until ${untilTxt}.</p>`)
       const text = `Here is your link again.\n\n${label}: ${href}\n\nThis link works until ${untilTxt}.`
       const subject = 'Re: ' + first.subject.replace(/^(Re: )+/, '')
       const s = await gmailSend(db, l.purpose === 'paid_check' ? 'auto' : 'review', first.sent_to, subject, html, text, [], { threadId: first.thread_id ?? first.gmail_id, inReplyTo: first.message_id })

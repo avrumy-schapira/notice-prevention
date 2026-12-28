@@ -317,15 +317,16 @@ export function buildEstimateReminder(tpl: Tpl, client: string, day: string, pay
     { savings: { html: sv ? P(esc(sv)) : '', text: sv } })
 }
 // Richelle's email on the due day: every estimated payment due that day
-export function buildEstimatesDue(day: string, pays: EstPay[]) {
+// added = a payment for today saved after the morning email went out
+export function buildEstimatesDue(day: string, pays: EstPay[], added = false) {
   const sorted = [...pays].sort((a, b) => (a.payment_plans.entities?.name ?? '').localeCompare(b.payment_plans.entities?.name ?? ''))
   const total = sorted.reduce((s, p) => s + Number(p.amount), 0)
   const rows = sorted.map((p) => [esc(p.payment_plans.entities?.name ?? '—'), esc(PLAN_DEPT[p.payment_plans.department]?.name ?? p.payment_plans.department), money(p.amount),
     p.who_pays === 'richelle' ? 'Richelle' : 'Client', p.who_pays === 'richelle' ? (p.payment_plans.bank_accounts ? `ending ${p.payment_plans.bank_accounts.last4}` : '—') : 'Client pays himself'])
-  const head = `Estimated payments due today, ${fmtDate(day)}: ${sorted.length} ${sorted.length === 1 ? 'payment' : 'payments'}, ${money(total)}.`
-  const foot = 'Mark each one Made on the Upcoming Payments page once it is done. A payment the client makes himself counts once he sends the confirmation.'
+  const head = `${added ? 'Added for today' : 'Estimated payments due today'}, ${fmtDate(day)}: ${sorted.length} ${sorted.length === 1 ? 'payment' : 'payments'}, ${money(total)}.`
+  const foot = 'Mark each one Made on the Upcoming Payments page once it is done.'
   return {
-    subject: `Estimated payments due today: ${sorted.length}, ${money(total)}`,
+    subject: `${added ? 'Added for today' : 'Estimated payments due today'}: ${sorted.length}, ${money(total)}`,
     html: shellCard(P(esc(head)) + tableCard(['Client', 'Department', 'Amount', 'Who pays', 'Account'], rows, ['left', 'left', 'right', 'left', 'left']) + P(esc(foot))),
     text: [head, ...sorted.map((p, i) => `- ${rows[i][0]}, ${PLAN_DEPT[p.payment_plans.department]?.name ?? p.payment_plans.department}: ${money(p.amount)} (${rows[i][3]}, ${rows[i][4]})`), foot].join('\n'),
   }
@@ -407,7 +408,7 @@ async function planReport(db: DB, uid: string, body: { entity_id: string; year: 
   return { ok: true, to, from: s.sender }
 }
 
-async function runEstimates(db: DB, isOn: (k: string) => boolean) {
+async function runEstimates(db: DB, isOn: (k: string) => boolean, added = false) {
   const out: unknown[] = []
   const { data: due } = await db.rpc('estimate_emails_due')
   const { data: rs } = await db.from('app_settings').select('key, value').in('key', ['underpayment_rate', 'estimates_email'])
@@ -415,6 +416,7 @@ async function runEstimates(db: DB, isOn: (k: string) => boolean) {
   const rate = Number(setting('underpayment_rate')) || 7
   for (const d of (due ?? []) as { kind: 'estimate_reminder' | 'estimates_due'; entity_id: string | null; pay_date: string; payment_ids: string[] }[]) {
     const key = `${d.kind}:${d.pay_date}`
+    if (added && d.kind !== 'estimates_due') continue
     if (!isOn(d.kind === 'estimates_due' ? 'auto_estimates_due' : 'auto_estimate_reminder')) continue
     try {
       const { data: ps } = await db.from('plan_payments').select(EST_COLS).in('id', d.payment_ids)
@@ -424,7 +426,7 @@ async function runEstimates(db: DB, isOn: (k: string) => boolean) {
       if (d.kind === 'estimates_due') {
         const to = setting('estimates_email').split(/[,;\s]+/).map((x) => x.trim().toLowerCase()).filter((x) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x))
         if (!to.length) { out.push({ key, skipped: 'no estimates email in Settings' }); continue }
-        const m = buildEstimatesDue(d.pay_date, pays)
+        const m = buildEstimatesDue(d.pay_date, pays, added)
         const s = await gmailSend(db, 'auto', to, m.subject, m.html, m.text, [])
         await db.from('email_log').insert({ filing_id: null, kind: 'estimates_due', sent_to: to, subject: m.subject, sender: s.sender, gmail_id: s.gmailId, thread_id: s.threadId, message_id: s.messageId, test: false })
         await db.from('plan_payments').update({ staff_notice_at: now }).in('id', d.payment_ids)
@@ -465,6 +467,13 @@ Deno.serve(async (req) => {
   if (cronKey) {
     const { data: ok } = await db.rpc('cron_key_ok', { p: cronKey })
     if (!ok) return json({ error: 'bad key' }, 403)
+    const cb = await req.json().catch(() => ({})) as { only?: string }
+    // a payment for today saved after the morning run: just the "payments due today" email, right away
+    if (cb.only === 'estimates_due') {
+      const { data: sw } = await db.from('app_settings').select('value').eq('key', 'auto_estimates_due').maybeSingle()
+      const on = ((sw as { value: string } | null)?.value ?? 'off').toLowerCase() === 'on'
+      return json({ estimates: await runEstimates(db, () => on, true) })
+    }
     return json(await runAuto(db))
   }
 

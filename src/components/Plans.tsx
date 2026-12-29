@@ -3,7 +3,7 @@ import { Check, FileDown, Info, Mail, Pencil, Plus, Trash2, X } from 'lucide-rea
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../lib/auth'
 import { date, money } from '../lib/format'
-import { buildSchedule, deadlines, DEPARTMENTS, isPassThrough, passName, passState, deptLabel, deptsFor, installmentShares, penaltySavings, suggestTarget, type Frequency, type Schedule } from '../lib/plans'
+import { deadlines, planSchedule, type PlanRowOut, DEPARTMENTS, isPassThrough, passName, passState, deptLabel, deptsFor, installmentShares, penaltySavings, suggestTarget, type Frequency, type Schedule } from '../lib/plans'
 import { Badge, Button, Card, Empty, SectionTitle, Table, Td, Tr, control } from './ui'
 import { Field, inputCls, Modal } from './Modal'
 import { AddBankModal } from './BankInfo'
@@ -150,6 +150,19 @@ function PlanModal({ plan, rate, onClose, onChanged, siblings }: { plan: Plan; r
   const pdf = () => planPdf(plan.entities?.name ?? 'Client', plan.tax_year, siblings,
     siblings.filter((x) => x.show_savings).reduce((s, x) => s + penaltySavings(x.plan_payments.filter((p) => p.status !== 'skipped' && p.status !== 'missed'), x.schedule, x.tax_year, rate), 0))
   const [recording, setRecording] = useState(false)
+  // one more payment on a running plan (on top of the total)
+  const [adding, setAdding] = useState<{ date: string; amount: string } | null>(null)
+  const [addErr, setAddErr] = useState<string | null>(null)
+  const addPayment = async () => {
+    if (!adding) return
+    const amt = Math.round(Number(adding.amount.replace(/[$,\s]/g, '')) * 100) / 100
+    if (!adding.date || adding.date < today()) return setAddErr('Pick a date from today on.')
+    if (!(amt > 0)) return setAddErr('Enter the amount.')
+    const dls = deadlines(plan.schedule, plan.tax_year)
+    const { error } = await supabase.rpc('add_plan_payment', { p_plan: plan.id, p_date: adding.date, p_amount: amt, p_deadline: dls.find((x) => adding.date <= x) ?? dls[3] })
+    if (error) return setAddErr(error.message)
+    setAdding(null); setAddErr(null); onChanged()
+  }
   // skip a payment: its amount moves to the later payments (total stays) or is dropped
   const [skipping, setSkipping] = useState<PlanPayment | null>(null)
   const [moveIt, setMoveIt] = useState(true)
@@ -258,6 +271,14 @@ function PlanModal({ plan, rate, onClose, onChanged, siblings }: { plan: Plan; r
             ))}
           </tbody>
         </table>
+        <div className="flex flex-wrap items-center gap-2 border-t border-zinc-100 px-4 py-2.5">
+          {adding ? <>
+            <input type="date" min={today()} value={adding.date} onChange={(e) => setAdding({ ...adding, date: e.target.value })} className={`${control} h-8 w-40`} />
+            <input inputMode="decimal" placeholder="$0" value={adding.amount} onChange={(e) => setAdding({ ...adding, amount: e.target.value })} className={`${control} h-8 w-32 text-right tabular-nums`} />
+            <Button variant="primary" onClick={addPayment}>Add</Button><Button variant="ghost" onClick={() => { setAdding(null); setAddErr(null) }}>Cancel</Button>
+            {addErr && <span className="text-sm text-red-600">{addErr}</span>}
+          </> : <Button onClick={() => setAdding({ date: '', amount: '' })}><Plus />Add payment</Button>}
+        </div>
       </div>
       {skipping && (
         <Modal title="Skip payment" onClose={() => setSkipping(null)}>
@@ -452,6 +473,7 @@ function RaiseAmount({ amount, onRaise, raised }: { amount: number; onRaise: (n:
 }
 
 // one line of the plan: label, value right next to it; any explanation is a tooltip on the (i)
+const monthName = (m: string) => new Date(m + '-01T12:00:00Z').toLocaleDateString('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' })
 const Tip = ({ text }: { text?: string }) => text ? <span title={text} className="ml-1 inline-flex cursor-help align-middle text-zinc-400 hover:text-zinc-700"><Info className="h-3.5 w-3.5" /></span> : null
 const Row = ({ label, children, sub, tip, strong }: { label: ReactNode; children: ReactNode; sub?: ReactNode; tip?: string; strong?: boolean }) => (
   <div className={`grid h-12 grid-cols-[minmax(0,1fr)_9.5rem] items-center gap-3 px-4 ${strong ? 'bg-zinc-50' : ''}`}>
@@ -472,6 +494,12 @@ function PlanEditor({ entityId, year: planYear, onClose, onSaved }: { entityId: 
   const [freq, setFreq] = useState<Frequency>('quarterly')
   const [payDay, setPayDay] = useState('15')
   const [startMonth, setStartMonth] = useState('')
+  const [endMonth, setEndMonth] = useState('')
+  // what was due on dates that already passed: one catch-up payment a week from now (checked) or spread over the payments
+  const [catchUp, setCatchUp] = useState(true)
+  // payments added on top of the plan (any date, any amount)
+  const [addedRows, setAddedRows] = useState<{ date: string; amount: number }[]>([])
+  const [adding, setAdding] = useState<{ date: string; amount: string } | null>(null)
   // NYS C corporation: the second-preceding year's tax sets the March first installment; NJ CBT: $50M+ gross receipts
   const [tax2, setTax2] = useState<number | null | undefined>(undefined)
   const [typedTax2, setTypedTax2] = useState('')
@@ -573,45 +601,49 @@ function PlanEditor({ entityId, year: planYear, onClose, onSaved }: { entityId: 
   const total = custom.trim() ? Math.max(0, Math.round(num(custom))) : calc
   const belowCalc = custom.trim() !== '' && total < calc
   const day = Math.min(28, Math.max(1, Math.round(num(payDay)) || 15))
-  // a payment can't be scheduled before today: no starting month in the past
-  const months = Array.from({ length: 12 }, (_, k) => `${year}-${String(k + 1).padStart(2, '0')}`).filter((m) => m >= today().slice(0, 7))
-  const start = startMonth && months.includes(startMonth) ? startMonth : months[0] ?? `${year}-12`
+  // months to choose from: this month (or January of the plan year) on; any month, also after the last due date
+  const monthList = (from: string, to: string) => {
+    const out: string[] = []
+    for (let [y, m] = from.split('-').map(Number); `${y}-${String(m).padStart(2, '0')}` <= to; m === 12 ? (y++, m = 1) : m++) out.push(`${y}-${String(m).padStart(2, '0')}`)
+    return out
+  }
+  const dls = deadlines(d.schedule, Number(year))
+  const firstMonth = [today().slice(0, 7), `${year}-01`].sort()[1]
+  const months = monthList(firstMonth, `${Number(year) + 1}-12`)
+  const start = startMonth && months.includes(startMonth) ? startMonth : months[0]
+  const endMonths = monthList(start, `${Number(year) + 2}-12`)
+  const lastDueMonth = dls[3].slice(0, 7)
+  const end = endMonth && endMonths.includes(endMonth) ? endMonth : endMonths.includes(lastDueMonth) ? lastDueMonth : start
   const t2 = nysC ? (tax2 ?? (typedTax2.trim() ? num(typedTax2) : null)) : null
   const shares = installmentShares({ total, nysCorpTax2: t2, njLarge: njCbt && njLarge })
   const mfi = nysC && t2 != null ? Math.round(total * shares[0]) : null
-  const built = buildSchedule({ schedule: d.schedule, year: Number(year), frequency: freq, payDay: day, target: total, startMonth: freq === 'monthly' ? start : undefined, shares })
-  // dates already passed are not scheduled (a payment made then is recorded instead)
-  const past = built.filter((p) => p.due_date < today())
-  const base = built.filter((p) => p.due_date >= today()).map((p, i) => ({ ...p, seq: i + 1 }))
+  const isCustom = freq === 'custom'
+  const plan = planSchedule({ schedule: d.schedule, year: Number(year), frequency: freq === 'monthly' ? 'monthly' : 'quarterly', payDay: day, target: total, shares,
+    startMonth: start, endMonth: end, today: today(), catchUp, added: addedRows })
   // a payment can be raised (never lowered): the extra is added to the plan total
-  const [extra, setExtra] = useState<Record<number, number>>({})
-  useEffect(() => { setExtra({}) }, [dept, year, freq, start, day])
-  // custom schedule: dates and amounts typed in (or filled every N weeks); each counts for the next due date
-  const dls = deadlines(d.schedule, Number(year))
+  const [extra, setExtra] = useState<Record<string, number>>({})
+  useEffect(() => { setExtra({}) }, [dept, year, freq, start, end, day, catchUp])
+  const keyOf = (p: PlanRowOut) => `${p.due_date}|${p.kind}`
+  // custom schedule: dates and amounts typed in; each counts for the next due date
   const [rows, setRows] = useState<{ date: string; amount: string }[]>([])
-  const [gen, setGen] = useState({ from: '', count: '3', weeks: '2' })
   const customSched = rows.filter((r) => r.date && num(r.amount) > 0).sort((a, b) => a.date.localeCompare(b.date))
     .map((r, i) => ({ seq: i + 1, due_date: r.date, installment_deadline: dls.find((x) => r.date <= x) ?? dls[3], amount: Math.round(num(r.amount) * 100) / 100 }))
-  const fill = () => {
-    const n = Math.max(1, Math.min(52, Math.round(num(gen.count))))
-    const w = Math.max(1, Math.round(num(gen.weeks)))
-    const from = gen.from && gen.from >= today() ? gen.from : today()
-    const each = Math.floor(total / n * 100) / 100
-    setRows(Array.from({ length: n }, (_, k) => {
-      const dt = new Date(from + 'T12:00:00Z'); dt.setUTCDate(dt.getUTCDate() + 7 * w * k)
-      return { date: dt.toISOString().slice(0, 10), amount: (k === n - 1 ? total - each * (n - 1) : each).toFixed(2) }
-    }))
+  const schedule = isCustom ? customSched : plan.payments.map((p) => ({ seq: p.seq, due_date: p.due_date, installment_deadline: p.installment_deadline, amount: p.amount + (extra[keyOf(p)] ?? 0) }))
+  const added = isCustom ? 0 : Object.values(extra).reduce((s, x) => s + x, 0) + addedRows.reduce((s, x) => s + x.amount, 0)
+  const addOne = () => {
+    if (!adding) return
+    const amt = Math.round(num(adding.amount) * 100) / 100
+    if (!adding.date || adding.date < today()) return setErr('Pick a date from today on for the added payment.')
+    if (!(amt > 0)) return setErr('Enter the amount of the added payment.')
+    setErr(null); setAddedRows([...addedRows, { date: adding.date, amount: amt }]); setAdding(null)
   }
-  const isCustom = freq === 'custom'
-  const schedule = isCustom ? customSched : base.map((p) => ({ ...p, amount: p.amount + (extra[p.seq] ?? 0) }))
-  const added = isCustom ? 0 : Object.values(extra).reduce((s, x) => s + x, 0)
   const customSum = customSched.reduce((s, p) => s + p.amount, 0)
   // a due date that doesn't get its share by then
   const shorts = isCustom ? dls.map((dd, k) => {
     const need = total * shares.slice(0, k + 1).reduce((a, b) => a + b, 0)
     const paid = customSched.filter((p) => p.due_date <= dd).reduce((s, p) => s + p.amount, 0)
     return { dd, short: Math.round(need - paid) }
-  }).filter((x) => x.short > 0) : []
+  }).filter((x) => x.short > 0 && x.dd >= today()) : []  // due dates already passed aren't listed
 
   const save = async () => {
     setErr(null)
@@ -656,7 +688,7 @@ function PlanEditor({ entityId, year: planYear, onClose, onSaved }: { entityId: 
   return (
     <Modal wide="lg" title={`New ${year} payment plan`} onClose={onClose}>
       <div className="space-y-4">
-        <div className={`grid gap-3 ${freq === 'monthly' ? 'grid-cols-[minmax(0,1fr)_8rem_4.5rem_8rem]' : isCustom ? 'grid-cols-[minmax(0,1fr)_8rem]' : 'grid-cols-[minmax(0,1fr)_8rem_4.5rem]'}`}>
+        <div className={`grid gap-3 ${freq === 'monthly' ? 'grid-cols-[minmax(0,1fr)_8rem_4.5rem_8rem_8rem]' : isCustom ? 'grid-cols-[minmax(0,1fr)_8rem]' : 'grid-cols-[minmax(0,1fr)_8rem_4.5rem]'}`}>
           <Field label="Department">
             <select className={sel} value={dept} onChange={(e) => { setDept(e.target.value); setAdjust(''); setPrepay(''); setEstimate(''); setCustom('') }}>
               {depts.map((x) => <option key={x.value} value={x.value}>{x.label}</option>)}
@@ -671,7 +703,14 @@ function PlanEditor({ entityId, year: planYear, onClose, onSaved }: { entityId: 
           {freq === 'monthly' && (
             <Field label="Starting">
               <select className={sel} value={start} onChange={(e) => setStartMonth(e.target.value)}>
-                {months.map((m) => <option key={m} value={m}>{new Date(m + '-01T12:00:00Z').toLocaleDateString('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' })}</option>)}
+                {months.map((m) => <option key={m} value={m}>{monthName(m)}</option>)}
+              </select>
+            </Field>
+          )}
+          {freq === 'monthly' && (
+            <Field label="Ending">
+              <select className={sel} value={end} onChange={(e) => setEndMonth(e.target.value)}>
+                {endMonths.map((m) => <option key={m} value={m}>{monthName(m)}</option>)}
               </select>
             </Field>
           )}
@@ -751,15 +790,6 @@ function PlanEditor({ entityId, year: planYear, onClose, onSaved }: { entityId: 
 
         {isCustom && (
           <div className="overflow-hidden rounded-lg border border-zinc-200">
-            <div className="flex flex-wrap items-center gap-2 border-b border-zinc-100 bg-zinc-50 px-3 py-2 text-sm text-zinc-600">
-              <span>Fill</span>
-              <input type="number" min={1} max={52} value={gen.count} onChange={(e) => setGen({ ...gen, count: e.target.value })} className="h-8 w-14 rounded-md border border-zinc-300 px-2 text-right tabular-nums" />
-              <span>payments every</span>
-              <input type="number" min={1} value={gen.weeks} onChange={(e) => setGen({ ...gen, weeks: e.target.value })} className="h-8 w-14 rounded-md border border-zinc-300 px-2 text-right tabular-nums" />
-              <span>weeks from</span>
-              <input type="date" min={today()} value={gen.from} onChange={(e) => setGen({ ...gen, from: e.target.value })} className="h-8 rounded-md border border-zinc-300 px-2 tabular-nums" />
-              <Button onClick={fill}>Fill</Button>
-            </div>
             <table className="w-full text-sm">
               <thead><tr className="h-9 border-b border-zinc-200 text-left text-xs text-zinc-500">
                 <th className="w-8 pl-4 font-normal">#</th><th className="px-2 font-normal">Pay on</th><th className="px-2 font-normal">Counts for</th><th className="pr-3 text-right font-normal">Amount</th><th className="w-9" />
@@ -777,8 +807,10 @@ function PlanEditor({ entityId, year: planYear, onClose, onSaved }: { entityId: 
               </tbody>
             </table>
             <div className="flex items-center justify-between border-t border-zinc-100 px-3 py-2">
-              <Button onClick={() => setRows([...rows, { date: '', amount: '' }])}><Plus />Add payment</Button>
-              <span className="text-sm tabular-nums text-zinc-600">{money(customSum)}{customSum !== total && total > 0 ? <span className={customSum < total ? 'text-amber-600' : ''}> of {money(total)}</span> : ''}</span>
+              <Button onClick={() => setRows([...rows, { date: '', amount: total - customSum > 0 ? (Math.round((total - customSum) * 100) / 100).toFixed(2) : '' }])}><Plus />Add payment</Button>
+              {total - customSum > 0.004
+                ? <span className="text-sm tabular-nums text-amber-700">Left to schedule: <b>{money(total - customSum)}</b></span>
+                : <span className="text-sm tabular-nums text-zinc-600">{money(customSum)}</span>}
             </div>
             {shorts.length > 0 && <div className="border-t border-amber-100 bg-amber-50 px-3 py-2 text-xs text-amber-800">Short by {shorts.map((x) => `${date(x.dd)}: ${money(x.short)}`).join(' · ')}</div>}
           </div>
@@ -787,22 +819,36 @@ function PlanEditor({ entityId, year: planYear, onClose, onSaved }: { entityId: 
         {!isCustom && <div className="overflow-hidden rounded-lg border border-zinc-200">
           <table className="w-full text-sm">
             <thead><tr className="h-9 border-b border-zinc-200 bg-zinc-50 text-left text-xs text-zinc-500">
-              <th className="w-8 pl-4 font-normal">#</th><th className="px-2 font-normal">Pay on</th>{freq === 'monthly' && <th className="px-2 font-normal">Counts for</th>}<th className="pr-3 text-right font-normal">Amount</th>
+              <th className="w-8 pl-4 font-normal">#</th><th className="px-2 font-normal">Pay on</th><th className="px-2 font-normal">Counts for</th><th className="pr-3 text-right font-normal">Amount</th>
             </tr></thead>
             <tbody className="divide-y divide-zinc-100">
-              {base.map((p, i) => (
-                <tr key={p.seq} className="h-10">
+              {plan.payments.map((p, i) => (
+                <tr key={keyOf(p) + i} className="h-10">
                   <td className="pl-4 text-xs text-zinc-400">{p.seq}</td>
-                  <td className="whitespace-nowrap px-2 tabular-nums">{date(p.due_date)}</td>
-                  {freq === 'monthly' && <td className="whitespace-nowrap px-2 tabular-nums text-zinc-500">{date(p.installment_deadline)}</td>}
-                  <td className="pr-2 text-right"><RaiseAmount amount={schedule[i].amount} raised={(extra[p.seq] ?? 0) > 0}
-                    onRaise={(n) => setExtra((e) => ({ ...e, [p.seq]: Math.round((n - p.amount) * 100) / 100 }))} /></td>
+                  <td className="whitespace-nowrap px-2 tabular-nums">{date(p.due_date)}
+                    {p.kind === 'catchup' && <span className="ml-1.5 rounded-full bg-amber-100 px-1.5 py-0.5 text-[11px] text-amber-800">Catch-up</span>}
+                    {p.kind === 'added' && <span className="ml-1.5 rounded-full bg-sky-100 px-1.5 py-0.5 text-[11px] text-sky-800">Added</span>}</td>
+                  <td className="max-w-[9rem] truncate whitespace-nowrap px-2 tabular-nums text-zinc-500" title={p.kind === 'catchup' ? 'What was due on dates that already passed' : undefined}>{p.kind === 'catchup' ? `Missed ${(p.missedFor ?? []).map((x) => new Date(x + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'short', timeZone: 'UTC' })).join(', ')}` : p.kind === 'late' ? 'Late' : date(p.installment_deadline)}</td>
+                  <td className="pr-2 text-right">{p.kind === 'added'
+                    ? <span className="inline-flex items-center justify-end gap-1"><span className="font-medium tabular-nums">{money(p.amount)}</span>
+                        <button type="button" title="Remove" onClick={() => { const k = addedRows.findIndex((a) => a.date === p.due_date && a.amount === p.amount); setAddedRows(addedRows.filter((_, j) => j !== k)) }} className="flex h-6 w-6 items-center justify-center rounded text-zinc-300 hover:bg-zinc-100 hover:text-zinc-700"><X className="h-3.5 w-3.5" /></button></span>
+                    : <RaiseAmount amount={schedule[i].amount} raised={(extra[keyOf(p)] ?? 0) > 0} onRaise={(n) => setExtra((e) => ({ ...e, [keyOf(p)]: Math.round((n - p.amount) * 100) / 100 }))} />}</td>
                 </tr>
               ))}
             </tbody>
           </table>
-          {past.length > 0 && <div className="border-t border-amber-100 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-            Not scheduled, the date passed: {past.map((p) => `${date(p.due_date)} ${money(p.amount)}`).join(' · ')}. Record a payment already made.</div>}
+          {!plan.payments.length && <div className="px-4 py-3 text-sm text-zinc-500">No payment dates left: choose Monthly with later months, or Custom.</div>}
+          {plan.showMissed && <div className="flex items-center justify-between gap-3 whitespace-nowrap border-t border-zinc-200 bg-zinc-50 px-4 py-2.5 text-[13px]">
+            <span>Missed so far: <b className="tabular-nums">{money(plan.missed)}</b></span>
+            <label className="flex cursor-pointer items-center gap-2"><input type="checkbox" checked={catchUp} onChange={(e) => setCatchUp(e.target.checked)} />In one payment, a week from now</label>
+          </div>}
+          <div className="flex flex-wrap items-center gap-2 border-t border-zinc-100 px-3 py-2">
+            {adding ? <>
+              <input type="date" min={today()} value={adding.date} onChange={(e) => setAdding({ ...adding, date: e.target.value })} className="h-8 rounded-md border border-zinc-300 px-2 tabular-nums" />
+              <input inputMode="decimal" placeholder="$0" value={adding.amount} onChange={(e) => setAdding({ ...adding, amount: e.target.value })} className="h-8 w-28 rounded-md border border-zinc-300 px-2 text-right tabular-nums" />
+              <Button variant="primary" onClick={addOne}>Add</Button><Button variant="ghost" onClick={() => setAdding(null)}>Cancel</Button>
+            </> : <Button onClick={() => setAdding({ date: '', amount: '' })}><Plus />Add payment</Button>}
+          </div>
         </div>}
         </div>
         </div>

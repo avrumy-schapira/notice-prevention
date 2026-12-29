@@ -214,3 +214,82 @@ export function penaltySavings(payments: { due_date: string; amount: number }[],
     return s + p.amount * (ratePct / 100) * (days / 365)
   }, 0))
 }
+
+// ---------- The plan window's schedule: missed due dates, months after the last due date, added payments ----------
+export type PlanRowOut = PlannedPayment & { kind: 'normal' | 'catchup' | 'late' | 'added'; missedFor?: string[] }
+const addDays = (d: string, n: number) => { const x = new Date(d + 'T12:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10) }
+
+export function planSchedule(o: {
+  schedule: Schedule; year: number; frequency: 'quarterly' | 'monthly'; payDay: number; target: number; shares: number[]
+  startMonth: string; endMonth: string; today: string; catchUp: boolean; added: { date: string; amount: number }[]
+}): { payments: PlanRowOut[]; missed: number; showMissed: boolean } {
+  const dl = deadlines(o.schedule, o.year)
+  const idx = (d: string) => { const k = dl.findIndex((x) => d <= x); return k < 0 ? 4 : k }
+  const target = Math.round(o.target)
+  // all due dates passed: everything is late, spread evenly; no "missed" line
+  const allLate = o.today > dl[3]
+  const missedK = dl.map((_, k) => k).filter((k) => dl[k] < o.today && o.shares[k] > 0)
+  const missed = allLate ? 0 : Math.round(target * missedK.reduce((s, k) => s + o.shares[k], 0))
+  const showMissed = missed > 0
+
+  // payment dates from today on
+  let dates: string[] = []
+  if (o.frequency === 'quarterly') {
+    dates = dl.map((d) => { const [y, m] = d.split('-').map(Number); const want = iso(mk(y, m, o.payDay)); return nextBusinessDay(want > d ? d : want) })
+  } else {
+    const [sy, sm] = o.startMonth.split('-').map(Number), [ey, em] = o.endMonth.split('-').map(Number)
+    for (let y = sy, m = sm; y < ey || (y === ey && m <= em); m === 12 ? (y++, m = 1) : m++) dates.push(nextBusinessDay(iso(mk(y, m, o.payDay))))
+  }
+  dates = [...new Set(dates.filter((d) => d >= o.today))].sort()
+
+  const out: { date: string; amount: number; kind: PlanRowOut['kind']; missedFor?: string[] }[] = []
+  let rest = target
+  if (showMissed && o.catchUp) {
+    out.push({ date: nextBusinessDay(addDays(o.today, 7)), amount: missed, kind: 'catchup', missedFor: missedK.map((k) => dl[k]) })
+    rest = target - missed
+  }
+  if (dates.length && rest > 0) {
+    const even = allLate || (showMissed && !o.catchUp)
+    if (even) {
+      const each = Math.floor(rest / dates.length)
+      dates.forEach((d, i) => out.push({ date: d, amount: i === dates.length - 1 ? rest - each * (dates.length - 1) : each, kind: idx(d) === 4 ? 'late' : 'normal' }))
+    } else {
+      // each due date still gets its share by then; payments after the last due date only carry what's left
+      const sh = o.shares.map((s, k) => (missedK.includes(k) ? 0 : s))
+      const tot = sh.reduce((a, b) => a + b, 0) || 1
+      const hasLate = dates.some((d) => idx(d) === 4)
+      if (o.frequency === 'quarterly') {
+        let carry = 0
+        for (let k = 0; k < 4; k++) {
+          const mine = dates.filter((d) => idx(d) === k)
+          const need = rest * sh[k] / tot + carry
+          if (!mine.length) { carry = need; continue }
+          carry = 0
+          const each = Math.floor(need / mine.length)
+          mine.forEach((d, i) => out.push({ date: d, amount: i === mine.length - 1 ? Math.round(need - each * (mine.length - 1)) : each, kind: 'normal' }))
+        }
+        if (carry > 0 && out.length) out[out.length - 1].amount += Math.round(carry)
+      } else {
+        let cum = 0, x = 0
+        for (let k = 0; k < 4; k++) {
+          cum += rest * sh[k] / tot
+          if (k === 3 && hasLate) break
+          const n = dates.filter((d) => idx(d) <= k).length
+          if (n) x = Math.max(x, cum / n)
+        }
+        if (hasLate) x = Math.max(x, rest / dates.length)
+        x = Math.ceil(x)
+        let left = rest
+        for (const d of dates) { if (left <= 0) break; const a = Math.min(x, left); out.push({ date: d, amount: a, kind: idx(d) === 4 ? 'late' : 'normal' }); left -= a }
+      }
+      // rounding: the regular payments add up to the rest exactly
+      const reg = out.filter((p) => p.kind !== 'catchup')
+      const diff = rest - reg.reduce((s, p) => s + p.amount, 0)
+      if (reg.length && diff) reg[reg.length - 1].amount += diff
+    }
+  }
+  for (const a of o.added) if (a.date && a.amount > 0) out.push({ date: a.date, amount: Math.round(a.amount * 100) / 100, kind: 'added' })
+  const payments = out.filter((p) => p.amount > 0).sort((a, b) => a.date.localeCompare(b.date) || (a.kind === 'added' ? 1 : -1))
+    .map((p, i) => ({ seq: i + 1, due_date: p.date, installment_deadline: dl[Math.min(idx(p.date), 3)], amount: p.amount, kind: p.kind, missedFor: p.missedFor }))
+  return { payments, missed, showMissed }
+}

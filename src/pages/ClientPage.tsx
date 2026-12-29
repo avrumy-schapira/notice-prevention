@@ -169,7 +169,15 @@ export function ClientPage() {
     return o ? (o.response === 'modified' ? o.new_last4 : o.last4) : null
   }
   if (d.purpose === 'paid_check') {
+    // one card per bank debit: on an individual return NY State + NYC are one debit; every other payment is its own
+    const cards: { key: string; ids: string[]; l: Line; amount: number }[] = []
+    for (const l of d.lines) {
+      const key = indiv && (l.department === 'NYS' || l.department === 'NYC') ? `NYS|${l.payment_date ?? ''}|${l.owner ?? ''}` : l.id
+      const c = cards.find((x) => x.key === key)
+      if (c) { c.ids.push(l.id); c.amount += Number(l.amount) } else cards.push({ key, ids: [l.id], l, amount: Number(l.amount) })
+    }
     const all = d.lines.every((l) => paid[l.id] !== undefined)
+    const set = (ids: string[], v: boolean) => setPaid({ ...paid, ...Object.fromEntries(ids.map((id) => [id, v])) })
     const submit = async () => {
       setTried(true); if (!all) return
       setBusy(true); setErr(null)
@@ -182,13 +190,16 @@ export function ClientPage() {
         <p className="mt-2 text-zinc-600">{d.client} · {what}</p>
         <div className="mt-6 flex justify-end"><button onClick={() => setPaid(Object.fromEntries(d.lines.map((l) => [l.id, true])))} className="text-sm font-medium underline">All were paid</button></div>
         <div className="mt-3 space-y-3">
-          {d.lines.map((l) => (
-            <div key={l.id} className={`rounded-xl border bg-white p-5 ${tried && paid[l.id] === undefined ? 'border-red-300' : 'border-zinc-200'}`}>
-              <div className="flex items-baseline justify-between gap-4"><div><div className="font-semibold">{DEPT[l.department] ?? l.department}</div><div className="text-sm text-zinc-500">{l.tax_type}{l.payment_date ? ` · ${fmt(l.payment_date)}` : ''}</div></div><div className="text-lg font-semibold tabular-nums">{money(l.amount)}</div></div>
-              <div className="mt-4 flex gap-2"><Choice on={paid[l.id] === true} onClick={() => setPaid({ ...paid, [l.id]: true })}>Paid</Choice><Choice on={paid[l.id] === false} onClick={() => setPaid({ ...paid, [l.id]: false })}>Not paid</Choice></div>
-              {paid[l.id] === false && <p className="mt-3 text-sm text-zinc-600">Thanks for telling us. We’ll contact you about it. You can pay here: <a className="underline" href={PAY_LINK[l.department]} target="_blank" rel="noreferrer">{PAY_LINK[l.department]}</a></p>}
-            </div>
-          ))}
+          {cards.map((c) => {
+            const v = paid[c.ids[0]], dep = auth(c.l)
+            return (
+              <div key={c.key} className={`rounded-xl border bg-white p-5 ${tried && v === undefined ? 'border-red-300' : 'border-zinc-200'}`}>
+                <div className="flex items-baseline justify-between gap-4"><div><div className="font-semibold">{DEPT[dep] ?? dep}</div><div className="text-sm text-zinc-500">{c.ids.length > 1 ? 'One payment' : c.l.tax_type}{c.l.payment_date ? ` · ${fmt(c.l.payment_date)}` : ''}</div></div><div className="text-lg font-semibold tabular-nums">{money(c.amount)}</div></div>
+                <div className="mt-4 flex gap-2"><Choice on={v === true} onClick={() => set(c.ids, true)}>Paid</Choice><Choice on={v === false} onClick={() => set(c.ids, false)}>Not paid</Choice></div>
+                {v === false && <p className="mt-3 text-sm text-zinc-600">Thanks for telling us. We’ll contact you about it. You can pay here: <a className="underline" href={PAY_LINK[dep]} target="_blank" rel="noreferrer">{PAY_LINK[dep]}</a></p>}
+              </div>
+            )
+          })}
         </div>
         {err && <p className="mt-4 text-sm text-red-600">{err}</p>}
         {tried && !all && <p className="mt-4 text-sm text-red-600">Please answer every payment.</p>}

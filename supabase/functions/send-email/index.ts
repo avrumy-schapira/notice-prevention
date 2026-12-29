@@ -76,11 +76,12 @@ const pName = (l: Line) => l.label ?? DEPT[l.department] ?? l.department
 // What the client sees: one line per tax authority and date (two NJ taxes = one New Jersey line;
 // on an individual return NYS and NYC are one New York State line). Inside the site every payment stays separate.
 const isIndividual = (f: unknown) => ['1040', '1040-X', '1040-SR'].includes(String((f as { entities?: { return_type?: string | null } } | null)?.entities?.return_type ?? ''))
-function mergeForClient(ls: Line[], individual: boolean): Line[] {
+// nyOnly ("did it go through"): only NYS + NYC on an individual return come out of the bank as one debit; NJ taxes are separate debits
+function mergeForClient(ls: Line[], individual: boolean, nyOnly = false): Line[] {
   const auth = (l: Line) => (individual && (l.department === 'NYS' || l.department === 'NYC') ? 'NYS' : l.department)
   const groups = new Map<string, Line[]>()
   for (const l of ls) {
-    const k = [l.direction, auth(l), l.payment_date ?? '', l.method ?? '', l.bank_last4 ?? '', l.payment_status].join('|')
+    const k = [l.direction, nyOnly && auth(l) !== 'NYS' ? l.id : auth(l), l.payment_date ?? '', l.method ?? '', l.bank_last4 ?? '', l.payment_status].join('|')
     groups.set(k, [...(groups.get(k) ?? []), l])
   }
   return [...groups.values()].map((g) => {
@@ -105,6 +106,7 @@ function fmtDates(ds: string[]) {
 function build(kind: string, tpl: Tpl, client: string, year: number, stage: string, lines: Line[], link: string, hasAttachment: boolean, onlyDate?: string | null, copyFor?: string, signing = stage === 'return', extra: Record<string, { html: string; text: string }> = {}, opts: { individual?: boolean } = {}) {
   // the reminder and the review email show one line per tax authority and date
   if (kind === 'reminder' || kind === 'review') lines = mergeForClient(lines, !!opts.individual)
+  if (kind === 'paid_check') lines = mergeForClient(lines, !!opts.individual, true)
   const due0 = lines.filter((l) => l.direction === 'due')
   const refunds = kind === 'review' || kind === 'update' ? lines.filter((l) => l.direction === 'refund') : []
   const filing = stage === 'extension' ? `${year} tax extension` : `${year} tax return`

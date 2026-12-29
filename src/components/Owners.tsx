@@ -218,7 +218,7 @@ export function OwnedPtetTable({ rows, priorYear, planYear }: { rows: OwnedPtet[
             <div className="min-w-0 flex-1">
               <Link to={`/entity/${o.entityId}`} className="block truncate font-medium hover:underline">{o.name}</Link>
               <div className="text-xs text-zinc-500 tabular-nums">
-                {priorYear}: {py?.elected ? (liab != null ? money(liab) : 'elected') : '—'}
+                {priorYear}: {(() => { const t = ptetThisYear(o, priorYear); return t != null ? money(t) : py?.elected ? (liab != null ? money(liab) : 'elected') : '—' })()}
                 {' · '}{planYear}: {(() => { const t = ptetThisYear(o, planYear); return t != null ? money(t) : cy?.elected ? 'elected' : '—' })()}
               </div>
             </div>

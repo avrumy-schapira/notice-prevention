@@ -407,11 +407,14 @@ function PtetSetup({ entityId, year, form, onChange, state = 'NY' }: { entityId:
     <div className="overflow-hidden rounded-lg border border-zinc-200">
       <div className="flex h-10 items-center border-b border-zinc-100 bg-zinc-50 px-4 text-sm font-semibold">Owners</div>
       <OwnersEditor entityId={entityId} />
-      <div className="flex h-10 items-center justify-between border-y border-zinc-100 bg-zinc-50 px-4 text-sm font-semibold">
-        <span>Last year’s {state === 'NJ' ? 'BAIT' : 'PTET'} ({year})</span>
-        <span className={`text-xs font-normal ${msg && msg !== 'Saved' && msg !== 'Saving…' ? 'text-red-600' : 'text-zinc-500'}`}>{msg}</span>
-      </div>
-      {form ? <PtetLastYear year={year} form={form} state={state} onChange={(f) => { onChange(f); setDirty(f) }} /> : <div className="px-4 py-3 text-sm text-zinc-400">Loading…</div>}
+      {/* NY PTET: no last-year section; a year with PTET payments means PTET (owners see it from the plans) */}
+      {state === 'NJ' && <>
+        <div className="flex h-10 items-center justify-between border-y border-zinc-100 bg-zinc-50 px-4 text-sm font-semibold">
+          <span>Last year’s BAIT ({year})</span>
+          <span className={`text-xs font-normal ${msg && msg !== 'Saved' && msg !== 'Saving…' ? 'text-red-600' : 'text-zinc-500'}`}>{msg}</span>
+        </div>
+        {form ? <PtetLastYear year={year} form={form} state={state} onChange={(f) => { onChange(f); setDirty(f) }} /> : <div className="px-4 py-3 text-sm text-zinc-400">Loading…</div>}
+      </>}
     </div>
   )
 }

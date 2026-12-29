@@ -245,9 +245,10 @@ export function planSchedule(o: {
 
   const out: { date: string; amount: number; kind: PlanRowOut['kind']; missedFor?: string[] }[] = []
   let rest = target
+  // checked: everything is paid in full with the next due date, nothing after it
   if (showMissed && o.catchUp) {
-    out.push({ date: nextDue!, amount: missed, kind: 'catchup', missedFor: missedK.map((k) => dl[k]) })
-    rest = target - missed
+    out.push({ date: nextDue!, amount: target, kind: 'catchup', missedFor: missedK.map((k) => dl[k]) })
+    rest = 0
   }
   if (dates.length && rest > 0) {
     const even = allLate || (showMissed && !o.catchUp)

@@ -592,14 +592,15 @@ function PlanEditor({ entityId, year: planYear, onClose, onSaved }: { entityId: 
   // 110% only for federal and New York, when last year's AGI is over the limit; New Jersey and PTET are 100%
   const minPct = d.agi ? ((agi ?? 0) > limit ? 110 : 100) : 100
   const minimum = isPtet ? ptSug.amount : Math.max(0, Math.round(tax * minPct / 100))
-  // Adjust %: of the minimum, 100% by default; it can only raise the plan
+  // Adjust %: of the minimum, 100% by default; below 100% is allowed but flagged
   const adj = num(adjust)
-  const belowMin = adj > 0 && adj < 100
-  const pct = adj > 100 ? adj : 100
+  const pct = adj > 0 ? adj : 100
   const gross = Math.round(minimum * pct / 100)
   const calc = Math.max(0, gross - num(prepay))
   const total = custom.trim() ? Math.max(0, Math.round(num(custom) * 100) / 100) : calc
   const belowCalc = custom.trim() !== '' && total < calc
+  // below the safe-harbor minimum (prepayments count): allowed, but flagged
+  const short = minimum > 0 ? Math.round((minimum - (total + num(prepay))) * 100) / 100 : 0
   const day = Math.min(28, Math.max(1, Math.round(num(payDay)) || 15))
   // months to choose from: this month (or January of the plan year) on; any month, also after the last due date
   const monthList = (from: string, to: string) => {
@@ -668,7 +669,6 @@ function PlanEditor({ entityId, year: planYear, onClose, onSaved }: { entityId: 
     if (isPtet && pf.elected && !ptPriorOk) return setErr(`Enter the ${Number(year) - 1} ${pw} from the ${pState === 'NJ' ? 'NJ PTE-100' : 'NYS website'} (or uncheck Elected).`)
     if (isPtet && !minimum) return setErr(`Enter this year’s expected ${pw}.`)
     if (!isPtet && !tax) return setErr('Enter last year’s tax.')
-    if (belowMin) return setErr(`Adjust % can only raise the plan: it can’t go below 100% (${money(minimum)}).`)
     if (total <= 0) return setErr(custom.trim() ? 'Enter the custom amount.' : 'Nothing left to pay after prepayments.')
     if (!(num(payDay) >= 1 && num(payDay) <= 28)) return setErr('Pay day must be 1 to 28.')
     if (isCustom && customSched.some((p) => p.due_date < today())) return setErr('A payment can’t be scheduled before today. Record a payment already made instead.')
@@ -763,8 +763,8 @@ function PlanEditor({ entityId, year: planYear, onClose, onSaved }: { entityId: 
           )}
           {!isPtet && <Row label="Safe harbor" tip={d.agi ? `110% when AGI is over ${money(limit)}` : 'Last year’s tax'}><span className="font-medium">{minPct}%</span></Row>}
           <Row label="Minimum"><span className="font-semibold">{money(minimum)}</span></Row>
-          <Row label="Adjust %" tip="Raises the plan; can’t go below 100%">
-            <input className={`${box} ${belowMin ? 'border-red-400' : ''}`} inputMode="decimal" value={adjust} onChange={(e) => setAdjust(e.target.value)} placeholder="100%" />
+          <Row label="Adjust %" tip="Of the minimum: above 100% raises the plan, below 100% lowers it (flagged)">
+            <input className={`${box} ${pct < 100 ? 'border-amber-400' : ''}`} inputMode="decimal" value={adjust} onChange={(e) => setAdjust(e.target.value)} placeholder="100%" />
           </Row>
           <Row label="Prepayments" tip="Withholding and overpayment applied (PTET is a credit, not a payment)">
             <input className={box} inputMode="decimal" value={prepay} onChange={(e) => setPrepay(e.target.value)} placeholder="$0" />
@@ -785,8 +785,10 @@ function PlanEditor({ entityId, year: planYear, onClose, onSaved }: { entityId: 
           </Row>
           <Row strong label="Total to pay" sub={custom.trim() ? 'custom' : undefined}
             tip={custom.trim() ? `Calculated: ${money(calc)}` : (pct > 100 || num(prepay) > 0) ? `${money(minimum)} × ${pct}%${num(prepay) > 0 ? ` − ${money(num(prepay))} prepayments` : ''}` : undefined}>
-            <span className={`text-base font-semibold ${belowCalc ? 'text-amber-600' : ''}`} title={belowCalc ? `Below the calculated ${money(calc)}` : undefined}>{money(isCustom ? customSum : total)}</span>
+            <span className={`text-base font-semibold ${short > 0 ? 'text-amber-600' : ''}`}>{money(isCustom ? customSum : total)}</span>
           </Row>
+          {short > 0 && <div className="bg-amber-50 px-4 py-2.5 text-xs text-amber-800">
+            {money(short)} below the safe-harbor minimum of {money(minimum)}. An underpayment penalty may apply.</div>}
         </div>
 
         <Field label="Paid from">

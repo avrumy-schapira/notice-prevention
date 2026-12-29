@@ -52,6 +52,8 @@ export async function markPayment(p: PlanPayment, status: 'made' | 'missed' | 's
 export function PlansList({ entityIds, entityId, showEntity, refreshKey, onChanged, year, runningOnly }: { entityIds?: string[]; entityId?: string; showEntity?: boolean; refreshKey?: number; onChanged?: () => void; year?: number; runningOnly?: boolean }) {
   const [plans, setPlans] = useState<Plan[] | null>(null)
   const [open, setOpen] = useState<string | null>(null)
+  // a link with ?plan=<id> (e.g. from Upcoming Payments) opens that plan
+  useEffect(() => { const q = new URLSearchParams(window.location.search).get('plan'); if (q && plans?.some((p) => p.id === q)) setOpen(q) }, [plans])
   const [creating, setCreating] = useState(false)
   const ids = useMemo(() => entityIds ?? (entityId ? [entityId] : []), [entityIds, entityId])
   const [rate, setRate] = useState(7)

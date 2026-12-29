@@ -156,7 +156,10 @@ export function ClientPage() {
   const what = d.stage === 'extension' ? `${d.tax_year} tax extension` : `${d.tax_year} tax return`
   // payments to the same state use one bank in UltraTax (1065 / 1120 / 1120-S: NY State + NYC together), so a new bank on one is used for all
   const nyOne = ['1065', '1120', '1120-S'].includes(d.return_type ?? '')
-  const group = (l: Line) => (nyOne && (l.department === 'NYS' || l.department === 'NYC') ? 'NY' : l.department) + (l.owner ? `|${l.owner}` : '')
+  // an individual return pays NY State and NYC together (one New York State line)
+  const indiv = ['1040', '1040-X', '1040-SR'].includes(d.return_type ?? '')
+  const auth = (l: Line) => (indiv && l.department === 'NYC' ? 'NYS' : l.department)
+  const group = (l: Line) => (nyOne && (l.department === 'NYS' || l.department === 'NYC') ? 'NY' : auth(l)) + (l.owner ? `|${l.owner}` : '')
   const banked = (l: Line) => l.method === 'efw' || l.direction === 'refund'
   const groupSize = (l: Line) => lines.filter((o) => group(o) === group(l) && banked(o)).length
   const GROUP_NAME: Record<string, string> = { NY: 'New York State and New York City', NJ: 'New Jersey', NYS: 'New York State', NYC: 'New York City', IRS: 'IRS' }
@@ -215,18 +218,18 @@ export function ClientPage() {
   const combine = (ls: Line[]) => {
     const rows: Row[] = []
     for (const l of ls) {
-      const key = [l.department, l.owner ?? '', l.direction, l.method === 'efw' || l.direction === 'refund' ? 'bank' + (bankOf(l) ?? '') : 'self', l.payment_date ?? ''].join('|')
+      const key = [auth(l), l.owner ?? '', l.direction, l.method === 'efw' || l.direction === 'refund' ? 'bank' + (bankOf(l) ?? '') : 'self', l.payment_date ?? ''].join('|')
       const r = rows.find((x) => x.key === key)
       if (r) { r.ids.push(l.id); r.amount += Number(l.amount) } else rows.push({ key, ids: [l.id], l, amount: Number(l.amount) })
     }
     return rows
   }
   const ORDER = ['IRS', 'NYS', 'NYC', 'NJ']
-  const rank = (r: { l: Line }) => (ORDER.indexOf(r.l.department) + 1 || 9) * 10 + (r.l.direction === 'refund' ? 5 : 0)
+  const rank = (r: { l: Line }) => (ORDER.indexOf(auth(r.l)) + 1 || 9) * 10 + (r.l.direction === 'refund' ? 5 : 0)
   const rows = combine(lines).sort((a, b) => rank(a) - rank(b))
   // taxpayer / spouse only when the same department has payments for both
-  const both = (l: Line) => !!l.owner && lines.some((o) => o.department === l.department && o.owner && o.owner !== l.owner)
-  const name = (l: Line) => (DEPT[l.department] ?? l.department).replace(' (federal)', '') + (both(l) ? (l.owner === 'T' ? ' (taxpayer)' : ' (spouse)') : '')
+  const both = (l: Line) => !!l.owner && lines.some((o) => auth(o) === auth(l) && o.owner && o.owner !== l.owner)
+  const name = (l: Line) => (DEPT[auth(l)] ?? auth(l)).replace(' (federal)', '') + (both(l) ? (l.owner === 'T' ? ' (taxpayer)' : ' (spouse)') : '')
 
   // what the client picked for a row: keep / a saved account / a new account / card / check
   type Pick = 'keep' | 'new' | 'credit_card' | 'check' | `bank:${string}`

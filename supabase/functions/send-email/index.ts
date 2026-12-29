@@ -75,6 +75,7 @@ const pName = (l: Line) => l.label ?? DEPT[l.department] ?? l.department
 // signing: a return, or an extension with a DocuSign added
 // What the client sees: one line per tax authority and date (two NJ taxes = one New Jersey line;
 // on an individual return NYS and NYC are one New York State line). Inside the site every payment stays separate.
+const isIndividual = (f: unknown) => ['1040', '1040-X', '1040-SR'].includes(String((f as { entities?: { return_type?: string | null } } | null)?.entities?.return_type ?? ''))
 function mergeForClient(ls: Line[], individual: boolean): Line[] {
   const auth = (l: Line) => (individual && (l.department === 'NYS' || l.department === 'NYC') ? 'NYS' : l.department)
   const groups = new Map<string, Line[]>()
@@ -102,8 +103,8 @@ function fmtDates(ds: string[]) {
   return list(u.map((d) => fmtDate(d)))
 }
 function build(kind: string, tpl: Tpl, client: string, year: number, stage: string, lines: Line[], link: string, hasAttachment: boolean, onlyDate?: string | null, copyFor?: string, signing = stage === 'return', extra: Record<string, { html: string; text: string }> = {}, opts: { individual?: boolean } = {}) {
-  // the reminder shows one line per tax authority and date
-  if (kind === 'reminder') lines = mergeForClient(lines, !!opts.individual)
+  // the reminder and the review email show one line per tax authority and date
+  if (kind === 'reminder' || kind === 'review') lines = mergeForClient(lines, !!opts.individual)
   const due0 = lines.filter((l) => l.direction === 'due')
   const refunds = kind === 'review' || kind === 'update' ? lines.filter((l) => l.direction === 'refund') : []
   const filing = stage === 'extension' ? `${year} tax extension` : `${year} tax return`
@@ -588,7 +589,7 @@ Deno.serve(async (req) => {
     // Reminder and "did it go through" go out automatically; by hand only as a test
     const test = client_ ? !!body.test : true
     const to = ((body.to ?? []) as string[]).map((s) => s.trim().toLowerCase()).filter((s) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(s))
-    const { data: f } = await db.from('filings').select('id, tax_year, stage, status, entity_id, email_sent_at, sign_status, signers, sign_needed, last_pull_at, entities(name)').eq('id', body.filing_id).single()
+    const { data: f } = await db.from('filings').select('id, tax_year, stage, status, entity_id, email_sent_at, sign_status, signers, sign_needed, last_pull_at, entities(name, return_type)').eq('id', body.filing_id).single()
     if (!f) return json({ error: 'Filing not found' }, 404)
     // never email the client before a pull, or while any check is open (Fix in UT ones too, until the pull confirms them)
     if (client_ && !body.preview) {
@@ -650,7 +651,7 @@ Deno.serve(async (req) => {
     const tpl: Tpl = { subject: typeof body.subject === 'string' ? body.subject : saved.subject, body: typeof body.body === 'string' ? body.body : saved.body }
 
     if (body.preview) {
-      const m = build(kind, tpl, client, f.tax_year, f.stage, lines, `${SITE}/c/preview`, atts.length > 0, null, undefined, signing)
+      const m = build(kind, tpl, client, f.tax_year, f.stage, lines, `${SITE}/c/preview`, atts.length > 0, null, undefined, signing, {}, { individual: isIndividual(f) })
       return json({ subject: reSubject ?? (test ? '[TEST] ' : '') + m.subject, html: m.html, template: saved, to: prev?.sent_to ?? null, threaded: !!prev })
     }
     if (!to.length) return json({ error: 'Add at least one recipient.' }, 400)
@@ -659,7 +660,7 @@ Deno.serve(async (req) => {
       return json({ error: 'Prepare the DocuSign first (Signing section on the filing).' }, 400)
 
     const token = kind === 'reminder' ? null : await newLink(db, f.id, client_ ? 'review' : 'paid_check', test, null)
-    const m = build(kind, tpl, client, f.tax_year, f.stage, lines, `${SITE}/c/${token}`, atts.length > 0, null, undefined, signing)
+    const m = build(kind, tpl, client, f.tax_year, f.stage, lines, `${SITE}/c/${token}`, atts.length > 0, null, undefined, signing, {}, { individual: isIndividual(f) })
     const subject = reSubject ?? (test ? '[TEST] ' : '') + m.subject
     const s = await gmailSend(db, client_ ? 'review' : 'auto', signer ? [signer] : to, subject, m.html, m.text, atts, signer || !cc.length ? undefined : { cc })
 
@@ -668,7 +669,7 @@ Deno.serve(async (req) => {
     // the copy: everyone else, preparer on CC (if there is no one else, the preparer gets it directly)
     let copyTo: string[] = []
     if (signer && (others.length || cc.length)) {
-      const c = build(kind, tpl, client, f.tax_year, f.stage, lines, `${SITE}/c/${token}`, atts.length > 0, null, signer, signing)
+      const c = build(kind, tpl, client, f.tax_year, f.stage, lines, `${SITE}/c/${token}`, atts.length > 0, null, signer, signing, {}, { individual: isIndividual(f) })
       copyTo = others.length ? others : cc
       const cs = await gmailSend(db, 'review', copyTo, subject, c.html, c.text, atts, { cc: others.length ? cc : [] })
       await db.from('email_log').insert({ filing_id: f.id, kind: kind + '_copy', sent_to: [...others, ...cc], subject, sender: cs.sender, sent_by: u.user.id, gmail_id: cs.gmailId, thread_id: cs.threadId, message_id: cs.messageId, link_token: null, test })

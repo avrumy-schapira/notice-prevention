@@ -61,7 +61,7 @@ export function UpcomingPayments() {
                     <Tr key={r.id} onClick={() => nav(`/entity/${r.payment_plans.entity_id}/${r.payment_plans.tax_year}`)}>
                       <Td><Main>{r.payment_plans.entities.name}</Main><Sub>{r.payment_plans.entities.client_groups?.name ?? 'Not in a client group'}</Sub></Td>
                       <Td><Main>{deptLabel(r.payment_plans.department)}</Main><Sub>{r.payment_plans.tax_year} estimate</Sub></Td>
-                      <Td right className="font-medium tabular-nums">{money(r.amount)}</Td>
+                      <Td right className="font-medium tabular-nums">{money(r.amount)}{Number(r.nyc_amount) > 0 && <div className="text-[11px] font-normal text-zinc-500">NYS {money(Number(r.amount) - Number(r.nyc_amount))} · NYC {money(Number(r.nyc_amount))}</div>}</Td>
                       <Td className="text-zinc-600">{date(r.due_date)}</Td>
                       <Td className="text-zinc-600">{r.payment_plans.bank_accounts ? `•••• ${r.payment_plans.bank_accounts.last4}` : 'No bank set'}</Td>
                       <Td right>

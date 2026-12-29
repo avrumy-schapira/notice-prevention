@@ -346,9 +346,9 @@ const PLAN_DEPT: Record<string, { key: string; name: string }> = {
   NYS: { key: 'NYS', name: 'New York State' }, NYC: { key: 'NYC', name: 'New York City' }, 'NJ CBT': { key: 'NJ', name: 'New Jersey' },
   'NYC UBT': { key: 'NYC', name: 'New York City (UBT)' }, 'PTET NY': { key: 'NYS', name: 'New York State (PTET)' }, 'BAIT NJ': { key: 'NJ', name: 'New Jersey (BAIT)' },
 }
-export type EstPay = { id: string; due_date: string; amount: number; who_pays: string
+export type EstPay = { id: string; due_date: string; amount: number; nyc_amount?: number | null; who_pays: string
   payment_plans: { department: string; tax_year: number; entity_id: string; schedule: string; show_savings: boolean; bank_accounts: { last4: string } | null; entities: { name: string } | null } }
-const EST_COLS = 'id, due_date, amount, who_pays, payment_plans!inner(department, tax_year, entity_id, schedule, show_savings, bank_accounts(last4), entities(name))'
+const EST_COLS = 'id, due_date, amount, nyc_amount, who_pays, payment_plans!inner(department, tax_year, entity_id, schedule, show_savings, bank_accounts(last4), entities(name))'
 // Richelle pays from the client's bank (direct debit wording); the client pays himself otherwise
 export const estLine = (p: EstPay): Line => {
   const d = PLAN_DEPT[p.payment_plans.department] ?? { key: p.payment_plans.department, name: p.payment_plans.department }
@@ -374,8 +374,14 @@ export function buildEstimateReminder(tpl: Tpl, client: string, day: string, pay
 // Richelle's list: a plain email, as if typed (no card, no letterhead)
 export function buildEstimatesDue(day: string, pays: EstPay[], added = false, firstName = '') {
   const sorted = [...pays].sort((a, b) => (a.payment_plans.entities?.name ?? '').localeCompare(b.payment_plans.entities?.name ?? ''))
-  const rows = sorted.map((p) => [p.payment_plans.entities?.name ?? '—', PLAN_DEPT[p.payment_plans.department]?.name ?? p.payment_plans.department, money(p.amount)])
-  const n = sorted.length, one = n === 1
+  // a NY PTET payment with an NYC part: two lines, NYS PTET and NYC PTET
+  const rows = sorted.flatMap((p) => {
+    const name = p.payment_plans.entities?.name ?? '—', nyc = Number(p.nyc_amount ?? 0)
+    if (p.payment_plans.department === 'PTET NY' && nyc > 0)
+      return [[name, 'NYS PTET', money(Number(p.amount) - nyc)], [name, 'NYC PTET', money(nyc)]].filter((r) => r[2] !== money(0))
+    return [[name, PLAN_DEPT[p.payment_plans.department]?.name ?? p.payment_plans.department, money(p.amount)]]
+  })
+  const n = rows.length, one = n === 1
   const when = new Date(day + 'T12:00:00Z').toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' })
   const hi = firstName ? `Hi ${firstName},` : 'Hi,'
   const title = added ? `Tax ${one ? 'payment' : 'payments'} added for today` : `Tax ${one ? 'payment' : 'payments'} to make today`

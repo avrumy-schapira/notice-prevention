@@ -128,6 +128,19 @@ function PlanModal({ plan, rate, onClose, onChanged, siblings }: { plan: Plan; r
 
   const act = async (p: PlanPayment, s: 'made' | 'missed' | 'scheduled') => { if (await markPayment(p, s, session?.user.id)) onChanged() }
   const setWho = async (p: PlanPayment, who: string) => { await supabase.from('plan_payments').update({ who_pays: who }).eq('id', p.id); onChanged() }
+  // NY PTET: NYS and NYC are changed one at a time; the total follows
+  const isSplit = plan.department === 'PTET NY' || pays.some((x) => Number(x.nyc_amount) > 0)
+  const nycOfP = (p: PlanPayment) => Number(p.nyc_amount ?? 0)
+  const editPart = async (p: PlanPayment, part: 'nys' | 'nyc', n: number) => {
+    const nyc = part === 'nyc' ? n : nycOfP(p), nys = part === 'nys' ? n : Number(p.amount) - nycOfP(p)
+    const amount = Math.round((nys + nyc) * 100) / 100, diff = amount - Number(p.amount), nycDiff = nyc - nycOfP(p)
+    const { error } = await supabase.from('plan_payments').update({ amount, nyc_amount: nyc }).eq('id', p.id)
+    if (error) return alert(error.message)
+    await supabase.from('payment_plans').update({ target_amount: Math.round((Number(plan.target_amount) + diff) * 100) / 100, nyc_amount: Math.round((Number(plan.nyc_amount ?? 0) + nycDiff) * 100) / 100, basis: 'adjusted' }).eq('id', plan.id)
+    onChanged()
+  }
+  // the ⋯ menu that is open (one payment at a time)
+  const [menu, setMenu] = useState<string | null>(null)
   // the return before the plan year came in higher: raise the remaining payments
   const gap = shGap(plan)
   const raise = async () => {
@@ -237,41 +250,52 @@ function PlanModal({ plan, rate, onClose, onChanged, siblings }: { plan: Plan; r
         </div>
       )}
       <div className="overflow-x-auto rounded-lg border border-zinc-200">
-        <table className="w-full min-w-[760px] text-sm">
+        <table className="w-full text-sm">
           <thead><tr className="h-10 border-b border-zinc-200 bg-zinc-50 text-left text-xs text-zinc-500">
-            <th className="w-10 pl-4 font-normal">#</th><th className="w-36 font-normal">Pay on</th><th className="w-32 font-normal">Counts for</th>
-            <th className="w-40 pr-4 text-right font-normal">Amount</th><th className="w-32 font-normal">Who pays</th><th className="w-28 font-normal">Status</th><th className="pr-4 text-right font-normal" />
+            <th className="w-10 pl-4 font-normal">#</th><th className="font-normal">Pay on</th>
+            {isSplit
+              ? <><th className="pr-4 text-right font-normal">NYS</th><th className="pr-4 text-right font-normal">NYC</th><th className="pr-4 text-right font-normal">Total</th></>
+              : <><th className="font-normal">Counts for</th><th className="pr-4 text-right font-normal">Amount</th></>}
+            <th className="pr-4" />
           </tr></thead>
           <tbody className="divide-y divide-zinc-100">
-            {pays.map((p) => (
-              <tr key={p.id} className={`h-12 ${p.status === 'skipped' ? 'text-zinc-400' : ''}`}>
-                <td className="pl-4 text-xs text-zinc-400">{p.seq}</td>
-                <td className="whitespace-nowrap tabular-nums">{date(p.due_date)}</td>
-                <td className="whitespace-nowrap tabular-nums text-zinc-500">{date(p.installment_deadline)}</td>
-                <td className={`whitespace-nowrap pr-3 text-right tabular-nums ${p.status === 'skipped' ? 'line-through' : 'font-medium'}`}>
-                  {p.status === 'scheduled' ? <RaiseAmount amount={Number(p.amount)} onRaise={(n) => raisePayment(p, String(n))} /> : money(p.amount)}
-                  {Number(p.nyc_amount) > 0 && <div className="text-[11px] font-normal text-zinc-500">NYS {money(Number(p.amount) - Number(p.nyc_amount))} · NYC {money(Number(p.nyc_amount))}</div>}
-                </td>
-                <td>
-                  {p.status === 'scheduled'
-                    ? <select value={p.who_pays} onChange={(e) => setWho(p, e.target.value)} className={`${control} h-8 w-28 pr-7`}>
-                        <option value="richelle">Richelle</option><option value="client">Client</option>
-                      </select>
-                    : <span className="text-zinc-500">{WHO[p.who_pays]}</span>}
-                </td>
-                <td>{paymentState(p)}</td>
-                <td className="whitespace-nowrap pr-3 text-right">
-                  {p.status === 'scheduled' ? (
-                    <span className="inline-flex gap-1.5">
-                      {p.due_date <= today() && <Button onClick={() => act(p, 'missed')}><X />Missed</Button>}
-                      <Button onClick={() => { setMoveIt(true); setSkipping(p) }}>Skip</Button>
-                      <Button onClick={() => act(p, 'made')}><Check />Paid</Button>
-                    </span>
-                  ) : p.status === 'skipped' ? <Button variant="ghost" onClick={() => unskip(p)}>Undo</Button>
-                    : <Button variant="ghost" onClick={() => act(p, 'scheduled')}>Undo</Button>}
-                </td>
-              </tr>
-            ))}
+            {pays.map((p) => {
+              const open = p.status === 'scheduled', mine = p.who_pays !== plan.who_pays
+              return (
+                <tr key={p.id} className={`h-12 ${p.status === 'skipped' ? 'text-zinc-400' : ''}`}>
+                  <td className="pl-4 text-xs text-zinc-400">{p.seq}</td>
+                  <td className="whitespace-nowrap tabular-nums">{date(p.due_date)}{mine && <span className="ml-2 rounded-full bg-zinc-100 px-1.5 py-0.5 text-[11px] text-zinc-600">{p.who_pays === 'client' ? 'Client pays' : 'We pay'}</span>}</td>
+                  {isSplit ? <>
+                    <td className="whitespace-nowrap pr-3 text-right tabular-nums">{open ? <RaiseAmount amount={Number(p.amount) - nycOfP(p)} onRaise={(n) => editPart(p, 'nys', n)} /> : money(Number(p.amount) - nycOfP(p))}</td>
+                    <td className="whitespace-nowrap pr-3 text-right tabular-nums">{open ? <RaiseAmount amount={nycOfP(p)} onRaise={(n) => editPart(p, 'nyc', n)} /> : money(nycOfP(p))}</td>
+                    <td className={`whitespace-nowrap pr-4 text-right font-semibold tabular-nums ${p.status === 'skipped' ? 'line-through' : ''}`}>{money(p.amount)}</td>
+                  </> : <>
+                    <td className="whitespace-nowrap tabular-nums text-zinc-500">{date(p.installment_deadline)}</td>
+                    <td className={`whitespace-nowrap pr-3 text-right tabular-nums ${p.status === 'skipped' ? 'line-through' : 'font-medium'}`}>
+                      {open ? <RaiseAmount amount={Number(p.amount)} onRaise={(n) => raisePayment(p, String(n))} /> : money(p.amount)}
+                    </td>
+                  </>}
+                  <td className="relative whitespace-nowrap pr-3 text-right">
+                    {open ? (
+                      <span className="inline-flex items-center gap-1">
+                        <Button onClick={() => act(p, 'made')}><Check />Paid</Button>
+                        <button type="button" title="More" onClick={() => setMenu(menu === p.id ? null : p.id)} className="flex h-8 w-8 items-center justify-center rounded-md text-lg leading-none text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700">⋯</button>
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-2">{paymentState(p)}<Button variant="ghost" onClick={() => (p.status === 'skipped' ? unskip(p) : act(p, 'scheduled'))}>Undo</Button></span>
+                    )}
+                    {menu === p.id && <>
+                      <div className="fixed inset-0 z-10" onClick={() => setMenu(null)} />
+                      <div className="absolute right-3 top-11 z-20 w-48 overflow-hidden rounded-lg border border-zinc-200 bg-white py-1 text-left text-sm shadow-lg">
+                        <button type="button" className="block w-full px-3 py-2 text-left hover:bg-zinc-50" onClick={() => { setMenu(null); setMoveIt(true); setSkipping(p) }}>Skip</button>
+                        {p.due_date <= today() && <button type="button" className="block w-full px-3 py-2 text-left hover:bg-zinc-50" onClick={() => { setMenu(null); act(p, 'missed') }}>Missed</button>}
+                        <button type="button" className="block w-full px-3 py-2 text-left hover:bg-zinc-50" onClick={() => { setMenu(null); setWho(p, p.who_pays === 'client' ? 'richelle' : 'client') }}>{p.who_pays === 'client' ? 'We pay this one' : 'Client pays this one'}</button>
+                      </div>
+                    </>}
+                  </td>
+                </tr>
+              )
+            })}
           </tbody>
         </table>
         <div className="flex flex-wrap items-center gap-2 border-t border-zinc-100 px-4 py-2.5">

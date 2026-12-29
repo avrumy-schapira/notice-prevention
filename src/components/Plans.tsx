@@ -495,8 +495,8 @@ function PlanEditor({ entityId, year: planYear, onClose, onSaved }: { entityId: 
   const [payDay, setPayDay] = useState('15')
   const [startMonth, setStartMonth] = useState('')
   const [endMonth, setEndMonth] = useState('')
-  // what was due on dates that already passed: paid with the next due date (checked) or spread over the payments
-  const [catchUp, setCatchUp] = useState(true)
+  // what was due on dates that already passed: spread over the payments (default) or paid with the next due date (checked)
+  const [catchUp, setCatchUp] = useState(false)
   // payments added on top of the plan (any date, any amount)
   const [addedRows, setAddedRows] = useState<{ date: string; amount: number }[]>([])
   const [adding, setAdding] = useState<{ date: string; amount: string } | null>(null)

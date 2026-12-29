@@ -138,11 +138,11 @@ function PlanModal({ plan, rate, onClose, onChanged, siblings }: { plan: Plan; r
   const raisePayment = async (p: PlanPayment, v: string) => {
     const n = Math.round(Number(v.replace(/[$,\s]/g, '')) * 100) / 100
     if (!(n > 0) || n === Number(p.amount)) return
-    if (n < Number(p.amount)) return alert(`Payments can only be raised (now ${money(p.amount)}).`)
     const diff = n - Number(p.amount)
+    const { error: e0 } = await supabase.from('payment_plans').update({ target_amount: Math.round((Number(plan.target_amount) + diff) * 100) / 100, basis: 'adjusted' }).eq('id', plan.id)
+    if (e0) return alert(e0.message.includes('min_chk') ? 'The plan can’t go below its minimum.' : e0.message)
     const { error } = await supabase.from('plan_payments').update({ amount: n }).eq('id', p.id)
     if (error) return alert(error.message)
-    await supabase.from('payment_plans').update({ target_amount: Number(plan.target_amount) + diff, basis: 'adjusted' }).eq('id', plan.id)
     await supabase.from('activity_log').insert({ entity_id: plan.entity_id, actor: session?.user.id, action: 'plan_payment_raised', details: { department: plan.department, year: plan.tax_year, date: p.due_date, from: Number(p.amount), to: n } })
     onChanged()
   }
@@ -451,20 +451,20 @@ function RaiseAmount({ amount, onRaise, raised }: { amount: number; onRaise: (n:
   if (!edit) return (
     <span className="inline-flex items-center justify-end gap-1">
       <span className={`font-medium tabular-nums ${raised ? 'text-emerald-700' : ''}`}>{money(amount)}</span>
-      <button type="button" title="Raise this payment" onClick={() => { setV(Number(amount).toFixed(2)); setBad(false); setEdit(true) }}
+      <button type="button" title="Change this payment" onClick={() => { setV(Number(amount).toFixed(2)); setBad(false); setEdit(true) }}
         className="flex h-6 w-6 items-center justify-center rounded text-zinc-300 hover:bg-zinc-100 hover:text-zinc-700"><Pencil className="h-3.5 w-3.5" /></button>
     </span>
   )
   const save = () => {
     const n = Math.round(Number(v.replace(/[$,\s]/g, '')) * 100) / 100
-    if (!(n >= amount)) return setBad(true)
-    setEdit(false); if (n > amount) onRaise(n)
+    if (!(n > 0)) return setBad(true)
+    setEdit(false); if (n !== amount) onRaise(n)
   }
   return (
     <span className="inline-flex items-center justify-end gap-1">
       <input autoFocus value={v} onChange={(e) => { setV(e.target.value); setBad(false) }} inputMode="decimal"
         onKeyDown={(e) => { if (e.key === 'Enter') save(); if (e.key === 'Escape') setEdit(false) }}
-        title={bad ? `Can only be raised (at least ${money(amount)})` : undefined}
+        title={bad ? 'Enter an amount' : undefined}
         className={`h-7 w-28 rounded-md border px-2 text-right text-sm tabular-nums focus:outline-none ${bad ? 'border-red-400' : 'border-zinc-300 focus:border-zinc-900'}`} />
       <button type="button" title="Save" onClick={save} className="flex h-6 w-6 items-center justify-center rounded text-emerald-700 hover:bg-emerald-50"><Check className="h-4 w-4" /></button>
       <button type="button" title="Cancel" onClick={() => setEdit(false)} className="flex h-6 w-6 items-center justify-center rounded text-zinc-400 hover:bg-zinc-100"><X className="h-4 w-4" /></button>
@@ -598,7 +598,7 @@ function PlanEditor({ entityId, year: planYear, onClose, onSaved }: { entityId: 
   const pct = adj > 100 ? adj : 100
   const gross = Math.round(minimum * pct / 100)
   const calc = Math.max(0, gross - num(prepay))
-  const total = custom.trim() ? Math.max(0, Math.round(num(custom))) : calc
+  const total = custom.trim() ? Math.max(0, Math.round(num(custom) * 100) / 100) : calc
   const belowCalc = custom.trim() !== '' && total < calc
   const day = Math.min(28, Math.max(1, Math.round(num(payDay)) || 15))
   // months to choose from: this month (or January of the plan year) on; any month, also after the last due date
@@ -618,18 +618,36 @@ function PlanEditor({ entityId, year: planYear, onClose, onSaved }: { entityId: 
   const shares = installmentShares({ total, nysCorpTax2: t2, njLarge: njCbt && njLarge })
   const mfi = nysC && t2 != null ? Math.round(total * shares[0]) : null
   const isCustom = freq === 'custom'
-  const plan = planSchedule({ schedule: d.schedule, year: Number(year), frequency: freq === 'monthly' ? 'monthly' : 'quarterly', payDay: day, target: total, shares,
-    startMonth: start, endMonth: end, today: today(), catchUp, added: addedRows })
-  // a payment can be raised (never lowered): the extra is added to the plan total
-  const [extra, setExtra] = useState<Record<string, number>>({})
-  useEffect(() => { setExtra({}) }, [dept, year, freq, start, end, day, catchUp])
+  const auto = planSchedule({ schedule: d.schedule, year: Number(year), frequency: freq === 'monthly' ? 'monthly' : 'quarterly', payDay: day, target: total, shares,
+    startMonth: start, endMonth: end, today: today(), catchUp, added: [] })
+  // Total to pay never changes: a payment changed by hand (any amount) or added comes out of the other payments
+  const [edits, setEdits] = useState<Record<string, number>>({})
+  useEffect(() => { setEdits({}) }, [dept, year, freq, start, end, day, catchUp, total])
   const keyOf = (p: PlanRowOut) => `${p.due_date}|${p.kind}`
+  const fixedSum = auto.payments.reduce((s, p) => s + (edits[keyOf(p)] ?? 0), 0) + addedRows.reduce((s, a) => s + a.amount, 0)
+  const free = auto.payments.filter((p) => edits[keyOf(p)] === undefined)
+  const freeOrig = free.reduce((s, p) => s + p.amount, 0)
+  const left = Math.round((total - fixedSum) * 100) / 100
+  let given = 0
+  const rowsOut: PlanRowOut[] = [
+    ...auto.payments.map((p) => {
+      if (edits[keyOf(p)] !== undefined) return { ...p, amount: edits[keyOf(p)] }
+      const last = p === free[free.length - 1]
+      const amt = left <= 0 ? 0 : last ? Math.round((left - given) * 100) / 100 : Math.round(left * (freeOrig ? p.amount / freeOrig : 1 / free.length))
+      given += amt
+      return { ...p, amount: amt }
+    }),
+    ...addedRows.map((a) => ({ seq: 0, due_date: a.date, installment_deadline: dls.find((x) => a.date <= x) ?? dls[3], amount: a.amount, kind: 'added' as const })),
+  ].filter((p) => p.amount > 0).sort((a, b) => a.due_date.localeCompare(b.due_date)).map((p, i) => ({ ...p, seq: i + 1 }))
+  const plan = { ...auto, payments: rowsOut }
+  const sched = Math.round(rowsOut.reduce((s, p) => s + p.amount, 0) * 100) / 100
+  const off = isCustom ? 0 : Math.round((sched - total) * 100) / 100
   // custom schedule: dates and amounts typed in; each counts for the next due date
   const [rows, setRows] = useState<{ date: string; amount: string }[]>([])
   const customSched = rows.filter((r) => r.date && num(r.amount) > 0).sort((a, b) => a.date.localeCompare(b.date))
     .map((r, i) => ({ seq: i + 1, due_date: r.date, installment_deadline: dls.find((x) => r.date <= x) ?? dls[3], amount: Math.round(num(r.amount) * 100) / 100 }))
-  const schedule = isCustom ? customSched : plan.payments.map((p) => ({ seq: p.seq, due_date: p.due_date, installment_deadline: p.installment_deadline, amount: p.amount + (extra[keyOf(p)] ?? 0) }))
-  const added = isCustom ? 0 : Object.values(extra).reduce((s, x) => s + x, 0) + addedRows.reduce((s, x) => s + x.amount, 0)
+  const schedule = isCustom ? customSched : rowsOut.map((p) => ({ seq: p.seq, due_date: p.due_date, installment_deadline: p.installment_deadline, amount: p.amount }))
+  const added = isCustom ? 0 : Object.keys(edits).length + addedRows.length
   const addOne = () => {
     if (!adding) return
     const amt = Math.round(num(adding.amount) * 100) / 100
@@ -763,11 +781,11 @@ function PlanEditor({ entityId, year: planYear, onClose, onSaved }: { entityId: 
           )}
           {njCbt && check(njLarge, setNjLarge, 'Gross receipts $50M or more', 'Pays 25% / 50% / 0 / 25%')}
           <Row label="Custom amount" tip="The client’s own total for the year. Replaces the calculated total and is split into the payments.">
-            <input className={`${box} ${belowCalc ? 'border-amber-400' : ''}`} inputMode="decimal" value={custom} onChange={(e) => { setCustom(e.target.value); setExtra({}) }} placeholder="Optional" />
+            <input className={`${box} ${belowCalc ? 'border-amber-400' : ''}`} inputMode="decimal" value={custom} onChange={(e) => setCustom(e.target.value)} placeholder="Optional" />
           </Row>
           <Row strong label="Total to pay" sub={custom.trim() ? 'custom' : undefined}
-            tip={custom.trim() ? `Calculated: ${money(calc)}` : (pct > 100 || num(prepay) > 0 || added > 0) ? `${money(minimum)} × ${pct}%${num(prepay) > 0 ? ` − ${money(num(prepay))} prepayments` : ''}${added > 0 ? ` + ${money(added)} added to payments` : ''}` : undefined}>
-            <span className={`text-base font-semibold ${belowCalc ? 'text-amber-600' : ''}`} title={belowCalc ? `Below the calculated ${money(calc)}` : undefined}>{money(isCustom ? customSum : total + added)}</span>
+            tip={custom.trim() ? `Calculated: ${money(calc)}` : (pct > 100 || num(prepay) > 0) ? `${money(minimum)} × ${pct}%${num(prepay) > 0 ? ` − ${money(num(prepay))} prepayments` : ''}` : undefined}>
+            <span className={`text-base font-semibold ${belowCalc ? 'text-amber-600' : ''}`} title={belowCalc ? `Below the calculated ${money(calc)}` : undefined}>{money(isCustom ? customSum : total)}</span>
           </Row>
         </div>
 
@@ -832,12 +850,14 @@ function PlanEditor({ entityId, year: planYear, onClose, onSaved }: { entityId: 
                   <td className="pr-2 text-right">{p.kind === 'added'
                     ? <span className="inline-flex items-center justify-end gap-1"><span className="font-medium tabular-nums">{money(p.amount)}</span>
                         <button type="button" title="Remove" onClick={() => { const k = addedRows.findIndex((a) => a.date === p.due_date && a.amount === p.amount); setAddedRows(addedRows.filter((_, j) => j !== k)) }} className="flex h-6 w-6 items-center justify-center rounded text-zinc-300 hover:bg-zinc-100 hover:text-zinc-700"><X className="h-3.5 w-3.5" /></button></span>
-                    : <RaiseAmount amount={schedule[i].amount} raised={(extra[keyOf(p)] ?? 0) > 0} onRaise={(n) => setExtra((e) => ({ ...e, [keyOf(p)]: Math.round((n - p.amount) * 100) / 100 }))} />}</td>
+                    : <RaiseAmount amount={p.amount} raised={edits[keyOf(p)] !== undefined} onRaise={(n) => setEdits((e) => ({ ...e, [keyOf(p)]: n }))} />}</td>
                 </tr>
               ))}
             </tbody>
           </table>
           {!plan.payments.length && <div className="px-4 py-3 text-sm text-zinc-500">No payment dates left: choose Monthly with later months, or Custom.</div>}
+          {off !== 0 && <div className="border-t border-amber-100 bg-amber-50 px-4 py-2 text-xs text-amber-800">
+            The payments add up to {money(sched)}, {money(Math.abs(off))} {off > 0 ? 'more' : 'less'} than the total to pay.</div>}
           {plan.showMissed && <div className="flex items-center justify-between gap-3 whitespace-nowrap border-t border-zinc-200 bg-zinc-50 px-4 py-2.5 text-[13px]">
             <span>Missed so far: <b className="tabular-nums">{money(plan.missed)}</b></span>
             <label className="flex cursor-pointer items-center gap-2"><input type="checkbox" checked={catchUp} onChange={(e) => setCatchUp(e.target.checked)} />Pay in full on {plan.nextDue ? new Date(plan.nextDue + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }) : 'the next due date'}</label>

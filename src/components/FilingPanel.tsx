@@ -110,9 +110,6 @@ export function FilingPanel({ filingId }: { filingId: string }) {
   const [showErr, setShowErr] = useState(false)
   const [emailing, setEmailing] = useState<false | 'email' | 'update'>(false)
   const [entry, setEntry] = useState<null | { banks: Record<string, string>; noEfw: string[]; efwOn: string[]; dates: string[]; boxes: string[]; marks: string[]; picked: string[] }>(null)
-  // the UltraTax year the agent opens (from the filing's tax year; the admin can switch it before sending)
-  const [utYear, setUtYear] = useState<2025 | 2026>(2025)
-  const [pulling, setPulling] = useState<null | 'pull' | 'final_pull'>(null)
   const [busy, setBusy] = useState(false)
   const [sched, setSched] = useState<Record<string, Sched>>({})
   const [others, setOthers] = useState<OtherState[]>([])
@@ -213,18 +210,12 @@ export function FilingPanel({ filingId }: { filingId: string }) {
     if (error) return alert(error.message)
     load()
   }
-  const defaultUtYear = (): 2025 | 2026 => (f!.tax_year === 2026 ? 2026 : 2025)
-  // Pull / Final pull: first "Use UltraTax 2026?" with the year preselected
-  const pull = (kind: 'pull' | 'final_pull') => {
+  // the UltraTax year comes from the filing's tax year (set in the database: 2025 filing = UltraTax 2025, 2026 = 2026)
+  const pull = async (kind: 'pull' | 'final_pull') => {
     const e = f!.entities
     if (!e.client_id || e.client_id.includes(' - ')) return alert('This entity has no UltraTax client ID.')
     if (!e.return_type || !AGENT_TYPES.includes(e.return_type)) return alert(`The agent can’t pull a ${e.return_type ?? 'unknown'} return.`)
-    setUtYear(defaultUtYear()); setPulling(kind)
-  }
-  const sendPull = async () => {
-    const kind = pulling!, e = f!.entities
-    setPulling(null)
-    const { error } = await supabase.from('agent_jobs').insert({ filing_id: filingId, client_id: e.client_id, return_type: e.return_type, stage: f!.stage, kind, ultratax_year: utYear })
+    const { error } = await supabase.from('agent_jobs').insert({ filing_id: filingId, client_id: e.client_id, return_type: e.return_type, stage: f!.stage, kind })
     if (error) return alert(error.message.includes('agent_jobs_one_active') ? 'A pull is already in progress.' : error.message)
     await logAction(kind === 'final_pull' ? 'final_pull_requested' : 'pull_requested', {})
     load()
@@ -234,7 +225,6 @@ export function FilingPanel({ filingId }: { filingId: string }) {
   const openEntry = async () => {
     const { data, error } = await supabase.rpc('request_enter_ultratax', { p_filing: filingId, p_departments: null, p_create: false })
     if (error) return alert(error.message)
-    setUtYear(defaultUtYear())
     const d = new Set<string>(['US'])
     for (const l of f!.payment_lines) d.add(UT_DEPT[l.department] ?? l.department)
     for (const st of f!.states_filed ?? []) if (['NY', 'NYC', 'NJ'].includes(st)) d.add(st)
@@ -243,7 +233,7 @@ export function FilingPanel({ filingId }: { filingId: string }) {
   const proceed = async () => {
     if (!entry) return
     setBusy(true)
-    const { error } = await supabase.rpc('request_enter_ultratax', { p_filing: filingId, p_departments: entry.picked, p_create: true, p_ut_year: utYear })
+    const { error } = await supabase.rpc('request_enter_ultratax', { p_filing: filingId, p_departments: entry.picked, p_create: true })
     setBusy(false)
     if (error) return alert(error.message.includes('agent_jobs_one_active') ? 'Another UltraTax job for this return is still running.' : error.message)
     setEntry(null); load()
@@ -311,15 +301,6 @@ export function FilingPanel({ filingId }: { filingId: string }) {
 
   return (
     <div className="space-y-8">
-      {pulling && (
-        <Modal title={pulling === 'final_pull' ? 'Final pull' : 'Pull from UltraTax'} onClose={() => setPulling(null)}>
-          <UtYearPick year={utYear} onChange={setUtYear} />
-          <div className="mt-6 flex justify-end gap-2">
-            <Button onClick={() => setPulling(null)}>Cancel</Button>
-            <Button variant="primary" onClick={sendPull}>{pulling === 'final_pull' ? 'Final pull' : 'Pull'}</Button>
-          </div>
-        </Modal>
-      )}
       {entry && (
         <Modal title="Enter in UltraTax" onClose={() => setEntry(null)}>
           <div className="mb-4 space-y-4">
@@ -392,7 +373,6 @@ export function FilingPanel({ filingId }: { filingId: string }) {
               <p className="mt-2 text-xs text-zinc-500">After this: run the final pull, file, then press Mark as filed.</p>
             </div>
           </div>
-          <UtYearPick year={utYear} onChange={setUtYear} />
           {canAgent ? (
             <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm font-medium text-red-700">{WARNING}</p>
           ) : (
@@ -610,17 +590,3 @@ export function FilingPanel({ filingId }: { filingId: string }) {
   )
 }
 
-// "Use UltraTax 2026?" with the year preselected and a switch to the other year
-function UtYearPick({ year, onChange }: { year: 2025 | 2026; onChange: (y: 2025 | 2026) => void }) {
-  return (
-    <div className="mb-4 flex items-center justify-between gap-4 rounded-lg border border-zinc-200 px-4 py-3">
-      <span className="text-sm font-medium">Use UltraTax {year}?</span>
-      <div className="flex rounded-lg border border-zinc-300 p-0.5">
-        {([2025, 2026] as const).map((y) => (
-          <button key={y} type="button" onClick={() => onChange(y)}
-            className={`h-8 rounded-md px-3 text-sm ${year === y ? 'bg-zinc-900 font-medium text-white' : 'text-zinc-600 hover:bg-zinc-100'}`}>{y}</button>
-        ))}
-      </div>
-    </div>
-  )
-}

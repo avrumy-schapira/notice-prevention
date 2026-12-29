@@ -16,7 +16,7 @@ import { SigningSection } from './SigningSection'
 
 type Flag = { id: string; payment_line_id: string | null; check_code: string; message: string; status: string; preparer_name: string | null; approved_at: string | null; box: string | null; box_dept: string | null; box_kind: string | null }
 type Change = { field: string; from?: string | null; to?: string | null }
-type Job = { id: number; kind: string; status: 'waiting' | 'running' | 'done' | 'error'; error: string | null; created_at: string; finished_at: string | null; result: { changed?: Change[]; skipped?: string[] } | null }
+type Job = { id: number; kind: string; ultratax_year?: number | null; status: 'waiting' | 'running' | 'done' | 'error'; error: string | null; created_at: string; finished_at: string | null; result: { changed?: Change[]; skipped?: string[] } | null }
 type FBank = { id: string; department: string; screen: string | null; account_type: string | null; last4: string | null }
 const AGENT_TYPES = ['1040', '1065', '1120', '1120-S', '1041']
 const UT_DEPT: Record<string, string> = { IRS: 'US', NYS: 'NY', NYC: 'NYC', NJ: 'NJ' }
@@ -85,7 +85,7 @@ const actionLabel = (a: string) => ACTION[a] ?? cap(a.replaceAll('_', ' '))
 const detailText = (d: Record<string, unknown> | null) => {
   if (!d) return ''
   return Object.entries(d).filter(([k, v]) => v !== false && v != null && v !== '' && !['key', 'job', 'job_id', 'payment_lines', 'lines'].includes(k))
-    .map(([k, v]) => (v === true ? cap(k) : `${cap(k.replaceAll('_', ' '))}: ${typeof v === 'string' && !v.includes('@') ? cap(v) : v}`)).join(' · ')
+    .map(([k, v]) => (k === 'ut_year' ? `UltraTax ${v}` : v === true ? cap(k) : `${cap(k.replaceAll('_', ' '))}: ${typeof v === 'string' && !v.includes('@') ? cap(v) : v}`)).join(' · ')
 }
 
 // one row per pull / entry: the "requested" row is hidden once its result is logged
@@ -110,6 +110,9 @@ export function FilingPanel({ filingId }: { filingId: string }) {
   const [showErr, setShowErr] = useState(false)
   const [emailing, setEmailing] = useState<false | 'email' | 'update'>(false)
   const [entry, setEntry] = useState<null | { banks: Record<string, string>; noEfw: string[]; efwOn: string[]; dates: string[]; boxes: string[]; marks: string[]; picked: string[] }>(null)
+  // the UltraTax year the agent opens (from the filing's tax year; the admin can switch it before sending)
+  const [utYear, setUtYear] = useState<2025 | 2026>(2025)
+  const [pulling, setPulling] = useState<null | 'pull' | 'final_pull'>(null)
   const [busy, setBusy] = useState(false)
   const [sched, setSched] = useState<Record<string, Sched>>({})
   const [others, setOthers] = useState<OtherState[]>([])
@@ -126,7 +129,7 @@ export function FilingPanel({ filingId }: { filingId: string }) {
     // a skipped check is gone from the list (Activity keeps it)
     setF(a.data as unknown as Filing); setFlags(((b.data as Flag[]) ?? []).filter((x) => !(x.status === 'approved' && x.check_code === 'final_date'))); setLog((c.data as unknown as Log[]) ?? [])
     const [j, fb, ag] = await Promise.all([
-      supabase.from('agent_jobs').select('id, kind, status, error, created_at, finished_at, result').eq('filing_id', filingId).order('id', { ascending: false }).limit(1),
+      supabase.from('agent_jobs').select('id, kind, status, error, created_at, finished_at, result, ultratax_year').eq('filing_id', filingId).order('id', { ascending: false }).limit(1),
       supabase.from('filing_banks').select('id, department, screen, account_type, last4').eq('filing_id', filingId).order('department'),
       supabase.rpc('agent_last_seen'),
     ])
@@ -210,11 +213,18 @@ export function FilingPanel({ filingId }: { filingId: string }) {
     if (error) return alert(error.message)
     load()
   }
-  const pull = async (kind: 'pull' | 'final_pull') => {
+  const defaultUtYear = (): 2025 | 2026 => (f!.tax_year === 2026 ? 2026 : 2025)
+  // Pull / Final pull: first "Use UltraTax 2026?" with the year preselected
+  const pull = (kind: 'pull' | 'final_pull') => {
     const e = f!.entities
     if (!e.client_id || e.client_id.includes(' - ')) return alert('This entity has no UltraTax client ID.')
     if (!e.return_type || !AGENT_TYPES.includes(e.return_type)) return alert(`The agent can’t pull a ${e.return_type ?? 'unknown'} return.`)
-    const { error } = await supabase.from('agent_jobs').insert({ filing_id: filingId, client_id: e.client_id, return_type: e.return_type, stage: f!.stage, kind })
+    setUtYear(defaultUtYear()); setPulling(kind)
+  }
+  const sendPull = async () => {
+    const kind = pulling!, e = f!.entities
+    setPulling(null)
+    const { error } = await supabase.from('agent_jobs').insert({ filing_id: filingId, client_id: e.client_id, return_type: e.return_type, stage: f!.stage, kind, ultratax_year: utYear })
     if (error) return alert(error.message.includes('agent_jobs_one_active') ? 'A pull is already in progress.' : error.message)
     await logAction(kind === 'final_pull' ? 'final_pull_requested' : 'pull_requested', {})
     load()
@@ -224,6 +234,7 @@ export function FilingPanel({ filingId }: { filingId: string }) {
   const openEntry = async () => {
     const { data, error } = await supabase.rpc('request_enter_ultratax', { p_filing: filingId, p_departments: null, p_create: false })
     if (error) return alert(error.message)
+    setUtYear(defaultUtYear())
     const d = new Set<string>(['US'])
     for (const l of f!.payment_lines) d.add(UT_DEPT[l.department] ?? l.department)
     for (const st of f!.states_filed ?? []) if (['NY', 'NYC', 'NJ'].includes(st)) d.add(st)
@@ -232,7 +243,7 @@ export function FilingPanel({ filingId }: { filingId: string }) {
   const proceed = async () => {
     if (!entry) return
     setBusy(true)
-    const { error } = await supabase.rpc('request_enter_ultratax', { p_filing: filingId, p_departments: entry.picked, p_create: true })
+    const { error } = await supabase.rpc('request_enter_ultratax', { p_filing: filingId, p_departments: entry.picked, p_create: true, p_ut_year: utYear })
     setBusy(false)
     if (error) return alert(error.message.includes('agent_jobs_one_active') ? 'Another UltraTax job for this return is still running.' : error.message)
     setEntry(null); load()
@@ -300,6 +311,15 @@ export function FilingPanel({ filingId }: { filingId: string }) {
 
   return (
     <div className="space-y-8">
+      {pulling && (
+        <Modal title={pulling === 'final_pull' ? 'Final pull' : 'Pull from UltraTax'} onClose={() => setPulling(null)}>
+          <UtYearPick year={utYear} onChange={setUtYear} />
+          <div className="mt-6 flex justify-end gap-2">
+            <Button onClick={() => setPulling(null)}>Cancel</Button>
+            <Button variant="primary" onClick={sendPull}>{pulling === 'final_pull' ? 'Final pull' : 'Pull'}</Button>
+          </div>
+        </Modal>
+      )}
       {entry && (
         <Modal title="Enter in UltraTax" onClose={() => setEntry(null)}>
           <div className="mb-4 space-y-4">
@@ -372,6 +392,7 @@ export function FilingPanel({ filingId }: { filingId: string }) {
               <p className="mt-2 text-xs text-zinc-500">After this: run the final pull, file, then press Mark as filed.</p>
             </div>
           </div>
+          <UtYearPick year={utYear} onChange={setUtYear} />
           {canAgent ? (
             <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm font-medium text-red-700">{WARNING}</p>
           ) : (
@@ -407,7 +428,7 @@ export function FilingPanel({ filingId }: { filingId: string }) {
               {job.status === 'waiting' && (agentSeen && Date.now() - new Date(agentSeen).getTime() < 120_000
                 ? 'Waiting for the agent to pick this up…'
                 : 'Waiting for the agent. It isn’t running right now. Start it on the admin computer with UltraTax open.')}
-              {job.status === 'running' && (entryJob ? `${JOB_NAME[job.kind]}… Please don’t touch the mouse or keyboard on the admin computer.` : 'Pulling from UltraTax… this takes a few seconds.')}
+              {job.status === 'running' && (entryJob ? `${JOB_NAME[job.kind]}${job.ultratax_year ? ` (UltraTax ${job.ultratax_year})` : ''}… Please don’t touch the mouse or keyboard on the admin computer.` : `Pulling from UltraTax${job.ultratax_year ? ` ${job.ultratax_year}` : ''}… this takes a few seconds.`)}
               {job.status === 'error' && (
                 <>
                   <p className={`whitespace-pre-wrap break-words ${showErr ? '' : 'line-clamp-2'}`}>{entryJob || job.error?.startsWith('The pull worked') ? job.error : `Pull failed: ${job.error}`}</p>
@@ -585,6 +606,21 @@ export function FilingPanel({ filingId }: { filingId: string }) {
           )}
         </Card>
       </section>
+    </div>
+  )
+}
+
+// "Use UltraTax 2026?" with the year preselected and a switch to the other year
+function UtYearPick({ year, onChange }: { year: 2025 | 2026; onChange: (y: 2025 | 2026) => void }) {
+  return (
+    <div className="mb-4 flex items-center justify-between gap-4 rounded-lg border border-zinc-200 px-4 py-3">
+      <span className="text-sm font-medium">Use UltraTax {year}?</span>
+      <div className="flex rounded-lg border border-zinc-300 p-0.5">
+        {([2025, 2026] as const).map((y) => (
+          <button key={y} type="button" onClick={() => onChange(y)}
+            className={`h-8 rounded-md px-3 text-sm ${year === y ? 'bg-zinc-900 font-medium text-white' : 'text-zinc-600 hover:bg-zinc-100'}`}>{y}</button>
+        ))}
+      </div>
     </div>
   )
 }

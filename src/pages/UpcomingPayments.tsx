@@ -97,7 +97,7 @@ export function UpcomingPayments() {
               <div className="flex justify-between bg-white px-4 py-2.5"><span>{nyc > 0 ? 'Total' : 'Amount'}</span><b className="tabular-nums">{money(v.amount)}</b></div>
             </div>
             <div className="mt-4 flex flex-col gap-1.5 text-sm">
-              <Link to={`/entity/${pl.entity_id}/${pl.tax_year}?plan=${pl.id}`} className="font-medium underline-offset-2 hover:underline">Open the payment plan →</Link>
+              <Link to={`/entity/${pl.entity_id}?tab=bank`} className="font-medium underline-offset-2 hover:underline">Open bank info →</Link>
               <Link to={`/entity/${pl.entity_id}/${pl.tax_year}`} className="text-zinc-600 underline-offset-2 hover:underline">Open the client’s {pl.tax_year} page →</Link>
             </div>
             <div className="mt-6 flex justify-end gap-2 border-t border-zinc-100 pt-4">

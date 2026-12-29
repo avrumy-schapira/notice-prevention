@@ -73,7 +73,37 @@ const pName = (l: Line) => l.label ?? DEPT[l.department] ?? l.department
 
 // Fills a template. Block placeholders ({payments}, {pay_yourself}, {reminder_notes}, {button}, {attachment}, {docusign}) must be on their own line.
 // signing: a return, or an extension with a DocuSign added
-function build(kind: string, tpl: Tpl, client: string, year: number, stage: string, lines: Line[], link: string, hasAttachment: boolean, onlyDate?: string | null, copyFor?: string, signing = stage === 'return', extra: Record<string, { html: string; text: string }> = {}) {
+// What the client sees: one line per tax authority and date (two NJ taxes = one New Jersey line;
+// on an individual return NYS and NYC are one New York State line). Inside the site every payment stays separate.
+function mergeForClient(ls: Line[], individual: boolean): Line[] {
+  const auth = (l: Line) => (individual && (l.department === 'NYS' || l.department === 'NYC') ? 'NYS' : l.department)
+  const groups = new Map<string, Line[]>()
+  for (const l of ls) {
+    const k = [l.direction, auth(l), l.payment_date ?? '', l.method ?? '', l.bank_last4 ?? '', l.payment_status].join('|')
+    groups.set(k, [...(groups.get(k) ?? []), l])
+  }
+  return [...groups.values()].map((g) => {
+    if (g.length === 1 && auth(g[0]) === g[0].department) return g[0]
+    const a = auth(g[0]), labels = [...new Set(g.map((l) => l.label).filter(Boolean))]
+    const sent = g.every((l) => l.sent_amount != null) ? g.reduce((t, l) => t + Number(l.sent_amount), 0) : null
+    return { ...g[0], id: g.map((l) => l.id).join(','), department: a, label: labels.length === 1 && a === g[0].department ? labels[0] : DEPT[a] ?? a,
+      tax_type: [...new Set(g.map((l) => l.tax_type))].join(', '), amount: g.reduce((t, l) => t + Number(l.amount), 0), sent_amount: sent }
+  })
+}
+// "January 1, 2027" / "September 18 and 19, 2027" / "December 30, 2026 and January 2, 2027"
+function fmtDates(ds: string[]) {
+  const u = [...new Set(ds)].sort()
+  if (u.length <= 1) return fmtDate(u[0] ?? null)
+  const md = (d: string) => new Date(d + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'long', day: 'numeric', timeZone: 'UTC' })
+  const y = (d: string) => d.slice(0, 4), m = (d: string) => d.slice(0, 7)
+  const list = (xs: string[]) => xs.length === 2 ? xs.join(' and ') : xs.slice(0, -1).join(', ') + ', and ' + xs[xs.length - 1]
+  if (u.every((d) => m(d) === m(u[0]))) return `${md(u[0]).split(' ')[0]} ${list(u.map((d) => String(Number(d.slice(8)))))}, ${y(u[0])}`
+  if (u.every((d) => y(d) === y(u[0]))) return `${list(u.map(md))}, ${y(u[0])}`
+  return list(u.map((d) => fmtDate(d)))
+}
+function build(kind: string, tpl: Tpl, client: string, year: number, stage: string, lines: Line[], link: string, hasAttachment: boolean, onlyDate?: string | null, copyFor?: string, signing = stage === 'return', extra: Record<string, { html: string; text: string }> = {}, opts: { individual?: boolean } = {}) {
+  // the reminder shows one line per tax authority and date
+  if (kind === 'reminder') lines = mergeForClient(lines, !!opts.individual)
   const due0 = lines.filter((l) => l.direction === 'due')
   const refunds = kind === 'review' || kind === 'update' ? lines.filter((l) => l.direction === 'refund') : []
   const filing = stage === 'extension' ? `${year} tax extension` : `${year} tax return`
@@ -89,7 +119,7 @@ function build(kind: string, tpl: Tpl, client: string, year: number, stage: stri
     laterToo = new Set(due.map((l) => l.payment_date ?? day)).size > 1
   }
   if (kind === 'paid_check') due = due0.filter((l) => l.payment_status === 'pending')
-  const dateTxt = day ? fmtDate(day) + (laterToo ? ' and later' : '') : (due[0]?.payment_date ? fmtDate(due[0].payment_date) : 'the due date')
+  const dateTxt = kind === 'reminder' && laterToo ? fmtDates(due.map((l) => (l.payment_date ?? day)!)) : day ? fmtDate(day) : (due[0]?.payment_date ? fmtDate(due[0].payment_date) : 'the due date')
 
   // one line per payment: [before the amount, amount, after]
   const tag = (l: Line) => kind === 'update' ? ` (${l.sent_amount == null ? 'new' : 'updated'})` : ''
@@ -133,8 +163,9 @@ function build(kind: string, tpl: Tpl, client: string, year: number, stage: stri
   blocks.payments = {
     // review email: one table for payments, one for refunds
     html: !plain ? cardHtml : [
-      [due, 'Payments', kind === 'paid_check' ? ['Paid to', 'Amount', 'Date'] : ['Paid to', 'Amount', 'Date', 'Account'],
-        (l: Line) => { const c = short(l); return kind === 'paid_check' ? [esc(c[0]), c[1], sd(l.payment_date)] : [esc(c[0]), c[1], c[2], c[3]] }],
+      // a reminder for one date: no Date column
+      [due, 'Payments', kind === 'paid_check' ? ['Paid to', 'Amount', 'Date'] : kind === 'reminder' && !laterToo ? ['Paid to', 'Amount', 'Account'] : ['Paid to', 'Amount', 'Date', 'Account'],
+        (l: Line) => { const c = short(l); return kind === 'paid_check' ? [esc(c[0]), c[1], sd(l.payment_date)] : kind === 'reminder' && !laterToo ? [esc(c[0]), c[1], c[3]] : [esc(c[0]), c[1], c[2], c[3]] }],
       [refunds, 'Refunds', ['From', 'Amount', 'Deposit to'], (l: Line) => [esc(pName(l)), money(l.amount), l.bank_last4 ? `Account ending ${l.bank_last4}` : 'Paper check']],
     ].filter(([ls]) => (ls as Line[]).length).map(([ls, title, head, row], _i, all) =>
       // a title only when there are both payments and refunds
@@ -172,6 +203,8 @@ function build(kind: string, tpl: Tpl, client: string, year: number, stage: stri
 
   Object.assign(blocks, extra)
   const inline = (t: string) => t.replace(/\{Filing\}/g, Filing).replace(/\{client\}/g, client).replace(/\{year\}/g, String(year)).replace(/\{filing\}/g, filing).replace(/\{date\}/g, dateTxt)
+    // more than one payment: "tax payments on" (the reminder templates say "tax payment on")
+    .replace(/\btax payment on\b/g, kind === 'reminder' && due.length > 1 ? 'tax payments on' : 'tax payment on')
   const htmlParts: string[] = [], textParts: string[] = []
   for (const para of tpl.body.replace(/\r/g, '').split(/\n\s*\n/)) {
     const p = para.trim()
@@ -273,7 +306,7 @@ async function runAuto(db: DB) {
     if (!isOn(d.kind === 'reminder' ? 'auto_reminder' : 'auto_paid_check')) continue
     const key = `${d.kind}:${d.pay_date}`
     try {
-      const { data: f } = await db.from('filings').select('id, tax_year, stage, entity_id, entities(name, assigned_preparer)').eq('id', d.filing_id).single()
+      const { data: f } = await db.from('filings').select('id, tax_year, stage, entity_id, entities(name, assigned_preparer, return_type)').eq('id', d.filing_id).single()
       // only the people the return email went to (not everyone saved on the client, not the CC'd preparer)
       const { data: sent } = await db.from('email_log').select('sent_to').eq('filing_id', f!.id).in('kind', ['review', 'review_copy', 'update']).eq('test', false)
       const prep = String((f!.entities as unknown as { assigned_preparer: string | null }).assigned_preparer ?? '').trim().toLowerCase()
@@ -287,7 +320,8 @@ async function runAuto(db: DB) {
       // lines without a payment date use the due date
       const ls = ((lines ?? []) as Line[]).map((l) => ({ ...l, payment_date: l.payment_date ?? d.pay_date }))
       const token = d.kind === 'paid_check' ? await newLink(db, f!.id, 'paid_check', false) : null
-      const m = build(d.kind, await getTpl(db, d.kind), (f!.entities as unknown as { name: string }).name, f!.tax_year, f!.stage, ls, `${SITE}/c/${token}`, false, d.pay_date)
+      const individual = ['1040', '1040-X', '1040-SR'].includes((f!.entities as unknown as { return_type: string | null }).return_type ?? '')
+      const m = build(d.kind, await getTpl(db, d.kind), (f!.entities as unknown as { name: string }).name, f!.tax_year, f!.stage, ls, `${SITE}/c/${token}`, false, d.pay_date, undefined, undefined, {}, { individual })
       const s = await gmailSend(db, 'auto', to, m.subject, m.html, m.text, [])
       const now = new Date().toISOString()
       await db.from('email_log').insert({ filing_id: f!.id, kind: d.kind, sent_to: to, subject: m.subject, sender: s.sender, gmail_id: s.gmailId, thread_id: s.threadId, message_id: s.messageId, link_token: token, test: false })

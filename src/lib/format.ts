@@ -35,3 +35,12 @@ export const person = (v: string | null | undefined) => {
   if (hit) return hit
   return cap(k.includes('@') ? k.split('@')[0] : k.split(/\s+/)[0])
 }
+
+// Search by words in any order: "Tal Azulay" finds "AZULAY, TAL & BRITTANY" (every word has to be there)
+export const searchWords = (q: string) => q.toLowerCase().split(/[\s,&]+/).filter(Boolean)
+export const nameMatch = (fields: (string | null | undefined)[], q: string) => {
+  const words = searchWords(q)
+  if (!words.length) return true
+  const text = fields.filter(Boolean).join(' ').toLowerCase()
+  return words.every((w) => text.includes(w))
+}

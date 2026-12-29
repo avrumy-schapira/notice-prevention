@@ -6,7 +6,7 @@ import { Link } from 'react-router-dom'
 import { Plus, Trash2 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../lib/auth'
-import { money } from '../lib/format'
+import { money, nameMatch } from '../lib/format'
 import { Button } from './ui'
 import { inputCls } from './Modal'
 
@@ -91,7 +91,7 @@ export function OwnersEditor({ entityId }: { entityId: string }) {
   const taken = (owners ?? []).map((o) => o.owner_group_id)
   const matches = useMemo(() => {
     const s = q.trim().toLowerCase()
-    return s && !pick ? groups.filter((g) => !taken.includes(g.id) && g.name.toLowerCase().includes(s)).slice(0, 6) : []
+    return s && !pick ? groups.filter((g) => !taken.includes(g.id) && nameMatch([g.name], s)).slice(0, 6) : []
   }, [q, groups, taken, pick])
   const log = (action: string, details: Record<string, unknown>) => supabase.from('activity_log').insert({ entity_id: entityId, actor: session?.user.id, action, details })
 

@@ -4,7 +4,7 @@ import { ChevronRight, RefreshCw } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../lib/auth'
 import { lastSync, syncKarbon } from '../lib/karbon'
-import { dateTime } from '../lib/format'
+import { dateTime, nameMatch, searchWords } from '../lib/format'
 import { Button, Card, Empty, Loading, PageHeader, SearchBox } from '../components/ui'
 
 type G = { id: string; name: string; entity_count: number }
@@ -50,9 +50,12 @@ export function ClientsPage() {
     const s = q.trim()
     if (s.length < 2) { setEnts([]); return }
     const t = setTimeout(() => {
-      const like = `%${s.replace(/[%_,()]/g, ' ')}%`
-      supabase.from('entities').select('id, name, client_id, client_groups(name)').or(`name.ilike.${like},client_id.ilike.${like}`).or(ACTIVE).order('name').limit(30)
-        .then(({ data }) => setEnts((data as unknown as E[]) ?? []))
+      // one word: name or client ID; more words: every word in the name, any order ("Tal Azulay" finds "AZULAY, TAL & BRITTANY")
+      const words = searchWords(s.replace(/[%_()]/g, ' '))
+      let query = supabase.from('entities').select('id, name, client_id, client_groups(name)').or(ACTIVE)
+      if (words.length === 1) query = query.or(`name.ilike.%${words[0]}%,client_id.ilike.%${words[0]}%`)
+      else for (const w of words) query = query.ilike('name', `%${w}%`)
+      query.order('name').limit(30).then(({ data }) => setEnts((data as unknown as E[]) ?? []))
     }, 250)
     return () => clearTimeout(t)
   }, [q])
@@ -65,7 +68,7 @@ export function ClientsPage() {
 
   const shownGroups = useMemo(() => {
     const s = q.trim().toLowerCase()
-    return (groups ?? []).filter((g) => !s || g.name.toLowerCase().includes(s))
+    return (groups ?? []).filter((g) => !s || nameMatch([g.name], s))
   }, [groups, q])
   const searching = q.trim().length >= 2
 

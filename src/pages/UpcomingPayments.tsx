@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../lib/auth'
-import { date, money } from '../lib/format'
+import { date, money, nameMatch } from '../lib/format'
 import { deptLabel } from '../lib/plans'
 import { markPayment, type PlanPayment } from '../components/Plans'
 import { Button, Card, Empty, Loading, Main, PageHeader, SearchBox, Select, Sub, Table, Td, Tr } from '../components/ui'
@@ -30,7 +30,7 @@ export function UpcomingPayments() {
   const today = new Date().toISOString().slice(0, 10)
   const filtered = useMemo(() => (rows ?? []).filter((r) =>
     (!dept || r.payment_plans.department === dept) &&
-    (!q || [r.payment_plans.entities.name, r.payment_plans.entities.client_groups?.name].some((v) => v?.toLowerCase().includes(q.toLowerCase())))), [rows, dept, q])
+    (!q || nameMatch([r.payment_plans.entities.name, r.payment_plans.entities.client_groups?.name], q))), [rows, dept, q])
   const groups = [
     { title: 'Late', tone: 'text-red-700', list: filtered.filter((r) => r.due_date < today) },
     { title: 'Due today', tone: 'text-amber-700', list: filtered.filter((r) => r.due_date === today) },

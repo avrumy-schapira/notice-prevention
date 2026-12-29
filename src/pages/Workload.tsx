@@ -9,7 +9,7 @@ import { applyFilters, emptyFilters, Filters } from '../components/Filters'
 import { Button, Card, Empty, Loading, Main, PageHeader, Sub, Table, Td, Tr, days, stageLabel } from '../components/ui'
 import { ProgressLabel } from '../components/Progress'
 import { progress, type Progress } from '../lib/progress'
-import { daysSince, person } from '../lib/format'
+import { daysSince, person, nameMatch } from '../lib/format'
 import { yearPath, type Filing } from '../lib/types'
 
 type W = { karbon_key: string; stage: 'extension' | 'return' | null; title: string; tax_year: number | null; first_seen_at: string; entity_id: string | null
@@ -51,7 +51,7 @@ export function Workload() {
   const s = f.search.trim().toLowerCase()
   const newWork = (work ?? []).filter((w) => !started.has(`${w.entity_id}|${w.tax_year}|${w.stage}`))
     .filter((w) => (!f.stage || w.stage === f.stage) && (!f.group || w.entities?.client_groups?.name === f.group) && (!f.preparer || person(w.entities?.assigned_preparer) === f.preparer)
-      && (!s || [w.entities?.name, w.entities?.client_groups?.name].some((v) => v?.toLowerCase().includes(s))))
+      && (!s || nameMatch([w.entities?.name, w.entities?.client_groups?.name], s)))
   // two lists: before the email (needs the admin), and after the client confirmed. Waiting on the client is not shown.
   const rows = applyFilters(filings, f).map((x) => ({ x, p: progress(x) })).sort((a, b) => (since(a.x) ?? '').localeCompare(since(b.x) ?? ''))
   const before = rows.filter((r) => r.p.list === 'before')

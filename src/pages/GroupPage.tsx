@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router-dom'
 import { Building2, ChevronRight, Wallet } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { Card, Empty, Loading, PageHeader, SearchBox } from '../components/ui'
+import { nameMatch } from '../lib/format'
 import { Tabs, useTab } from '../components/Tabs'
 import { PlansList } from '../components/Plans'
 import { UpcomingGroup } from '../components/UpcomingGroup'
@@ -27,7 +28,7 @@ export function GroupPage() {
   }, [groupId, none])
 
   const ids = useMemo(() => (ents ?? []).map((e) => e.id), [ents])
-  const shown = (ents ?? []).filter((e) => !q.trim() || e.name.toLowerCase().includes(q.trim().toLowerCase()))
+  const shown = (ents ?? []).filter((e) => nameMatch([e.name], q))
 
   return (
     <>

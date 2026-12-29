@@ -1,6 +1,6 @@
 import type { Filing } from '../lib/types'
 import { STATUS_LABEL, type FilingStatus } from '../lib/types'
-import { person } from '../lib/format'
+import { person, nameMatch } from '../lib/format'
 import { SearchBox, Select, control } from './ui'
 
 export type FilterState = { status: string; preparer: string; stage: string; group: string; search: string; payDate?: string }
@@ -11,7 +11,7 @@ export function applyFilters(filings: Filing[], f: FilterState) {
   return filings.filter((x) =>
     (!f.status || x.status === f.status) && (!f.preparer || person(x.entities.assigned_preparer) === f.preparer) &&
     (!f.stage || x.stage === f.stage) && (!f.group || x.entities.client_groups?.name === f.group) &&
-    (!s || [x.entities.name, x.entities.client_id, x.entities.client_groups?.name].some((v) => v?.toLowerCase().includes(s))))
+    (!s || nameMatch([x.entities.name, x.entities.client_id, x.entities.client_groups?.name], s)))
 }
 
 const uniq = (a: (string | null | undefined)[]) => [...new Set(a.filter(Boolean) as string[])].sort()

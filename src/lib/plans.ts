@@ -217,12 +217,11 @@ export function penaltySavings(payments: { due_date: string; amount: number }[],
 
 // ---------- The plan window's schedule: missed due dates, months after the last due date, added payments ----------
 export type PlanRowOut = PlannedPayment & { kind: 'normal' | 'catchup' | 'late' | 'added'; missedFor?: string[] }
-const addDays = (d: string, n: number) => { const x = new Date(d + 'T12:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10) }
 
 export function planSchedule(o: {
   schedule: Schedule; year: number; frequency: 'quarterly' | 'monthly'; payDay: number; target: number; shares: number[]
   startMonth: string; endMonth: string; today: string; catchUp: boolean; added: { date: string; amount: number }[]
-}): { payments: PlanRowOut[]; missed: number; showMissed: boolean } {
+}): { payments: PlanRowOut[]; missed: number; showMissed: boolean; nextDue: string | null } {
   const dl = deadlines(o.schedule, o.year)
   const idx = (d: string) => { const k = dl.findIndex((x) => d <= x); return k < 0 ? 4 : k }
   const target = Math.round(o.target)
@@ -231,6 +230,8 @@ export function planSchedule(o: {
   const missedK = dl.map((_, k) => k).filter((k) => dl[k] < o.today && o.shares[k] > 0)
   const missed = allLate ? 0 : Math.round(target * missedK.reduce((s, k) => s + o.shares[k], 0))
   const showMissed = missed > 0
+  // the missed amount is paid with the next due date
+  const nextDue = dl.find((x) => x >= o.today) ?? null
 
   // payment dates from today on
   let dates: string[] = []
@@ -245,7 +246,7 @@ export function planSchedule(o: {
   const out: { date: string; amount: number; kind: PlanRowOut['kind']; missedFor?: string[] }[] = []
   let rest = target
   if (showMissed && o.catchUp) {
-    out.push({ date: nextBusinessDay(addDays(o.today, 7)), amount: missed, kind: 'catchup', missedFor: missedK.map((k) => dl[k]) })
+    out.push({ date: nextDue!, amount: missed, kind: 'catchup', missedFor: missedK.map((k) => dl[k]) })
     rest = target - missed
   }
   if (dates.length && rest > 0) {
@@ -288,8 +289,11 @@ export function planSchedule(o: {
       if (reg.length && diff) reg[reg.length - 1].amount += diff
     }
   }
+  // the catch-up and a regular payment on the same day are one payment
+  const cu = out.find((p) => p.kind === 'catchup'), same = cu && out.find((p) => p !== cu && p.date === cu.date)
+  if (cu && same) { same.amount += cu.amount; same.kind = 'catchup'; same.missedFor = cu.missedFor; out.splice(out.indexOf(cu), 1) }
   for (const a of o.added) if (a.date && a.amount > 0) out.push({ date: a.date, amount: Math.round(a.amount * 100) / 100, kind: 'added' })
   const payments = out.filter((p) => p.amount > 0).sort((a, b) => a.date.localeCompare(b.date) || (a.kind === 'added' ? 1 : -1))
     .map((p, i) => ({ seq: i + 1, due_date: p.date, installment_deadline: dl[Math.min(idx(p.date), 3)], amount: p.amount, kind: p.kind, missedFor: p.missedFor }))
-  return { payments, missed, showMissed }
+  return { payments, missed, showMissed, nextDue }
 }

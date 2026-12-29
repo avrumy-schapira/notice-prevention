@@ -495,7 +495,7 @@ function PlanEditor({ entityId, year: planYear, onClose, onSaved }: { entityId: 
   const [payDay, setPayDay] = useState('15')
   const [startMonth, setStartMonth] = useState('')
   const [endMonth, setEndMonth] = useState('')
-  // what was due on dates that already passed: one catch-up payment a week from now (checked) or spread over the payments
+  // what was due on dates that already passed: paid with the next due date (checked) or spread over the payments
   const [catchUp, setCatchUp] = useState(true)
   // payments added on top of the plan (any date, any amount)
   const [addedRows, setAddedRows] = useState<{ date: string; amount: number }[]>([])
@@ -828,7 +828,7 @@ function PlanEditor({ entityId, year: planYear, onClose, onSaved }: { entityId: 
                   <td className="whitespace-nowrap px-2 tabular-nums">{date(p.due_date)}
                     {p.kind === 'catchup' && <span className="ml-1.5 rounded-full bg-amber-100 px-1.5 py-0.5 text-[11px] text-amber-800">Catch-up</span>}
                     {p.kind === 'added' && <span className="ml-1.5 rounded-full bg-sky-100 px-1.5 py-0.5 text-[11px] text-sky-800">Added</span>}</td>
-                  <td className="max-w-[9rem] truncate whitespace-nowrap px-2 tabular-nums text-zinc-500" title={p.kind === 'catchup' ? 'What was due on dates that already passed' : undefined}>{p.kind === 'catchup' ? `Missed ${(p.missedFor ?? []).map((x) => new Date(x + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'short', timeZone: 'UTC' })).join(', ')}` : p.kind === 'late' ? 'Late' : date(p.installment_deadline)}</td>
+                  <td className="max-w-[6.5rem] truncate whitespace-nowrap px-2 tabular-nums text-zinc-500" title={p.kind === 'catchup' ? 'What was due on dates that already passed' : undefined}>{p.kind === 'catchup' ? `Missed ${(p.missedFor ?? []).map((x) => new Date(x + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'short', timeZone: 'UTC' })).join(', ')}` : p.kind === 'late' ? 'Late' : date(p.installment_deadline)}</td>
                   <td className="pr-2 text-right">{p.kind === 'added'
                     ? <span className="inline-flex items-center justify-end gap-1"><span className="font-medium tabular-nums">{money(p.amount)}</span>
                         <button type="button" title="Remove" onClick={() => { const k = addedRows.findIndex((a) => a.date === p.due_date && a.amount === p.amount); setAddedRows(addedRows.filter((_, j) => j !== k)) }} className="flex h-6 w-6 items-center justify-center rounded text-zinc-300 hover:bg-zinc-100 hover:text-zinc-700"><X className="h-3.5 w-3.5" /></button></span>
@@ -840,7 +840,7 @@ function PlanEditor({ entityId, year: planYear, onClose, onSaved }: { entityId: 
           {!plan.payments.length && <div className="px-4 py-3 text-sm text-zinc-500">No payment dates left: choose Monthly with later months, or Custom.</div>}
           {plan.showMissed && <div className="flex items-center justify-between gap-3 whitespace-nowrap border-t border-zinc-200 bg-zinc-50 px-4 py-2.5 text-[13px]">
             <span>Missed so far: <b className="tabular-nums">{money(plan.missed)}</b></span>
-            <label className="flex cursor-pointer items-center gap-2"><input type="checkbox" checked={catchUp} onChange={(e) => setCatchUp(e.target.checked)} />In one payment, a week from now</label>
+            <label className="flex cursor-pointer items-center gap-2"><input type="checkbox" checked={catchUp} onChange={(e) => setCatchUp(e.target.checked)} />Pay it with the {plan.nextDue ? new Date(plan.nextDue + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }) : 'next'} payment</label>
           </div>}
           <div className="flex flex-wrap items-center gap-2 border-t border-zinc-100 px-3 py-2">
             {adding ? <>

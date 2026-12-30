@@ -149,8 +149,8 @@ export function OwnersEditor({ entityId }: { entityId: string }) {
               <input className={inputCls} value={q} onChange={(e) => setQ(e.target.value)} placeholder={groups.length ? 'Add owner (client group)' : 'Loading…'} />
             )}
             {matches.length > 0 && (
-              <ul className="absolute z-10 mt-1 w-full overflow-hidden rounded-lg border border-zinc-200 bg-white shadow-lg">
-                {matches.map((g) => <li key={g.id}><button type="button" onClick={() => setPick(g)} className="w-full px-3 py-2 text-left text-sm hover:bg-zinc-50">{g.name}</button></li>)}
+              <ul className="absolute z-20 mt-1 w-max min-w-full max-w-md overflow-hidden rounded-lg border border-zinc-200 bg-white shadow-lg">
+                {matches.map((g) => <li key={g.id}><button type="button" onClick={() => setPick(g)} className="w-full whitespace-nowrap px-3 py-2 text-left text-sm hover:bg-zinc-50">{g.name}</button></li>)}
               </ul>
             )}
             {q.trim() && !pick && !matches.length && groups.length > 0 && <p className="mt-1 text-xs text-zinc-500">No match: stays in Other partner.</p>}

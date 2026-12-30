@@ -430,8 +430,8 @@ function PtetSetup({ entityId, year, form, onChange, state = 'NY' }: { entityId:
     return () => clearTimeout(t)
   }, [dirty, entityId, year, session?.user.id, state])
   return (
-    <div className="overflow-hidden rounded-lg border border-zinc-200">
-      <div className="flex h-10 items-center border-b border-zinc-100 bg-zinc-50 px-4 text-sm font-semibold">Owners</div>
+    <div className="rounded-lg border border-zinc-200">
+      <div className="flex h-10 items-center rounded-t-lg border-b border-zinc-100 bg-zinc-50 px-4 text-sm font-semibold">Owners</div>
       <OwnersEditor entityId={entityId} />
       {/* NY PTET: no last-year section; a year with PTET payments means PTET (owners see it from the plans) */}
       {state === 'NJ' && <>
@@ -781,6 +781,7 @@ function PlanEditor({ entityId, year: planYear, onClose, onSaved }: { entityId: 
 
         <div className="grid grid-cols-[minmax(0,5fr)_minmax(0,6fr)] items-start gap-5">
         <div className="space-y-4">
+        {nyPtet && <PtetSetup entityId={entityId} year={Number(year) - 1} form={ptForm} onChange={setPtForm} state={pState} />}
 
         <div className="divide-y divide-zinc-100 overflow-hidden rounded-lg border border-zinc-200">
           {nyPtet ? <>
@@ -853,7 +854,7 @@ function PlanEditor({ entityId, year: planYear, onClose, onSaved }: { entityId: 
         </Field>
         </div>
         <div className="space-y-4">
-        {isPtet && <PtetSetup entityId={entityId} year={Number(year) - 1} form={ptForm} onChange={setPtForm} state={pState} />}
+        {isPtet && !nyPtet && <PtetSetup entityId={entityId} year={Number(year) - 1} form={ptForm} onChange={setPtForm} state={pState} />}
         {ownedHere.length > 0 && (
           <PtetBox rows={ownedHere} priorYear={prior?.year ?? Number(year) - 1} planYear={Number(year)} expected={ptetExpected}
             onExpected={setPtetExpected} state={ownState ?? 'NY'} />

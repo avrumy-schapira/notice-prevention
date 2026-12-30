@@ -90,7 +90,7 @@ export function EntityBankInfo({ entity }: { entity: Ent }) {
           <Stat label={indiv ? 'SSN' : 'EIN'} value={entity.tin_last4 ? <TaxReveal entityId={entity.id} field="tin" last4={entity.tin_last4} ein={!indiv} /> : '—'} />
           {indiv && <Stat label="Filing status" value={entity.filing_status ?? '—'} />}
           {indiv && <Stat label="Date of birth" value={entity.has_dob ? <TaxReveal entityId={entity.id} field="dob" /> : '—'} />}
-          <div className={`min-w-0 ${indiv ? '' : 'col-span-3'}`}><div className="text-xs font-medium text-zinc-500">Address</div><div className="mt-1 whitespace-pre-line text-sm text-zinc-900">{entity.address ?? '—'}</div></div>
+          <div className={`min-w-0 ${indiv ? '' : 'col-span-3'}`}><div className="text-xs font-medium text-zinc-500">Address</div><div className={`mt-1 text-sm text-zinc-900 ${indiv ? 'whitespace-pre-line' : 'truncate'}`}>{entity.address ? (indiv ? entity.address : entity.address.replace(/\s*\n\s*/g, ', ')) : '—'}</div></div>
         </Card>
       </section>
 

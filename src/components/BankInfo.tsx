@@ -5,10 +5,12 @@ import { useAuth } from '../lib/auth'
 import { date, person } from '../lib/format'
 import { Badge, Button, Card, Empty, SectionTitle, Stat, Sub, Table, Td, Tr } from './ui'
 import { BankReveal } from './BankReveal'
+import { TaxReveal } from './TaxReveal'
 import { Field, inputCls, Modal } from './Modal'
 
 type Bank = { id: string; label: string | null; bank_name: string | null; account_type: string; last4: string; source: string; sources: string[] | null; last_used_at: string | null }
-type Ent = { id: string; name: string; client_id: string | null; return_type?: string | null; email: string | null; phone: string | null; assigned_preparer: string | null; karbon_status: string | null }
+type Ent = { id: string; name: string; client_id: string | null; return_type?: string | null; email: string | null; phone: string | null; assigned_preparer: string | null; karbon_status: string | null
+  tin_last4?: string | null; filing_status?: string | null; address?: string | null; tax_info_from?: string | null; has_dob?: boolean }
 type Rec = { id: string; email: string }
 
 const SOURCE: Record<string, string> = { staff: 'Added by staff', client_modify: 'From client', ultratax: 'From UltraTax', scheduled_payments: 'Scheduled payments' }
@@ -46,6 +48,7 @@ export function AddBankModal({ entityId, onClose, onSaved }: { entityId: string;
 export function EntityBankInfo({ entity }: { entity: Ent }) {
   const { profile } = useAuth()
   const isAdmin = profile?.role === 'admin'
+  const indiv = ['1040', '1040-X', '1040-SR'].includes(entity.return_type ?? '')
   const [banks, setBanks] = useState<Bank[] | null>(null)
   const [recs, setRecs] = useState<Rec[]>([])
   const [adding, setAdding] = useState(false)
@@ -83,6 +86,11 @@ export function EntityBankInfo({ entity }: { entity: Ent }) {
           <Stat label="Phone (Karbon)" value={entity.phone ?? '—'} />
           <Stat label="Client ID" value={entity.client_id ?? '—'} />
           <Stat label="Preparer" value={person(entity.assigned_preparer)} />
+          {/* from UltraTax (Data Mining): SSN / EIN, address; on a 1040 also filing status and date of birth */}
+          <Stat label={indiv ? 'SSN' : 'EIN'} value={entity.tin_last4 ? <TaxReveal entityId={entity.id} field="tin" last4={entity.tin_last4} ein={!indiv} /> : '—'} />
+          {indiv && <Stat label="Filing status" value={entity.filing_status ?? '—'} />}
+          {indiv && <Stat label="Date of birth" value={entity.has_dob ? <TaxReveal entityId={entity.id} field="dob" /> : '—'} />}
+          <div className={`min-w-0 ${indiv ? '' : 'col-span-3'}`}><div className="text-xs font-medium text-zinc-500">Address</div><div className="mt-1 whitespace-pre-line text-sm text-zinc-900">{entity.address ?? '—'}</div></div>
         </Card>
       </section>
 

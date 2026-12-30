@@ -25,7 +25,7 @@ export function EntityPage() {
   const [tax, setTax] = useState<Record<number, number>>({})
 
   useEffect(() => {
-    supabase.from('entities').select('id, name, client_id, return_type, assigned_preparer, karbon_status, email, phone, client_groups(id, name), filings(id, tax_year, stage, status)')
+    supabase.from('entities').select('id, name, client_id, return_type, assigned_preparer, karbon_status, email, phone, tin_last4, filing_status, address, tax_info_from, dob_enc, client_groups(id, name), filings(id, tax_year, stage, status)')
       .eq('id', id!).single().then(({ data }) => setE(data as unknown as E))
   }, [id])
   useEffect(() => { loadYearSums(id!).then((r) => setPaid(r.byYear)) }, [id])
@@ -86,7 +86,7 @@ export function EntityPage() {
           </ul>
         </Card>
       )}
-      {tab === 'bank' && <EntityBankInfo entity={e} />}
+      {tab === 'bank' && <EntityBankInfo entity={{ ...e, has_dob: !!(e as { dob_enc?: string | null }).dob_enc }} />}
     </>
   )
 }

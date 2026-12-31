@@ -17,7 +17,7 @@ export function PaymentConfirmations() {
   const { filings, loading, error, reload } = useFilings()
   const [flt, setFlt] = useState(emptyFilters)
   const [busy, setBusy] = useState<string | null>(null)
-  const today = new Date().toISOString().slice(0, 10)
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' })
 
   const rows: Row[] = applyFilters(filings, flt)
     .flatMap((filing) => filing.payment_lines.map((line) => ({ filing, line })))

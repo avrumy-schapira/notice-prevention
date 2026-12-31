@@ -27,7 +27,7 @@ export function UpcomingPayments() {
   }, [range])
   useEffect(() => { load() }, [load])
 
-  const today = new Date().toISOString().slice(0, 10)
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' })
   const filtered = useMemo(() => (rows ?? []).filter((r) =>
     (!dept || r.payment_plans.department === dept) &&
     (!q || nameMatch([r.payment_plans.entities.name, r.payment_plans.entities.client_groups?.name], q))), [rows, dept, q])

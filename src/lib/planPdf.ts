@@ -18,7 +18,7 @@ export const methodOf = (p: { who_pays: string }, bank: { last4: string } | null
 
 const money = (n: number) => '$' + Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 const day = (d: string) => new Date(d + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
-const todayIso = () => new Date().toISOString().slice(0, 10)
+const todayIso = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' })
 
 const INK: [number, number, number] = [24, 24, 27]
 const GREY: [number, number, number] = [113, 113, 122]

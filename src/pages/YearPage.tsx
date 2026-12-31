@@ -17,7 +17,7 @@ type Line = { key: string; to: string; when: string | null; what: string; detail
 type Edit = { kind: 'plan' | 'one_time' | 'line'; id: string; date: string; amount: number; method: string; note: string; scheduled?: boolean; removed?: boolean; orig?: { date: string; amount: number; method: string } }
 
 const TAX_DEPT: Record<string, string> = { IRS: 'Federal', NYS: 'New York State', NYC: 'New York City', NJ: 'New Jersey' }
-const today = () => new Date().toISOString().slice(0, 10)
+const today = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' })
 
 export function YearPage() {
   const { id, year } = useParams()

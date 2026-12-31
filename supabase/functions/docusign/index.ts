@@ -7,7 +7,8 @@
 // Turn OFF "Enforce JWT verification" for this function: DocuSign's webhook has no Supabase key.
 import { createClient } from 'npm:@supabase/supabase-js@2'
 
-const SITE = 'https://access.schapiracpa.com/review'
+const SITE = 'https://access.schapiracpa.com/review' // client links
+const STAFF = 'https://notice-prevention.avrumy.workers.dev' // staff screens
 const URL_ = Deno.env.get('SUPABASE_URL')!
 const FN = `${URL_}/functions/v1/docusign`
 const IK = 'b75d707e-af36-41b3-b77f-8fa9fefcc109'          // integration key (not secret)
@@ -333,7 +334,7 @@ Deno.serve(async (req) => {
         documents: [{ documentId: '1', name: d.name.replace(/\.pdf$/i, ''), fileExtension: 'pdf', documentBase64: btoa(bin) }],
         recipients: { signers: [{ roleName: 'Signer 1', recipientId: '1', routingOrder: '1' }] },
       }) })
-      const v = await api(`/templates/${t.templateId}/views/edit`, { method: 'POST', body: JSON.stringify({ returnUrl: `${SITE}/ds-template-done` }) })
+      const v = await api(`/templates/${t.templateId}/views/edit`, { method: 'POST', body: JSON.stringify({ returnUrl: `${STAFF}/ds-template-done` }) })
       return json({ url: v.url })
     }
     if (body.action === 'match') return json({ matches: await preview(db, body.filing_id) })

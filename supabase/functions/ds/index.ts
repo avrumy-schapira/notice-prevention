@@ -11,7 +11,8 @@
 // Connect: POST ?hook=1
 import { createClient } from 'npm:@supabase/supabase-js@2'
 
-const SITE = 'https://access.schapiracpa.com/review'
+const SITE = 'https://access.schapiracpa.com/review' // client links
+const STAFF = 'https://notice-prevention.avrumy.workers.dev' // staff screens
 const URL_ = Deno.env.get('SUPABASE_URL')!
 const FN = `${URL_}/functions/v1/ds`
 const IK = 'b75d707e-af36-41b3-b77f-8fa9fefcc109'          // integration key (not secret)
@@ -311,7 +312,7 @@ async function prepare(db: DB, filingId: string) {
 }
 // DocuSign's preparing screen: check the boxes, then Send
 async function senderView(id: string) {
-  const v = await api(`/envelopes/${id}/views/sender`, { method: 'POST', body: JSON.stringify({ returnUrl: `${SITE}/ds-prepared` }) })
+  const v = await api(`/envelopes/${id}/views/sender`, { method: 'POST', body: JSON.stringify({ returnUrl: `${STAFF}/ds-prepared` }) })
   return v.url as string
 }
 async function redo(db: DB, filingId: string) {

@@ -5,7 +5,8 @@
 //   and for estimated payment plans: the client reminder N days before each payment, and Richelle's list on each due day.
 import { createClient } from 'npm:@supabase/supabase-js@2'
 
-const SITE = 'https://access.schapiracpa.com/review'
+const SITE = 'https://access.schapiracpa.com/review' // client links
+const STAFF = 'https://notice-prevention.avrumy.workers.dev' // staff screens
 const URL_ = Deno.env.get('SUPABASE_URL')!
 const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type' }
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { ...cors, 'Content-Type': 'application/json' } })
@@ -387,7 +388,7 @@ export function buildEstimatesDue(day: string, pays: EstPay[], added = false, fi
   const title = added ? `Tax ${one ? 'payment' : 'payments'} added for today` : `Tax ${one ? 'payment' : 'payments'} to make today`
   const sub = one ? when : `${when} · ${n} payments`
   const done = `When ${one ? 'it is' : 'each one is'} done, mark it Made on the`
-  const upcoming = `${SITE}/upcoming`
+  const upcoming = `${STAFF}/upcoming`
   const AL = ['left', 'center', 'right'], W = ['55%', '25%', '20%']
   const th = (t: string, i: number) => `<th align="${AL[i]}" width="${W[i]}" style="text-align:${AL[i]};padding:10px 12px;font-weight:bold;white-space:nowrap;">${t}</th>`
   const td = (t: string, i: number) => `<td align="${AL[i]}" style="text-align:${AL[i]};padding:12px;border-bottom:1px solid #e5e5e5;white-space:nowrap;">${i === 2 ? `<b>${esc(t)}</b>` : esc(t)}</td>`

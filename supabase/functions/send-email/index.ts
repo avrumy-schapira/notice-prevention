@@ -344,7 +344,7 @@ async function runAuto(db: DB) {
 // plan department -> where it's paid (pay link key) and the name the client sees
 const PLAN_DEPT: Record<string, { key: string; name: string }> = {
   IRS: { key: 'IRS', name: 'IRS' }, NY: { key: 'NYS', name: 'New York State' }, NJ: { key: 'NJ', name: 'New Jersey' },
-  NYS: { key: 'NYS', name: 'New York State' }, NYC: { key: 'NYC', name: 'New York City' }, 'NJ CBT': { key: 'NJ', name: 'New Jersey' },
+  NYS: { key: 'NYS', name: 'New York State' }, NYC: { key: 'NYC', name: 'New York City' }, 'NJ CBT': { key: 'NJ', name: 'New Jersey' }, 'NJ NR': { key: 'NJ', name: 'New Jersey (nonresident tax)' },
   'NYC UBT': { key: 'NYC', name: 'New York City (UBT)' }, 'PTET NY': { key: 'NYS', name: 'New York State (PTET)' }, 'BAIT NJ': { key: 'NJ', name: 'New Jersey (BAIT)' },
 }
 export type EstPay = { id: string; due_date: string; amount: number; nyc_amount?: number | null; who_pays: string
@@ -412,7 +412,7 @@ type PlanRow = { department: string; schedule: string; tax_year: number; show_sa
   plan_payments: { due_date: string; amount: number; status: string; who_pays: string }[] }
 // the same payments and wording as the client PDF (src/lib/planPdf.ts): missed and skipped payments are left out
 const AUTHORITY: Record<string, string> = { IRS: 'IRS', NY: 'New York State', NJ: 'New Jersey', NYS: 'New York State', NYC: 'New York City',
-  'NJ CBT': 'New Jersey', 'NYC UBT': 'New York City (UBT)', 'PTET NY': 'New York State (PTET)', 'BAIT NJ': 'New Jersey (BAIT)' }
+  'NJ CBT': 'New Jersey', 'NJ NR': 'New Jersey (nonresident tax)', 'NYC UBT': 'New York City (UBT)', 'PTET NY': 'New York State (PTET)', 'BAIT NJ': 'New Jersey (BAIT)' }
 const BY_CLIENT = 'Paid by client'
 export function buildPlanReport(client: string, year: number, plans: PlanRow[], ratePct: number, today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' })) {
   const pays = plans.flatMap((pl) => pl.plan_payments.filter((p) => p.status !== 'missed' && p.status !== 'skipped').map((p) => ({ ...p, pl })))

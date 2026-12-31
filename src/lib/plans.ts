@@ -9,7 +9,7 @@ export const passName = (s: Schedule | string) => (s === 'bait' ? 'BAIT' : 'PTET
 export type Frequency = 'quarterly' | 'monthly' | 'custom'
 
 // One plan per department. Individuals: New York = NYS + NYC together (one tax, one payment).
-// Businesses: 1120 / 1120-S pay NYS, NYC and NJ each on its own; a 1065 pays NYC UBT. PTET is one New York number.
+// Businesses: 1120 / 1120-S pay NYS, NYC and NJ each on its own; a 1065 pays NYC UBT and NJ nonresident tax. PTET is one New York number.
 // data / tax: where last year's tax is in prior_year_amounts. agi: the 110% test (individuals, federal and New York only).
 export type Dept = { value: string; label: string; schedule: Schedule; data: 'IRS' | 'NYS' | 'NYC' | 'NJ' | null; tax: string; agi?: boolean }
 export const DEPARTMENTS: Dept[] = [
@@ -20,6 +20,8 @@ export const DEPARTMENTS: Dept[] = [
   { value: 'NYC', label: 'New York City (NYC-400)', schedule: 'ny_corp', data: 'NYC', tax: 'Total tax' },
   { value: 'NJ CBT', label: 'New Jersey (CBT-150)', schedule: 'corporation', data: 'NJ', tax: 'Total tax' },
   { value: 'NYC UBT', label: 'NYC UBT (NYC-5UB)', schedule: 'individual', data: 'NYC', tax: 'UBT tax' },
+  // nonresident partner tax (NJ-CBT-1065): 25% each Apr 15, Jun 15, Sep 15, Jan 15 (NJ TB-55)
+  { value: 'NJ NR', label: 'NJ nonresident tax', schedule: 'individual', data: 'NJ', tax: 'CBT-1065 tax' },
   { value: 'PTET NY', label: 'PTET (New York)', schedule: 'ptet', data: null, tax: '' },
   { value: 'BAIT NJ', label: 'BAIT (New Jersey)', schedule: 'bait', data: null, tax: '' },
 ]
@@ -30,7 +32,7 @@ export function deptsFor(returnType: string | null): Dept[] {
   if (returnType === '1040') return pick('IRS', 'NY', 'NJ')
   if (returnType === '1120') return pick('NYS', 'NYC', 'NJ CBT')
   if (returnType === '1120-S') return pick('NYS', 'NYC', 'NJ CBT', 'PTET NY', 'BAIT NJ')
-  if (returnType === '1065') return pick('NYC UBT', 'PTET NY', 'BAIT NJ')
+  if (returnType === '1065') return pick('NYC UBT', 'NJ NR', 'PTET NY', 'BAIT NJ')
   return pick('IRS', 'NY', 'NJ', 'PTET NY', 'BAIT NJ')
 }
 
@@ -111,6 +113,9 @@ export function suggestTarget(i: TargetInput): Suggestion {
   if (i.schedule === 'corporation') {
     return { amount: Math.max(0, Math.round(i.priorTax - (i.overpayment || 0))), basis: 'corp_prior_100', explain: '100% of last year’s tax.',
       warning: 'Large corporations ($1M+ taxable income) can use last year’s tax only for the first installment.' }
+  }
+  if (i.department === 'NJ NR') {
+    return { amount: Math.max(0, Math.round(i.priorTax - (i.overpayment || 0))), basis: 'nj_nr_prior_100', explain: '100% of last year’s NJ nonresident tax, less overpayment applied.' }
   }
   if (i.department === 'NJ') {
     return { amount: Math.max(0, Math.round(i.priorTax - credits)), basis: 'nj_prior_100', explain: '100% of last year’s NJ tax, less withholding and overpayment applied.' }

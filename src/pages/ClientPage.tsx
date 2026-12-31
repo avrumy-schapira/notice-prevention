@@ -480,7 +480,7 @@ export function ClientPage() {
               <div className="border-t border-zinc-200 p-4">
                 {err && <p className="mb-2 text-sm text-red-600">{err}</p>}
                 {tried && bad > 0 && <p className="mb-2 text-sm text-red-600">Please finish the new account details above.</p>}
-                <button onClick={() => submit('answers')} disabled={busy} className="h-12 w-full rounded-lg bg-zinc-900 text-[15px] font-semibold text-white hover:bg-zinc-800 disabled:opacity-50">{busy ? 'Saving…' : nothingToSign ? 'Confirm' : 'Confirm & Continue to Signatures'}</button>
+                <button onClick={() => submit('answers')} disabled={busy} className="h-12 w-full rounded-lg bg-zinc-900 text-[15px] font-semibold text-white hover:bg-zinc-800 disabled:opacity-50">{busy ? 'Saving…' : nothingToSign ? 'Confirm payments' : 'Confirm & Continue to Signatures'}</button>
               </div>
             </>
           )

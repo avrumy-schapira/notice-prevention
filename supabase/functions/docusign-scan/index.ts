@@ -7,7 +7,7 @@
 // Turn OFF "Enforce JWT verification" for this function: DocuSign's webhook has no Supabase key.
 import { createClient } from 'npm:@supabase/supabase-js@2'
 
-const SITE = 'https://notice-prevention.avrumy.workers.dev'
+const SITE = 'https://access.schapiracpa.com/review'
 const URL_ = Deno.env.get('SUPABASE_URL')!
 const IK = 'b75d707e-af36-41b3-b77f-8fa9fefcc109'          // integration key (not secret)
 const USER = '06a99a9b-181f-4690-856a-d2e37ed9c0bd'        // the DocuSign user envelopes are sent as

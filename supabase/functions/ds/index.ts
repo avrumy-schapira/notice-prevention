@@ -11,7 +11,7 @@
 // Connect: POST ?hook=1
 import { createClient } from 'npm:@supabase/supabase-js@2'
 
-const SITE = 'https://notice-prevention.avrumy.workers.dev'
+const SITE = 'https://access.schapiracpa.com/review'
 const URL_ = Deno.env.get('SUPABASE_URL')!
 const FN = `${URL_}/functions/v1/ds`
 const IK = 'b75d707e-af36-41b3-b77f-8fa9fefcc109'          // integration key (not secret)
@@ -351,7 +351,7 @@ async function start(db: DB, token: string, who?: string) {
   if (!s) throw new Error('Everything is already signed. Thank you.')
   const v = await api(`/envelopes/${f.ds_envelope_id}/views/recipient`, { method: 'POST', body: JSON.stringify({
     authenticationMethod: 'none', email: s.email, userName: s.name, clientUserId: s.clientUserId, recipientId: s.recipientId, returnUrl: `${SITE}/c/${token}?signed=1`,
-    frameAncestors: [SITE, 'https://apps.docusign.com'], messageOrigins: ['https://apps.docusign.com'] }) })
+    frameAncestors: ['https://access.schapiracpa.com', 'https://notice-prevention.avrumy.workers.dev', 'https://apps.docusign.com'], messageOrigins: ['https://apps.docusign.com'] }) })
   return v.url as string
 }
 

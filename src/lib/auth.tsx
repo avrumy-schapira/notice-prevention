@@ -28,10 +28,10 @@ export const useAuth = () => useContext(AuthContext)
 
 // Email sign-in link (Google sign-in can be added later)
 export const signIn = (email: string) =>
-  supabase.auth.signInWithOtp({ email, options: { emailRedirectTo: window.location.origin } })
+  supabase.auth.signInWithOtp({ email, options: { emailRedirectTo: window.location.origin + '/review/' } })
 
 // Google sign-in, @schapiracpa.com accounts only (the database also refuses other domains)
 export const signInWithGoogle = () =>
-  supabase.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: window.location.origin, queryParams: { hd: 'schapiracpa.com', prompt: 'select_account' } } })
+  supabase.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: window.location.origin + '/review/', queryParams: { hd: 'schapiracpa.com', prompt: 'select_account' } } })
 
 export const signOut = () => supabase.auth.signOut()

@@ -5,7 +5,7 @@
 //   and for estimated payment plans: the client reminder N days before each payment, and Richelle's list on each due day.
 import { createClient } from 'npm:@supabase/supabase-js@2'
 
-const SITE = 'https://notice-prevention.avrumy.workers.dev'
+const SITE = 'https://access.schapiracpa.com/review'
 const URL_ = Deno.env.get('SUPABASE_URL')!
 const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type' }
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { ...cors, 'Content-Type': 'application/json' } })

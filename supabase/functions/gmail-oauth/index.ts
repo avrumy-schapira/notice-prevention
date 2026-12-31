@@ -4,7 +4,7 @@
 // Deploy with "Verify JWT" OFF (Google's redirect has no Supabase login); POST checks the login itself.
 import { createClient } from 'npm:@supabase/supabase-js@2'
 
-const SITE = 'https://notice-prevention.avrumy.workers.dev'
+const SITE = 'https://access.schapiracpa.com/review'
 const URL_ = Deno.env.get('SUPABASE_URL')!
 const SELF = URL_ + '/functions/v1/gmail-oauth'
 const CID = Deno.env.get('GOOGLE_CLIENT_ID') ?? ''

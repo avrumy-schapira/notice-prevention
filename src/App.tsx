@@ -63,7 +63,7 @@ function DsPrepared() {
 export default function App() {
   return (
     <AuthProvider>
-      <BrowserRouter>
+      <BrowserRouter basename="/review">
         <Routes>
           <Route path="/c/:token" element={<ClientPage />} />
           <Route path="/ds-prepared" element={<DsPrepared />} />

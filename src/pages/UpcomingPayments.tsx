@@ -19,7 +19,7 @@ export function UpcomingPayments() {
   useEffect(() => { supabase.from('app_settings').select('value').eq('key', 'upcoming_range').maybeSingle().then(({ data }) => { if (data && ['7', '30', '90', '400'].includes(data.value)) setRange(data.value) }) }, [])
 
   const load = useCallback(async () => {
-    const until = new Date(Date.now() + Number(range) * 86_400_000).toISOString().slice(0, 10)
+    const until = new Date(Date.now() + Number(range) * 86_400_000).toLocaleDateString('en-CA', { timeZone: 'America/New_York' })
     const { data } = await supabase.from('plan_payments')
       .select('*, payment_plans!inner(id, department, tax_year, entity_id, bank_accounts(last4, account_type), entities(name, client_groups(name)))')
       .eq('status', 'scheduled').eq('who_pays', 'richelle').lte('due_date', until).order('due_date')

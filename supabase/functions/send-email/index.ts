@@ -117,7 +117,7 @@ function build(kind: string, tpl: Tpl, client: string, year: number, stage: stri
   let laterToo = false
   if (kind === 'reminder') {
     const dates = [...new Set(due0.map((l) => l.payment_date).filter(Boolean))].sort() as string[]
-    if (!day) day = dates.find((d) => d >= new Date().toISOString().slice(0, 10)) ?? dates[0] ?? null
+    if (!day) day = dates.find((d) => d >= new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' })) ?? dates[0] ?? null
     if (day) due = due0.filter((l) => (l.payment_date ?? day)! >= day!)
     laterToo = new Set(due.map((l) => l.payment_date ?? day)).size > 1
   }
@@ -413,7 +413,7 @@ type PlanRow = { department: string; schedule: string; tax_year: number; show_sa
 const AUTHORITY: Record<string, string> = { IRS: 'IRS', NY: 'New York State', NJ: 'New Jersey', NYS: 'New York State', NYC: 'New York City',
   'NJ CBT': 'New Jersey', 'NYC UBT': 'New York City (UBT)', 'PTET NY': 'New York State (PTET)', 'BAIT NJ': 'New Jersey (BAIT)' }
 const BY_CLIENT = 'Paid by client'
-export function buildPlanReport(client: string, year: number, plans: PlanRow[], ratePct: number, today = new Date().toISOString().slice(0, 10)) {
+export function buildPlanReport(client: string, year: number, plans: PlanRow[], ratePct: number, today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' })) {
   const pays = plans.flatMap((pl) => pl.plan_payments.filter((p) => p.status !== 'missed' && p.status !== 'skipped').map((p) => ({ ...p, pl })))
     .sort((a, b) => a.due_date.localeCompare(b.due_date))
   const total = pays.reduce((s, p) => s + Number(p.amount), 0)

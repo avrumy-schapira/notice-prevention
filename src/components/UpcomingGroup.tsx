@@ -7,7 +7,8 @@ import { Card, Empty, Loading, SectionTitle, Table, Td, Tr } from './ui'
 import { paidTo } from './YearPayments'
 
 type Row = { key: string; entityId: string; entity: string; year: number; when: string; to: string; what: string; amount: number; how: string }
-const iso = (d: Date) => d.toISOString().slice(0, 10)
+// New York date (the whole site runs on Eastern time)
+const iso = (d: Date) => d.toLocaleDateString('en-CA', { timeZone: 'America/New_York' })
 
 export function UpcomingGroup({ entityIds }: { entityIds: string[] }) {
   const nav = useNavigate()

@@ -7,7 +7,6 @@ import { nameMatch } from '../lib/format'
 import { Tabs, useTab } from '../components/Tabs'
 import { PlansList } from '../components/Plans'
 import { UpcomingGroup } from '../components/UpcomingGroup'
-import { useAuth } from '../lib/auth'
 
 type E = { id: string; name: string; return_type: string | null; karbon_type: string | null }
 const TABS = ['entities', 'payments', 'bulk'] as const
@@ -21,7 +20,6 @@ export function GroupPage() {
   const [ents, setEnts] = useState<E[] | null>(null)
   const [q, setQ] = useState('')
   const [tab, setTab] = useTab(TABS)
-  const { profile } = useAuth()
   const [bulk, setBulk] = useState<boolean | null>(null)
   const [bulkMin, setBulkMin] = useState(15)
   const [bulkErr, setBulkErr] = useState<string | null>(null)
@@ -40,7 +38,6 @@ export function GroupPage() {
   // active clients with a return (the list above already leaves out inactive ones)
   const returns = (ents ?? []).filter((e) => BULK_TYPES.includes(e.karbon_type ?? e.return_type ?? '')).length
   const bulkTab = !none && returns > bulkMin
-  const canEdit = profile?.is_owner || profile?.role === 'admin' || profile?.role === 'manager'
   const toggleBulk = async () => {
     setBulkErr(null)
     const { error } = await supabase.rpc('set_group_bulk_email', { p_group: groupId, p_on: !bulk })
@@ -82,7 +79,7 @@ export function GroupPage() {
               {bulkErr && <div className="mt-1 text-xs text-red-600">{bulkErr}</div>}
             </div>
             <span className="text-sm text-zinc-600">{bulk ? 'On' : 'Off'}</span>
-            <button type="button" role="switch" aria-checked={!!bulk} disabled={bulk === null || !canEdit} onClick={toggleBulk} title={canEdit ? undefined : 'Only the admin and managers can change this'}
+            <button type="button" role="switch" aria-checked={!!bulk} disabled={bulk === null} onClick={toggleBulk}
               className={`relative h-5 w-9 shrink-0 rounded-full transition-colors disabled:opacity-50 ${bulk ? 'bg-zinc-900' : 'bg-zinc-300'}`}>
               <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all ${bulk ? 'left-[18px]' : 'left-0.5'}`} />
             </button>

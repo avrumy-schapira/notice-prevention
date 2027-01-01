@@ -22,8 +22,8 @@ const toWho = (r: PlanR) => ({ signers: r.signers, template: r.template?.name ??
 // 2) Prepare: DocuSign's own screen opens with the forms, the signers and the template's boxes; check them and press Send
 // (the client gets nothing from DocuSign), 3) the review email can go out, 4) the client signs on the site.
 // suggestEmail (Bulk Email): the email of the group's last prepared DocuSign; when the signer's email differs, the edit opens with it filled in
-export function SigningSection({ filingId, onRemove, signStatus, signedAt, signError, canEdit, onChanged, suggestEmail }: {
-  filingId: string; onRemove?: () => void; signStatus?: string; signedAt?: string | null; signError?: string | null; canEdit: boolean; onChanged?: () => void; suggestEmail?: string | null
+export function SigningSection({ filingId, onRemove, signStatus, signedAt, signError, canEdit, onChanged, suggestEmail, onOpened }: {
+  filingId: string; onRemove?: () => void; signStatus?: string; signedAt?: string | null; signError?: string | null; canEdit: boolean; onChanged?: () => void; suggestEmail?: string | null; onOpened?: () => void
 }) {
   const [docs, setDocs] = useState<Doc[]>([])
   const [busy, setBusy] = useState<string | null>(null)
@@ -110,6 +110,7 @@ export function SigningSection({ filingId, onRemove, signStatus, signedAt, signE
       const r = await callDs({ action: 'prepare', filing_id: filingId, ...body })
       if (w) w.location.href = r.url; else window.open(r.url, 'ds-prepare', 'width=1200,height=850')
       onChanged?.()
+      onOpened?.()
     } catch (e) { w?.close(); setErr((e as Error).message) }
     setBusy(null)
   }
@@ -154,29 +155,6 @@ export function SigningSection({ filingId, onRemove, signStatus, signedAt, signE
           {canEdit && st === 'preparing' && <Button disabled={!!busy} onClick={() => open({})}>Open DocuSign</Button>}
           {canEdit && onRemove && !locked && <Button disabled={!!busy} onClick={onRemove}>Remove DocuSign</Button>}
           {canEdit && ['preparing', 'ready', 'sent', 'error', 'declined'].includes(st) && <Button disabled={!!busy} onClick={redo}>Redo</Button>}
-        </div>
-
-        <div className="border-t border-zinc-100 px-4 py-3">
-          <div className="flex items-center gap-3">
-            <div className="flex-1 text-sm font-medium text-zinc-900">Forms to sign</div>
-            {canEdit && !locked && (
-              <label className={`inline-flex h-8 cursor-pointer items-center rounded-lg border border-zinc-300 px-3 text-sm font-medium text-zinc-800 hover:bg-zinc-50 ${busy ? 'pointer-events-none opacity-40' : ''}`}>
-                {busy === 'upload' ? 'Uploading…' : 'Add forms'}
-                <input type="file" accept="application/pdf" multiple className="hidden" onChange={(e) => { upload(e.target.files); e.target.value = '' }} />
-              </label>
-            )}
-          </div>
-          {!docs.length ? <div className="mt-1 text-sm text-zinc-400">None yet</div> : (
-            <div className="mt-1 divide-y divide-zinc-100">
-              {docs.map((d) => (
-                <div key={d.id} className="flex items-center gap-3 py-1.5 text-sm">
-                  <button type="button" onClick={() => view(d)} className="min-w-0 flex-1 truncate text-left text-zinc-700 hover:underline">{d.name}</button>
-                  <span className="text-xs text-zinc-400">{date(d.created_at)}</span>
-                  {canEdit && !locked && <button type="button" onClick={() => remove(d)} className="text-xs text-zinc-500 hover:text-zinc-900">Remove</button>}
-                </div>
-              ))}
-            </div>
-          )}
         </div>
 
         {who && (
@@ -225,12 +203,39 @@ export function SigningSection({ filingId, onRemove, signStatus, signedAt, signE
                   {who.signers.length ? <>Signs: {who.signers.map((p) => p.name).join(' and ')}{who.signers[0]?.email ? <span className="text-zinc-500"> · {who.signers[0].email}</span> : null}</> : <span className="text-zinc-500">Who signs isn’t set</span>}
                   {canEdit && !locked && <button type="button" className="ml-2 text-xs text-zinc-500 underline hover:text-zinc-900" onClick={startEdit}>Edit</button>}
                 </div>
-                {canEdit && !locked && (
-                  <Button variant="primary" disabled={!docs.length || !!busy || !!who.problem} onClick={() => open({})}>{busy === 'prepare' ? 'Opening…' : 'Prepare in DocuSign'}</Button>
-                )}
               </div>
             )}
             {who.problem && !edit && <div className="mt-1 text-xs text-red-600">{who.problem}</div>}
+          </div>
+        )}
+
+        <div className="border-t border-zinc-100 px-4 py-3">
+          <div className="flex items-center gap-3">
+            <div className="flex-1 text-sm font-medium text-zinc-900">Forms to sign</div>
+            {canEdit && !locked && (
+              <label className={`inline-flex h-8 cursor-pointer items-center rounded-lg border border-zinc-300 px-3 text-sm font-medium text-zinc-800 hover:bg-zinc-50 ${busy ? 'pointer-events-none opacity-40' : ''}`}>
+                {busy === 'upload' ? 'Uploading…' : 'Add forms'}
+                <input type="file" accept="application/pdf" multiple className="hidden" onChange={(e) => { upload(e.target.files); e.target.value = '' }} />
+              </label>
+            )}
+          </div>
+          {!docs.length ? <div className="mt-1 text-sm text-zinc-400">None yet</div> : (
+            <div className="mt-1 divide-y divide-zinc-100">
+              {docs.map((d) => (
+                <div key={d.id} className="flex items-center gap-3 py-1.5 text-sm">
+                  <button type="button" onClick={() => view(d)} className="min-w-0 flex-1 truncate text-left text-zinc-700 hover:underline">{d.name}</button>
+                  <span className="text-xs text-zinc-400">{date(d.created_at)}</span>
+                  {canEdit && !locked && <button type="button" onClick={() => remove(d)} className="text-xs text-zinc-500 hover:text-zinc-900">Remove</button>}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* who signs first, then the forms, then Prepare */}
+        {canEdit && !locked && who && !edit && (
+          <div className="flex justify-end border-t border-zinc-100 px-4 py-3">
+            <Button variant="primary" disabled={!docs.length || !!busy || !!who.problem} onClick={() => open({})}>{busy === 'prepare' ? 'Opening…' : 'Prepare in DocuSign'}</Button>
           </div>
         )}
 

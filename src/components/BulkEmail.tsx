@@ -37,7 +37,7 @@ export function BulkEmail({ groupId, groupName, ents }: { groupId: string; group
   const [batches, setBatches] = useState<Batch[]>([])
   const [bfs, setBfs] = useState<BF[]>([])
   const [confirming, setConfirming] = useState<F | null>(null)
-  const [preparing, setPreparing] = useState<F | null>(null)
+  const [preparingId, setPreparingId] = useState<string | null>(null)
   const [sending, setSending] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   const [people, setPeople] = useState<Record<string, string>>({})
@@ -59,9 +59,22 @@ export function BulkEmail({ groupId, groupName, ents }: { groupId: string; group
     setBfs((x.data as BF[]) ?? [])
   }, [groupId, ids.join(',')]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { load() }, [load])
+  // back from DocuSign's preparing window (the pop-up tells us, or the tab gets focus again): re-check the ones being prepared
+  useEffect(() => {
+    const check = async () => {
+      const prep = (filings ?? []).filter((f) => f.sign_status === 'preparing')
+      if (!prep.length) return
+      await Promise.all(prep.map((f) => supabase.functions.invoke('ds', { body: { action: 'status', filing_id: f.id } }).catch(() => {})))
+      load()
+    }
+    const onMsg = (e: MessageEvent) => { if (e.data === 'ds-prepared') check() }
+    window.addEventListener('message', onMsg); window.addEventListener('focus', check)
+    return () => { window.removeEventListener('message', onMsg); window.removeEventListener('focus', check) }
+  }, [filings, load])
 
   if (!filings) return <Card><div className="px-5 py-4 text-sm text-zinc-500">Loading…</div></Card>
 
+  const preparing = preparingId ? filings.find((f) => f.id === preparingId) ?? null : null
   const inBatch = new Map<string, number>()
   for (const x of bfs) { const b = batches.find((y) => y.id === x.batch_id); if (b && !b.cancelled_at) inBatch.set(x.filing_id, x.batch_id) }
   // each entity's current filing: the newest one not filed (the return before the extension of the same year)
@@ -96,7 +109,7 @@ export function BulkEmail({ groupId, groupName, ents }: { groupId: string; group
     if (st === 'signed') return <span>Signed {day(f.signed_at ?? null)}</span>
     if (st === 'ready' || st === 'sent') return <span className="cursor-default border-b border-dotted border-zinc-400" title={`DocuSign for ${email0(f) || '—'}`}>Prepared</span>
     if (!isAdmin) return muted(st === 'preparing' ? 'Being prepared' : 'Not prepared')
-    return <Button onClick={() => setPreparing(f)}>{st === 'preparing' ? 'Finish DocuSign' : 'Prepare DocuSign'}</Button>
+    return <Button onClick={() => setPreparingId(f.id)}>{st === 'preparing' ? 'Finish DocuSign' : 'Prepare DocuSign'}</Button>
   }
   const setSep = async (f: F, on: boolean) => {
     setErr(null)
@@ -212,9 +225,9 @@ export function BulkEmail({ groupId, groupName, ents }: { groupId: string; group
 
       {confirming && <ConfirmModal f={confirming} onClose={() => setConfirming(null)} onDone={() => { setConfirming(null); load() }} />}
       {preparing && (
-        <Modal title={`Prepare DocuSign · ${entName(preparing)}`} wide onClose={() => { setPreparing(null); load() }}>
-          <SigningSection filingId={preparing.id} signStatus={preparing.sign_status} signedAt={preparing.signed_at} signError={preparing.sign_error}
-            canEdit={isAdmin} suggestEmail={lastEmail} onChanged={load} />
+        <Modal title={`Prepare DocuSign · ${entName(preparing)}`} wide onClose={() => { setPreparingId(null); load() }}>
+          <SigningSection key={preparing.sign_status} filingId={preparing.id} signStatus={preparing.sign_status} signedAt={preparing.signed_at} signError={preparing.sign_error}
+            canEdit={isAdmin} suggestEmail={lastEmail} onChanged={load} onOpened={() => { setPreparingId(null); load() }} />
         </Modal>
       )}
       {sending && <SendModal groupId={groupId} groupName={groupName} ready={ready} onClose={() => setSending(false)} onSent={() => { setSending(false); load() }} />}

@@ -13,7 +13,7 @@ import { daysSince, person, nameMatch } from '../lib/format'
 import { yearPath, type Filing } from '../lib/types'
 
 type W = { karbon_key: string; stage: 'extension' | 'return' | null; title: string; tax_year: number | null; first_seen_at: string; entity_id: string | null
-  entities: { name: string; assigned_preparer: string | null; client_groups: { name: string } | null } | null }
+  entities: { name: string; client_id?: string | null; assigned_preparer: string | null; client_groups: { name: string } | null } | null }
 
 const since = (f: Filing) => f.client_responded_at ?? f.last_pull_at ?? null
 const COLS: [string, string?, 'right'?][] = [['Client'], ['Year', '130px'], ['Status', '330px'], ['Preparer', '130px'], ['Waiting', '100px', 'right'], ['', '90px', 'right']]
@@ -22,13 +22,16 @@ const OPEN = <span className="inline-flex items-center gap-1 text-sm font-medium
 export function Workload() {
   const nav = useNavigate()
   const { session, profile } = useAuth()
-  const { filings, loading, error, reload } = useFilings((q) => q.neq('status', 'filed'))
+  const { filings: all, loading, error, reload } = useFilings((q) => q.neq('status', 'filed'))
+  // TEST clients stay off Work (they're started from the client's page)
+  const isTest = (cid?: string | null) => /^TEST[0-9A-Z]+$/.test(cid ?? '')
+  const filings = all.filter((x) => !isTest(x.entities.client_id))
   const [f, setF] = useState(emptyFilters)
   const [work, setWork] = useState<W[] | null>(null)
   const [syncing, setSyncing] = useState(false)
 
   const loadWork = useCallback(async () => {
-    const { data } = await supabase.from('karbon_work_items').select('*, entities(name, assigned_preparer, client_groups(name))').not('entity_id', 'is', null).order('first_seen_at')
+    const { data } = await supabase.from('karbon_work_items').select('*, entities(name, client_id, assigned_preparer, client_groups(name))').not('entity_id', 'is', null).order('first_seen_at')
     setWork((data as W[]) ?? [])
   }, [])
   useEffect(() => { loadWork() }, [loadWork])
@@ -49,7 +52,7 @@ export function Workload() {
 
   const started = new Set(filings.map((x) => `${x.entities.id}|${x.tax_year}|${x.stage}`))
   const s = f.search.trim().toLowerCase()
-  const newWork = (work ?? []).filter((w) => !started.has(`${w.entity_id}|${w.tax_year}|${w.stage}`))
+  const newWork = (work ?? []).filter((w) => !isTest(w.entities?.client_id) && !started.has(`${w.entity_id}|${w.tax_year}|${w.stage}`))
     .filter((w) => (!f.stage || w.stage === f.stage) && (!f.group || w.entities?.client_groups?.name === f.group) && (!f.preparer || person(w.entities?.assigned_preparer) === f.preparer)
       && (!s || nameMatch([w.entities?.name, w.entities?.client_groups?.name], s)))
   // two lists: before the email (needs the admin), and after the client confirmed. Waiting on the client is not shown.

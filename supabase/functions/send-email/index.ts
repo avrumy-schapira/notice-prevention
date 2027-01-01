@@ -263,6 +263,7 @@ type DB = ReturnType<typeof createClient>
 const LINE_COLS = 'id, department, tax_type, direction, amount, method, bank_last4, payment_date, payment_status, sent_amount, sent_payment_date, response, sent_method, efw_on_requested_at'
 
 type Thread = { threadId?: string | null; inReplyTo?: string | null; cc?: string[] }
+// senders: the review email (and its copy) goes from the review sender; everything else from the automatic one (Tax Payments)
 async function gmailSend(db: DB, role: 'review' | 'auto', to: string[], subject: string, html: string, text: string, atts: { name: string; type: string; base64: string }[], thread: Thread = {}) {
   const { data: snd } = await db.rpc('mail_sender_token', { p_role: role })
   const sender = (snd as { email: string; refresh_token: string }[] | null)?.[0]
@@ -476,7 +477,7 @@ async function planReport(db: DB, uid: string, body: { entity_id: string; year: 
   if (!to.length) return { error: 'Enter the client’s email.' }
   if (to.some((x) => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x))) return { error: 'One of the emails is not valid.' }
   const atts = body.pdf?.base64 ? [{ name: body.pdf.name, type: 'application/pdf', base64: body.pdf.base64 }] : []
-  const s = await gmailSend(db, 'review', to, m.subject, m.html, m.text, atts)
+  const s = await gmailSend(db, 'auto', to, m.subject, m.html, m.text, atts)
   await db.from('email_log').insert({ filing_id: null, kind: 'plan_report', sent_to: to, subject: m.subject, sender: s.sender, sent_by: uid, gmail_id: s.gmailId, thread_id: s.threadId, message_id: s.messageId, test: false })
   await db.from('payment_plans').update({ emailed_at: new Date().toISOString() }).in('id', (plans as { id: string }[]).map((p) => p.id))
   await db.from('activity_log').insert({ entity_id: body.entity_id, actor: uid, action: 'plan_emailed', details: { year: body.year, to: to.join(', '), from: s.sender } })
@@ -587,7 +588,7 @@ Deno.serve(async (req) => {
       const html = shell(P('Here is your link again.') + btn(href, label) + `<p style="margin:0;color:#555555;">This link works until ${untilTxt}.</p>`)
       const text = `Here is your link again.\n\n${label}: ${href}\n\nThis link works until ${untilTxt}.`
       const subject = 'Re: ' + first.subject.replace(/^(Re: )+/, '')
-      const s = await gmailSend(db, l.purpose === 'paid_check' ? 'auto' : 'review', first.sent_to, subject, html, text, [], { threadId: first.thread_id ?? first.gmail_id, inReplyTo: first.message_id })
+      const s = await gmailSend(db, 'auto', first.sent_to, subject, html, text, [], { threadId: first.thread_id ?? first.gmail_id, inReplyTo: first.message_id })
       if (renew) await db.from('client_links').update({ expires_at: until, cancelled_at: null, cancelled_by: null }).eq('token', l.token)
       await db.from('email_log').insert({ filing_id: lf.id, kind: renew ? 'link_renewed' : 'link_resent', sent_to: first.sent_to, subject, sender: s.sender, sent_by: u.user.id, gmail_id: s.gmailId, thread_id: s.threadId, message_id: s.messageId, link_token: l.token, test: l.test })
       await db.from('activity_log').insert({ filing_id: lf.id, entity_id: lf.entity_id, actor: u.user.id, action: renew ? 'link_renewed' : 'link_resent', details: { to: first.sent_to.join(', '), until: untilTxt, test: l.test } })
@@ -641,7 +642,7 @@ Deno.serve(async (req) => {
       if (body.preview) return json({ subject: reSubject ?? (test ? '[TEST] ' : '') + `Update: your ${f.tax_year} ${f.stage === 'extension' ? 'tax extension' : 'tax return'}`, html: m.html, template: null, to: prev?.sent_to ?? null, threaded: !!prev })
       if (!to.length) return json({ error: 'Add at least one recipient.' }, 400)
       const subject = reSubject ?? (test ? '[TEST] ' : '') + `Update: your ${f.tax_year} ${f.stage === 'extension' ? 'tax extension' : 'tax return'}`
-      const s = await gmailSend(db, 'review', to, subject, m.html, m.text, [], { cc, ...(prev ? { threadId: prev.thread_id ?? prev.gmail_id, inReplyTo: prev.message_id } : {}) })
+      const s = await gmailSend(db, 'auto', to, subject, m.html, m.text, [], { cc, ...(prev ? { threadId: prev.thread_id ?? prev.gmail_id, inReplyTo: prev.message_id } : {}) })
       await db.from('email_log').insert({ filing_id: f.id, kind, sent_to: [...to, ...cc], subject, sender: s.sender, sent_by: u.user.id, gmail_id: s.gmailId, thread_id: s.threadId, message_id: s.messageId, link_token: null, test })
       await db.from('activity_log').insert({ filing_id: f.id, entity_id: f.entity_id, actor: u.user.id, action: 'update_sent', details: { to: to.join(', '), ...(cc.length ? { cc: cc.join(', ') } : {}), from: s.sender, test, payments: lines.map((l) => `${l.department} ${l.tax_type} ${money(l.amount)}`).join(', ') } })
       // the client is told: the changes count as seen. A payment still waiting on the client stays waiting;

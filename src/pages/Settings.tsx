@@ -8,7 +8,7 @@ import { Tabs, useTab } from '../components/Tabs'
 import { useAuth } from '../lib/auth'
 import { PLACEHOLDERS } from '../components/EmailModal'
 
-type Sender = { email: string; connected_at: string; roles: string[] }
+type Sender = { email: string; connected_at: string; roles: string[]; display_name: string | null }
 type Tpl = { kind: string; subject: string; body: string; updated_at: string }
 
 const GMAIL_MSG: Record<string, [string, string]> = {
@@ -18,56 +18,120 @@ const GMAIL_MSG: Record<string, [string, string]> = {
   wrong_domain: ['Use a @schapiracpa.com Google account.', 'text-red-600'],
   failed: ['Google didn’t connect. Click Connect again.', 'text-red-600'],
 }
-const ROLES: [string, string, string][] = [
-  ['review', 'Review emails', 'Return review emails, updates and plan emails sent from the site.'],
-  ['auto', 'Automatic emails', 'Reminders, “did it go through” and estimated payment emails.'],
-]
 const TPL_NAME: Record<string, string> = { review: 'Review payments', reminder: 'Payment reminder', paid_check: 'Did it go through?', update: 'Update (reply in the same thread)', estimate_reminder: 'Estimated payment reminder ({savings} = penalty savings, when shown to the client)' }
+
+// every email the site sends, and when it goes out (the account that sends each one is app_settings 'email_senders')
+const MAIL_KINDS: [string, string, string][] = [
+  ['review', 'Review email', 'You send it from the filing: the client checks the payments (and signs the return).'],
+  ['update', 'Update', 'You send it from the filing after a payment changed.'],
+  ['link_resend', 'Link sent again', 'You resend or renew a client’s link from the filing.'],
+  ['reminder', 'Payment reminder', 'Automatic, before the payment date.'],
+  ['paid_check', 'Did it go through?', 'Automatic, after the payment date: the client confirms the bank debit.'],
+  ['plan_report', 'Payment plan', 'You send it from the plan window, with the plan PDF.'],
+  ['estimate_reminder', 'Estimated payment reminder', 'Automatic, before each plan payment.'],
+  ['estimates_due', 'Payments to make today', 'Automatic, to Richelle each morning (and when one is added for today).'],
+]
+const DEFAULT_FROM = 'Schapira CPA, P.C.'
 
 function Senders() {
   const [senders, setSenders] = useState<Sender[] | null>(null)
-  const [busy, setBusy] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
+  const [names, setNames] = useState<Record<string, string>>({})
+  const [savedName, setSavedName] = useState<string | null>(null)
+  const { vals, set, saved } = useAppSettings(['email_senders'])
   const result = new URLSearchParams(window.location.search).get('gmail')
-  useEffect(() => {
-    supabase.from('mail_senders').select('email, connected_at, roles').eq('is_active', true).order('connected_at', { ascending: false })
-      .then(({ data }) => setSenders((data as Sender[]) ?? []))
-  }, [])
-  const connect = async (role: string) => {
-    setBusy(role); setErr(null)
-    const { data, error } = await supabase.functions.invoke('gmail-oauth', { body: { role } })
+  const loadSenders = () => supabase.from('mail_senders').select('email, connected_at, roles, display_name').eq('is_active', true).order('connected_at')
+    .then(({ data }) => { const l = (data as Sender[]) ?? []; setSenders(l); setNames(Object.fromEntries(l.map((x) => [x.email, x.display_name ?? '']))) })
+  useEffect(() => { loadSenders() }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  const connect = async () => {
+    setBusy(true); setErr(null)
+    const { data, error } = await supabase.functions.invoke('gmail-oauth', { body: { role: 'account' } })
     if (error) {
       let m = error.message
       try { m = (await (error as { context?: Response }).context?.json())?.error ?? m } catch { /* keep */ }
-      setBusy(null); return setErr(m)
+      setBusy(false); return setErr(m)
     }
     window.location.href = data.url
   }
+  const saveName = async (email: string) => {
+    const was = senders?.find((x) => x.email === email)?.display_name ?? ''
+    if ((names[email] ?? '').trim() === was.trim()) return
+    const { error } = await supabase.rpc('mail_set_display_name', { p_email: email, p_name: names[email] ?? '' })
+    if (error) return setErr(error.message)
+    setSavedName(email); setTimeout(() => setSavedName((x) => (x === email ? null : x)), 1500); loadSenders()
+  }
+  let map: Record<string, string> = {}
+  try { map = JSON.parse(vals?.email_senders || '{}') } catch { /* keep empty */ }
+  // not set (or that account isn't connected): the old rule, review account for the review email, the automatic one for the rest
+  const current = (kind: string) => {
+    const m = map[kind]
+    if (m && senders?.some((x) => x.email === m)) return m
+    const role = kind === 'review' ? 'review' : 'auto'
+    return senders?.find((x) => x.roles?.includes(role))?.email ?? senders?.[0]?.email ?? ''
+  }
+  const choose = (kind: string, email: string) => set('email_senders', JSON.stringify({ ...map, [kind]: email }))
+
   return (
-    <Card>
-      <ul className="divide-y divide-zinc-100">
-        {ROLES.map(([role, label, hint]) => {
-          const own = senders?.find((s) => s.roles?.includes(role))
-          const fallback = !own ? senders?.[0] : undefined
-          return (
-            <li key={role} className="flex items-center gap-4 px-5 py-4">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-zinc-100"><Mail className="h-5 w-5 text-zinc-600" /></div>
-              <div className="min-w-0 flex-1">
-                <div className="text-sm font-medium">{label}: {senders === null ? '…' : own ? own.email : fallback ? <span className="text-amber-700">Using {fallback.email} for now</span> : 'Not connected'}</div>
-                <div className="text-xs text-zinc-500">{hint}{own ? ` · connected ${dateTime(own.connected_at)}` : ''}</div>
-              </div>
-              <Button variant={own ? 'secondary' : 'primary'} disabled={!!busy} onClick={() => connect(role)}>{own ? 'Change' : 'Connect Gmail'}</Button>
-            </li>
-          )
-        })}
-      </ul>
-      {(result && GMAIL_MSG[result]) || err ? (
-        <div className="border-t border-zinc-100 px-5 py-3 text-sm">
-          {result && GMAIL_MSG[result] && <p className={GMAIL_MSG[result][1]}>{GMAIL_MSG[result][0]}</p>}
-          {err && <p className="text-red-600">{err}</p>}
-        </div>
-      ) : null}
-    </Card>
+    <div className="space-y-8">
+      <section>
+        <SectionTitle>Email accounts</SectionTitle>
+        <p className="-mt-1 mb-3 text-xs text-zinc-500">The Gmail accounts the site can send emails from. Below, pick which account sends each email.</p>
+        <Card>
+          <ul className="divide-y divide-zinc-100">
+            {senders === null && <li className="px-5 py-4 text-sm text-zinc-500">Loading…</li>}
+            {senders?.map((x) => (
+              <li key={x.email} className="flex items-center gap-4 px-5 py-4">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-zinc-100"><Mail className="h-5 w-5 text-zinc-600" /></div>
+                <div className="min-w-0 flex-1">
+                  <div className="text-sm font-medium">{x.email}</div>
+                  <div className="text-xs text-zinc-500">Connected {dateTime(x.connected_at)}</div>
+                </div>
+                <label className="flex items-center gap-2 text-xs text-zinc-500">
+                  Name clients see
+                  <input className="h-9 w-56 rounded-lg border border-zinc-300 bg-white px-2.5 text-sm text-zinc-900 outline-none focus:border-zinc-900" value={names[x.email] ?? ''} placeholder={DEFAULT_FROM}
+                    onChange={(e) => setNames({ ...names, [x.email]: e.target.value })} onBlur={() => saveName(x.email)} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} />
+                </label>
+                <span className="w-10 text-xs text-emerald-600">{savedName === x.email ? 'Saved' : ''}</span>
+                <Button variant="secondary" disabled={busy} onClick={connect} title="Use when Google signed this account out">Reconnect</Button>
+              </li>
+            ))}
+            {senders?.length === 0 && <li className="px-5 py-4 text-sm text-zinc-500">No account connected yet. Emails can’t be sent until one is.</li>}
+            <li className="px-5 py-3"><Button variant={senders?.length ? 'secondary' : 'primary'} disabled={busy} onClick={connect}><Plus />Connect another Gmail account</Button></li>
+          </ul>
+          {(result && GMAIL_MSG[result]) || err ? (
+            <div className="border-t border-zinc-100 px-5 py-3 text-sm">
+              {result && GMAIL_MSG[result] && <p className={GMAIL_MSG[result][1]}>{GMAIL_MSG[result][0]}</p>}
+              {err && <p className="text-red-600">{err}</p>}
+            </div>
+          ) : null}
+        </Card>
+      </section>
+
+      <section>
+        <SectionTitle>Who sends each email</SectionTitle>
+        <p className="-mt-1 mb-3 text-xs text-zinc-500">Changes apply to the next email sent.{saved === 'email_senders' && <span className="ml-2 text-emerald-600">Saved</span>}</p>
+        <Card>
+          <table className="w-full text-sm">
+            <thead><tr className="border-b border-zinc-100 text-left text-xs text-zinc-500"><th className="px-5 py-2 font-medium">Email</th><th className="py-2 font-medium">When it goes out</th><th className="w-80 px-5 py-2 font-medium">Sent from</th></tr></thead>
+            <tbody className="divide-y divide-zinc-100">
+              {MAIL_KINDS.map(([kind, label, when]) => (
+                <tr key={kind}>
+                  <td className="px-5 py-3 font-medium">{label}</td>
+                  <td className="py-3 pr-4 text-zinc-600">{when}</td>
+                  <td className="px-5 py-3">
+                    <select className="h-9 w-full rounded-lg border border-zinc-300 bg-white px-2 text-sm outline-none focus:border-zinc-900" disabled={!vals || !senders?.length}
+                      value={current(kind)} onChange={(e) => choose(kind, e.target.value)}>
+                      {senders?.map((x) => <option key={x.email} value={x.email}>{x.email}</option>)}
+                    </select>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Card>
+      </section>
+    </div>
   )
 }
 
@@ -461,7 +525,7 @@ export function Settings() {
       <div className="max-w-5xl space-y-10">
         {tab === 'users' && <Users />}
         {tab === 'emails' && <>
-          <section><SectionTitle>Senders</SectionTitle><Senders /></section>
+          <Senders />
           <section><EmailSettings /></section>
           <section><SectionTitle>Templates</SectionTitle><Templates /></section>
         </>}

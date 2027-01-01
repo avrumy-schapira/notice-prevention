@@ -263,10 +263,11 @@ type DB = ReturnType<typeof createClient>
 const LINE_COLS = 'id, department, tax_type, direction, amount, method, bank_last4, payment_date, payment_status, sent_amount, sent_payment_date, response, sent_method, efw_on_requested_at'
 
 type Thread = { threadId?: string | null; inReplyTo?: string | null; cc?: string[] }
-// senders: the review email (and its copy) goes from the review sender; everything else from the automatic one (Tax Payments)
-async function gmailSend(db: DB, role: 'review' | 'auto', to: string[], subject: string, html: string, text: string, atts: { name: string; type: string; base64: string }[], thread: Thread = {}) {
-  const { data: snd } = await db.rpc('mail_sender_token', { p_role: role })
-  const sender = (snd as { email: string; refresh_token: string }[] | null)?.[0]
+// the account that sends each email: Settings > Emails (app_settings 'email_senders'); From name = the account's name in Settings
+type MailKind = 'review' | 'update' | 'link_resend' | 'reminder' | 'paid_check' | 'plan_report' | 'estimate_reminder' | 'estimates_due'
+async function gmailSend(db: DB, kind: MailKind, to: string[], subject: string, html: string, text: string, atts: { name: string; type: string; base64: string }[], thread: Thread = {}) {
+  const { data: snd } = await db.rpc('mail_sender_for', { p_kind: kind })
+  const sender = (snd as { email: string; refresh_token: string; display_name: string | null }[] | null)?.[0]
   if (!sender) throw new Error('No Gmail account is connected. Connect one in Settings.')
   const tr = await fetch('https://oauth2.googleapis.com/token', {
     method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -279,8 +280,7 @@ async function gmailSend(db: DB, role: 'review' | 'auto', to: string[], subject:
   const extra = [`Message-ID: ${messageId}`, ...(thread.cc?.length ? [`Cc: ${thread.cc.join(', ')}`] : []), ...(thread.inReplyTo ? [`In-Reply-To: ${thread.inReplyTo}`, `References: ${thread.inReplyTo}`] : [])]
   const send = (threadId?: string | null) => fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
     method: 'POST', headers: { Authorization: `Bearer ${at.access_token}`, 'Content-Type': 'application/json' },
-    // the automatic mailbox shows its own name, as on Google
-    body: JSON.stringify({ raw: mime(sender.email, to, subject, html, text, atts, extra, role === 'auto' ? 'Tax Payments' : 'Schapira CPA, P.C.'), ...(threadId ? { threadId } : {}) }),
+    body: JSON.stringify({ raw: mime(sender.email, to, subject, html, text, atts, extra, sender.display_name?.trim() || 'Schapira CPA, P.C.'), ...(threadId ? { threadId } : {}) }),
   })
   let sr = await send(thread.threadId)
   // thread not in this mailbox (e.g. the first email went from another sender): send without it
@@ -327,7 +327,7 @@ async function runAuto(db: DB) {
       const token = d.kind === 'paid_check' ? await newLink(db, f!.id, 'paid_check', false) : null
       const individual = ['1040', '1040-X', '1040-SR'].includes((f!.entities as unknown as { return_type: string | null }).return_type ?? '')
       const m = build(d.kind, await getTpl(db, d.kind), (f!.entities as unknown as { name: string }).name, f!.tax_year, f!.stage, ls, `${SITE}/c/${token}`, false, d.pay_date, undefined, undefined, {}, { individual })
-      const s = await gmailSend(db, 'auto', to, m.subject, m.html, m.text, [])
+      const s = await gmailSend(db, d.kind, to, m.subject, m.html, m.text, [])
       const now = new Date().toISOString()
       await db.from('email_log').insert({ filing_id: f!.id, kind: d.kind, sent_to: to, subject: m.subject, sender: s.sender, gmail_id: s.gmailId, thread_id: s.threadId, message_id: s.messageId, link_token: token, test: false })
       await db.from('activity_log').insert({ filing_id: f!.id, entity_id: f!.entity_id, action: d.kind === 'reminder' ? 'reminder_sent' : 'payment_check_sent', details: { automatic: true, to: to.join(', '), date: d.pay_date } })
@@ -477,7 +477,7 @@ async function planReport(db: DB, uid: string, body: { entity_id: string; year: 
   if (!to.length) return { error: 'Enter the client’s email.' }
   if (to.some((x) => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x))) return { error: 'One of the emails is not valid.' }
   const atts = body.pdf?.base64 ? [{ name: body.pdf.name, type: 'application/pdf', base64: body.pdf.base64 }] : []
-  const s = await gmailSend(db, 'auto', to, m.subject, m.html, m.text, atts)
+  const s = await gmailSend(db, 'plan_report', to, m.subject, m.html, m.text, atts)
   await db.from('email_log').insert({ filing_id: null, kind: 'plan_report', sent_to: to, subject: m.subject, sender: s.sender, sent_by: uid, gmail_id: s.gmailId, thread_id: s.threadId, message_id: s.messageId, test: false })
   await db.from('payment_plans').update({ emailed_at: new Date().toISOString() }).in('id', (plans as { id: string }[]).map((p) => p.id))
   await db.from('activity_log').insert({ entity_id: body.entity_id, actor: uid, action: 'plan_emailed', details: { year: body.year, to: to.join(', '), from: s.sender } })
@@ -505,7 +505,7 @@ async function runEstimates(db: DB, isOn: (k: string) => boolean, added = false)
         const { data: inv } = await db.from('user_invites').select('full_name').eq('email', to[0]).maybeSingle()
         const first = ((inv as { full_name: string | null } | null)?.full_name ?? '').trim().split(/\s+/)[0] ?? ''
         const m = buildEstimatesDue(d.pay_date, pays, added, first)
-        const s = await gmailSend(db, 'auto', to, m.subject, m.html, m.text, [])
+        const s = await gmailSend(db, 'estimates_due', to, m.subject, m.html, m.text, [])
         await db.from('email_log').insert({ filing_id: null, kind: 'estimates_due', sent_to: to, subject: m.subject, sender: s.sender, gmail_id: s.gmailId, thread_id: s.threadId, message_id: s.messageId, test: false })
         await db.from('plan_payments').update({ staff_notice_at: now }).in('id', d.payment_ids)
         out.push({ key, sent: to.length, payments: pays.length }); continue
@@ -524,7 +524,7 @@ async function runEstimates(db: DB, isOn: (k: string) => boolean, added = false)
       const byDept: Record<string, EstPay[]> = {}
       for (const p of (all ?? []) as unknown as EstPay[]) (byDept[p.payment_plans.department] ??= []).push(p)
       const m = buildEstimateReminder(await getTpl(db, 'estimate_reminder'), pays[0].payment_plans.entities?.name ?? '', d.pay_date, pays, byDept, rate)
-      const s = await gmailSend(db, 'auto', to, m.subject, m.html, m.text, [])
+      const s = await gmailSend(db, 'estimate_reminder', to, m.subject, m.html, m.text, [])
       await db.from('email_log').insert({ filing_id: null, kind: 'estimate_reminder', sent_to: to, subject: m.subject, sender: s.sender, gmail_id: s.gmailId, thread_id: s.threadId, message_id: s.messageId, test: false })
       await db.from('activity_log').insert({ entity_id: entityId, action: 'estimate_reminder_sent', details: { automatic: true, to: to.join(', '), date: d.pay_date } })
       await db.from('plan_payments').update({ reminder_sent_at: now }).in('id', d.payment_ids)
@@ -588,7 +588,7 @@ Deno.serve(async (req) => {
       const html = shell(P('Here is your link again.') + btn(href, label) + `<p style="margin:0;color:#555555;">This link works until ${untilTxt}.</p>`)
       const text = `Here is your link again.\n\n${label}: ${href}\n\nThis link works until ${untilTxt}.`
       const subject = 'Re: ' + first.subject.replace(/^(Re: )+/, '')
-      const s = await gmailSend(db, 'auto', first.sent_to, subject, html, text, [], { threadId: first.thread_id ?? first.gmail_id, inReplyTo: first.message_id })
+      const s = await gmailSend(db, 'link_resend', first.sent_to, subject, html, text, [], { threadId: first.thread_id ?? first.gmail_id, inReplyTo: first.message_id })
       if (renew) await db.from('client_links').update({ expires_at: until, cancelled_at: null, cancelled_by: null }).eq('token', l.token)
       await db.from('email_log').insert({ filing_id: lf.id, kind: renew ? 'link_renewed' : 'link_resent', sent_to: first.sent_to, subject, sender: s.sender, sent_by: u.user.id, gmail_id: s.gmailId, thread_id: s.threadId, message_id: s.messageId, link_token: l.token, test: l.test })
       await db.from('activity_log').insert({ filing_id: lf.id, entity_id: lf.entity_id, actor: u.user.id, action: renew ? 'link_renewed' : 'link_resent', details: { to: first.sent_to.join(', '), until: untilTxt, test: l.test } })
@@ -642,7 +642,7 @@ Deno.serve(async (req) => {
       if (body.preview) return json({ subject: reSubject ?? (test ? '[TEST] ' : '') + `Update: your ${f.tax_year} ${f.stage === 'extension' ? 'tax extension' : 'tax return'}`, html: m.html, template: null, to: prev?.sent_to ?? null, threaded: !!prev })
       if (!to.length) return json({ error: 'Add at least one recipient.' }, 400)
       const subject = reSubject ?? (test ? '[TEST] ' : '') + `Update: your ${f.tax_year} ${f.stage === 'extension' ? 'tax extension' : 'tax return'}`
-      const s = await gmailSend(db, 'auto', to, subject, m.html, m.text, [], { cc, ...(prev ? { threadId: prev.thread_id ?? prev.gmail_id, inReplyTo: prev.message_id } : {}) })
+      const s = await gmailSend(db, 'update', to, subject, m.html, m.text, [], { cc, ...(prev ? { threadId: prev.thread_id ?? prev.gmail_id, inReplyTo: prev.message_id } : {}) })
       await db.from('email_log').insert({ filing_id: f.id, kind, sent_to: [...to, ...cc], subject, sender: s.sender, sent_by: u.user.id, gmail_id: s.gmailId, thread_id: s.threadId, message_id: s.messageId, link_token: null, test })
       await db.from('activity_log').insert({ filing_id: f.id, entity_id: f.entity_id, actor: u.user.id, action: 'update_sent', details: { to: to.join(', '), ...(cc.length ? { cc: cc.join(', ') } : {}), from: s.sender, test, payments: lines.map((l) => `${l.department} ${l.tax_type} ${money(l.amount)}`).join(', ') } })
       // the client is told: the changes count as seen. A payment still waiting on the client stays waiting;
@@ -672,7 +672,7 @@ Deno.serve(async (req) => {
     const token = kind === 'reminder' ? null : await newLink(db, f.id, client_ ? 'review' : 'paid_check', test, null)
     const m = build(kind, tpl, client, f.tax_year, f.stage, lines, `${SITE}/c/${token}`, atts.length > 0, null, undefined, signing, {}, { individual: isIndividual(f) })
     const subject = reSubject ?? (test ? '[TEST] ' : '') + m.subject
-    const s = await gmailSend(db, client_ ? 'review' : 'auto', signer ? [signer] : to, subject, m.html, m.text, atts, signer || !cc.length ? undefined : { cc })
+    const s = await gmailSend(db, kind as MailKind, signer ? [signer] : to, subject, m.html, m.text, atts, signer || !cc.length ? undefined : { cc })
 
     const now = new Date().toISOString()
     await db.from('email_log').insert({ filing_id: f.id, kind, sent_to: signer ? [signer] : [...to, ...cc], subject, sender: s.sender, sent_by: u.user.id, gmail_id: s.gmailId, thread_id: s.threadId, message_id: s.messageId, link_token: token, test })

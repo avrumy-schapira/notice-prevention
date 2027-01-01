@@ -1,5 +1,5 @@
 // Connect a Gmail (Google Workspace) account as the email sender.
-// POST { role: 'review' | 'auto' } (signed-in admin) -> { url } to Google's consent screen
+// POST { role: 'account' (or 'review' | 'auto') } (signed-in admin) -> { url } to Google's consent screen
 // GET  ?code&state        <- Google sends the user back here; we keep the refresh token (encrypted) and return to the site.
 // Deploy with "Verify JWT" OFF (Google's redirect has no Supabase login); POST checks the login itself.
 import { createClient } from 'npm:@supabase/supabase-js@2'
@@ -24,7 +24,8 @@ Deno.serve(async (req) => {
     const { data: u } = await asUser.auth.getUser()
     if (role !== 'admin' || !u?.user) return json({ error: 'Only the admin can connect the sender.' }, 403)
     const { role: r } = await req.json().catch(() => ({}))
-    const senderRole = r === 'auto' ? 'auto' : 'review'
+    // 'review' / 'auto' (old buttons) or 'account' (Settings > Emails: connect / reconnect an account; which email it sends is set there)
+    const senderRole = r === 'auto' || r === 'review' ? r : 'account'
     const state = crypto.randomUUID()
     await db.from('oauth_states').insert({ state, user_id: u.user.id, role: senderRole })
     const p = new URLSearchParams({

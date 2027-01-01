@@ -1,7 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { Mail, Plus, Trash2 } from 'lucide-react'
+import { Plus, Trash2 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
-import { dateTime } from '../lib/format'
 import { Button, Card, PageHeader, SectionTitle, Sub, Table, Td, Tr, control } from '../components/ui'
 import { Field, Modal, inputCls } from '../components/Modal'
 import { Tabs, useTab } from '../components/Tabs'
@@ -37,12 +36,11 @@ function Senders() {
   const [senders, setSenders] = useState<Sender[] | null>(null)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
-  const [names, setNames] = useState<Record<string, string>>({})
-  const [savedName, setSavedName] = useState<string | null>(null)
-  const { vals, set, saved } = useAppSettings(['email_senders'])
+  const [removing, setRemoving] = useState<string | null>(null)
+  const { vals, set, saved } = useAppSettings(['email_senders', 'email_sender_names'])
   const result = new URLSearchParams(window.location.search).get('gmail')
   const loadSenders = () => supabase.from('mail_senders').select('email, connected_at, roles, display_name').eq('is_active', true).order('connected_at')
-    .then(({ data }) => { const l = (data as Sender[]) ?? []; setSenders(l); setNames(Object.fromEntries(l.map((x) => [x.email, x.display_name ?? '']))) })
+    .then(({ data }) => setSenders((data as Sender[]) ?? []))
   useEffect(() => { loadSenders() }, []) // eslint-disable-line react-hooks/exhaustive-deps
   const connect = async () => {
     setBusy(true); setErr(null)
@@ -54,53 +52,63 @@ function Senders() {
     }
     window.location.href = data.url
   }
-  const saveName = async (email: string) => {
-    const was = senders?.find((x) => x.email === email)?.display_name ?? ''
-    if ((names[email] ?? '').trim() === was.trim()) return
-    const { error } = await supabase.rpc('mail_set_display_name', { p_email: email, p_name: names[email] ?? '' })
-    if (error) return setErr(error.message)
-    setSavedName(email); setTimeout(() => setSavedName((x) => (x === email ? null : x)), 1500); loadSenders()
+  const remove = async (email: string) => {
+    setErr(null)
+    const { error } = await supabase.rpc('mail_remove_sender', { p_email: email })
+    setRemoving(null)
+    if (error) {
+      const used = error.message.match(/USED:(.*)/)?.[1]
+      return setErr(used ? `${email} still sends: ${used.split(', ').map((k) => MAIL_KINDS.find((x) => x[0] === k)?.[1] ?? k).join(', ')}. Pick another account for ${used.includes(',') ? 'them' : 'it'} below first.` : error.message)
+    }
+    loadSenders()
   }
-  let map: Record<string, string> = {}
-  try { map = JSON.parse(vals?.email_senders || '{}') } catch { /* keep empty */ }
-  // not set (or that account isn't connected): the old rule, review account for the review email, the automatic one for the rest
+  const parse = (k: string) => { try { return JSON.parse(vals?.[k] || '{}') as Record<string, string> } catch { return {} } }
+  const map = parse('email_senders'), nameMap = parse('email_sender_names')
+  // not set (or that account isn't connected): review account for the review email, the automatic one for the rest
   const current = (kind: string) => {
     const m = map[kind]
     if (m && senders?.some((x) => x.email === m)) return m
     const role = kind === 'review' ? 'review' : 'auto'
     return senders?.find((x) => x.roles?.includes(role))?.email ?? senders?.[0]?.email ?? ''
   }
+  const [names, setNames] = useState<Record<string, string>>({})
+  useEffect(() => { if (vals) setNames(parse('email_sender_names')) }, [vals?.email_sender_names]) // eslint-disable-line react-hooks/exhaustive-deps
   const choose = (kind: string, email: string) => set('email_senders', JSON.stringify({ ...map, [kind]: email }))
+  const saveName = (kind: string) => { if ((names[kind] ?? '') !== (nameMap[kind] ?? '')) set('email_sender_names', JSON.stringify({ ...nameMap, [kind]: (names[kind] ?? '').trim() })) }
+  const short = (d: string) => new Date(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'America/New_York' })
 
   return (
     <div className="space-y-8">
       <section>
-        <SectionTitle>Email accounts</SectionTitle>
-        <p className="-mt-1 mb-3 text-xs text-zinc-500">The Gmail accounts the site can send emails from. Below, pick which account sends each email.</p>
+        <div className="mb-2 flex items-end justify-between gap-4">
+          <div><h2 className="text-sm font-semibold text-zinc-900">Email accounts</h2><p className="text-xs text-zinc-500">The Gmail accounts the site can send from.</p></div>
+          <Button variant={senders?.length ? 'secondary' : 'primary'} disabled={busy} onClick={connect}><Plus />Connect Gmail account</Button>
+        </div>
         <Card>
           <ul className="divide-y divide-zinc-100">
-            {senders === null && <li className="px-5 py-4 text-sm text-zinc-500">Loading…</li>}
+            {senders === null && <li className="px-5 py-2.5 text-sm text-zinc-500">Loading…</li>}
+            {senders?.length === 0 && <li className="px-5 py-2.5 text-sm text-zinc-500">No account connected. Emails can’t be sent until one is.</li>}
             {senders?.map((x) => (
-              <li key={x.email} className="flex items-center gap-4 px-5 py-4">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-zinc-100"><Mail className="h-5 w-5 text-zinc-600" /></div>
-                <div className="min-w-0 flex-1">
-                  <div className="text-sm font-medium">{x.email}</div>
-                  <div className="text-xs text-zinc-500">Connected {dateTime(x.connected_at)}</div>
-                </div>
-                <label className="flex items-center gap-2 text-xs text-zinc-500">
-                  Name clients see
-                  <input className="h-9 w-56 rounded-lg border border-zinc-300 bg-white px-2.5 text-sm text-zinc-900 outline-none focus:border-zinc-900" value={names[x.email] ?? ''} placeholder={DEFAULT_FROM}
-                    onChange={(e) => setNames({ ...names, [x.email]: e.target.value })} onBlur={() => saveName(x.email)} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} />
-                </label>
-                <span className="w-10 text-xs text-emerald-600">{savedName === x.email ? 'Saved' : ''}</span>
-                <Button variant="secondary" disabled={busy} onClick={connect} title="Use when Google signed this account out">Reconnect</Button>
+              <li key={x.email} className="flex items-center gap-3 px-5 py-2.5">
+                <span className="text-sm font-medium">{x.email}</span>
+                <span className="text-xs text-zinc-500">connected {short(x.connected_at)}</span>
+                <span className="flex-1" />
+                {removing === x.email ? (
+                  <span className="flex items-center gap-3 text-sm">Remove this account?
+                    <button className="font-medium text-red-600 hover:underline" onClick={() => remove(x.email)}>Remove</button>
+                    <button className="text-zinc-600 hover:underline" onClick={() => setRemoving(null)}>Cancel</button></span>
+                ) : (
+                  <span className="flex items-center gap-3 text-sm">
+                    <button className="text-zinc-600 hover:underline disabled:opacity-50" disabled={busy} onClick={connect} title="Use when Google signed this account out">Reconnect</button>
+                    <span className="text-zinc-300">·</span>
+                    <button className="text-red-600 hover:underline" onClick={() => { setErr(null); setRemoving(x.email) }}>Remove</button>
+                  </span>
+                )}
               </li>
             ))}
-            {senders?.length === 0 && <li className="px-5 py-4 text-sm text-zinc-500">No account connected yet. Emails can’t be sent until one is.</li>}
-            <li className="px-5 py-3"><Button variant={senders?.length ? 'secondary' : 'primary'} disabled={busy} onClick={connect}><Plus />Connect another Gmail account</Button></li>
           </ul>
           {(result && GMAIL_MSG[result]) || err ? (
-            <div className="border-t border-zinc-100 px-5 py-3 text-sm">
+            <div className="border-t border-zinc-100 px-5 py-2.5 text-sm">
               {result && GMAIL_MSG[result] && <p className={GMAIL_MSG[result][1]}>{GMAIL_MSG[result][0]}</p>}
               {err && <p className="text-red-600">{err}</p>}
             </div>
@@ -109,21 +117,24 @@ function Senders() {
       </section>
 
       <section>
-        <SectionTitle>Who sends each email</SectionTitle>
-        <p className="-mt-1 mb-3 text-xs text-zinc-500">Changes apply to the next email sent.{saved === 'email_senders' && <span className="ml-2 text-emerald-600">Saved</span>}</p>
+        <div className="mb-2"><h2 className="text-sm font-semibold text-zinc-900">Who sends each email</h2>
+          <p className="text-xs text-zinc-500">Changes apply to the next email sent.{saved && <span className="ml-2 text-emerald-600">Saved</span>}</p></div>
         <Card>
           <table className="w-full text-sm">
-            <thead><tr className="border-b border-zinc-100 text-left text-xs text-zinc-500"><th className="px-5 py-2 font-medium">Email</th><th className="py-2 font-medium">When it goes out</th><th className="w-80 px-5 py-2 font-medium">Sent from</th></tr></thead>
+            <thead><tr className="border-b border-zinc-100 text-left text-xs text-zinc-500"><th className="px-5 py-2 font-medium">Email</th><th className="w-72 py-2 pr-3 font-medium">Sent from</th><th className="w-60 py-2 pr-5 font-medium">Name clients see</th></tr></thead>
             <tbody className="divide-y divide-zinc-100">
               {MAIL_KINDS.map(([kind, label, when]) => (
                 <tr key={kind}>
-                  <td className="px-5 py-3 font-medium">{label}</td>
-                  <td className="py-3 pr-4 text-zinc-600">{when}</td>
-                  <td className="px-5 py-3">
+                  <td className="px-5 py-3"><div className="font-medium">{label}</div><div className="text-xs text-zinc-500">{when}</div></td>
+                  <td className="py-3 pr-3">
                     <select className="h-9 w-full rounded-lg border border-zinc-300 bg-white px-2 text-sm outline-none focus:border-zinc-900" disabled={!vals || !senders?.length}
                       value={current(kind)} onChange={(e) => choose(kind, e.target.value)}>
                       {senders?.map((x) => <option key={x.email} value={x.email}>{x.email}</option>)}
                     </select>
+                  </td>
+                  <td className="py-3 pr-5">
+                    <input className="h-9 w-full rounded-lg border border-zinc-300 bg-white px-2.5 text-sm outline-none focus:border-zinc-900" disabled={!vals} value={names[kind] ?? ''} placeholder={DEFAULT_FROM}
+                      onChange={(e) => setNames({ ...names, [kind]: e.target.value })} onBlur={() => saveName(kind)} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} />
                   </td>
                 </tr>
               ))}

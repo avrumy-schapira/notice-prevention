@@ -465,7 +465,7 @@ function Rules() {
 }
 
 function General() {
-  const { vals, set, saved } = useAppSettings(['underpayment_rate', 'upcoming_range', 'group_months', 'moved_date_days'])
+  const { vals, set, saved } = useAppSettings(['underpayment_rate', 'upcoming_range', 'group_months', 'moved_date_days', 'bulk_email_min'])
   const v = vals ?? {}
   return (
     <Card>
@@ -483,6 +483,9 @@ function General() {
         </SRow>
         <SRow label="Group payments show" hint="How far ahead a group's Payments tab lists scheduled payments." saved={saved === 'group_months'}>
           next<NumBox value={v.group_months} onSave={(x) => set('group_months', x)} />months
+        </SRow>
+        <SRow label="Bulk Email tab" hint="Shows on groups with more than this many active clients with a return (1040, 1120, 1120-S, 1065, 1041; not Schedule C / E or 8825)." saved={saved === 'bulk_email_min'}>
+          more than<NumBox value={v.bulk_email_min} onSave={(x) => set('bulk_email_min', x)} />clients
         </SRow>
       </ul>
     </Card>

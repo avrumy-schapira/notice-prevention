@@ -100,15 +100,17 @@ Deno.serve(async (req) => {
     const items = (await kall("/WorkItems?$filter=contains(WorkType,'Tax:')")).filter((w: any) => !/amended|ptet/i.test((w.WorkTemplateTile ?? '') + ' ' + (w.Title ?? '')))
     // entity type: the latest tax work item of each client (any year, any status)
     const KTYPE: Record<string, string> = { '1065': '1065', '1040': '1040', '1120S (S-Corp)': '1120-S', '1120 (C corp)': '1120', '1041 (Trust)': '1041', '990 (Exempt)': '990', 'Schedule E': 'Schedule E', 'Schedule C': 'Schedule C', '8825': '8825' }
-    const latest = new Map<string, { t: string; d: string }>()
+    const latest = new Map<string, { t: string; d: string; w: any }>()
     for (const w of items) {
       const t = KTYPE[String(w.WorkType ?? '').replace(/^Tax:\s*/, '')]
       if (!t || !w.ClientKey) continue
       const d = String(w.DueDate ?? w.StartDate ?? '')
       const cur = latest.get(w.ClientKey)
-      if (!cur || d > cur.d) latest.set(w.ClientKey, { t, d })
+      if (!cur || d > cur.d) latest.set(w.ClientKey, { t, d, w })
     }
     const { data: typed } = await db.rpc('karbon_set_types', { p: Object.fromEntries([...latest].map(([k, v]) => [k, v.t])) })
+    // where each entity is up to in Karbon (its latest tax work item), for Bulk Email's "Not ready"
+    await db.rpc('karbon_set_status', { p: Object.fromEntries([...latest].map(([k, v]) => { const y = String(v.w.Title ?? '').match(/20\d\d/g); return [k, { year: y ? y[y.length - 1] : '', type: v.t, primary: v.w.PrimaryStatus ?? null, secondary: v.w.SecondaryStatus ?? null, title: v.w.Title ?? null }] })) })
     const { data: prev } = await db.from('karbon_work_items').select('karbon_key, stage, first_seen_at')
     const prevMap = new Map((prev ?? []).map((r) => [r.karbon_key, r]))
     const eIds: any[] = []

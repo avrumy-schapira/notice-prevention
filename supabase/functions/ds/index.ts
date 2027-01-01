@@ -329,7 +329,7 @@ async function redo(db: DB, filingId: string) {
 }
 
 // ---------- client signing ----------
-async function start(db: DB, token: string, who?: string) {
+async function start(db: DB, token: string, who?: string, back?: string) {
   const { data: l } = await db.from('client_links').select('filing_id, purpose, expires_at, cancelled_at, used_at, line_ids').eq('token', token).single()
   if (!l || l.purpose !== 'review') throw new Error('This link isn’t valid.')
   if (l.cancelled_at) throw new Error('This link is no longer active. Please call our office.')
@@ -351,7 +351,7 @@ async function start(db: DB, token: string, who?: string) {
   const s = open.find((x) => x.clientUserId === who) ?? open[0]
   if (!s) throw new Error('Everything is already signed. Thank you.')
   const v = await api(`/envelopes/${f.ds_envelope_id}/views/recipient`, { method: 'POST', body: JSON.stringify({
-    authenticationMethod: 'none', email: s.email, userName: s.name, clientUserId: s.clientUserId, recipientId: s.recipientId, returnUrl: `${SITE}/c/${token}?signed=1`,
+    authenticationMethod: 'none', email: s.email, userName: s.name, clientUserId: s.clientUserId, recipientId: s.recipientId, returnUrl: `${SITE}/c/${back && /^b_[0-9a-f]+$/.test(back) ? back : token}?signed=1`,
     frameAncestors: ['https://access.schapiracpa.com', 'https://notice-prevention.avrumy.workers.dev', 'https://apps.docusign.com'], messageOrigins: ['https://apps.docusign.com'] }) })
   return v.url as string
 }
@@ -374,7 +374,7 @@ Deno.serve(async (req) => {
       const { data: l } = await db.from('client_links').select('filing_id').eq('token', String(body.token)).maybeSingle()
       if (!l) return json({ error: 'Link not found' }, 404)
       if (body.action === 'start') {
-        try { return json({ url: await start(db, String(body.token), body.who), ik: IK }) }
+        try { return json({ url: await start(db, String(body.token), body.who, body.back ? String(body.back) : undefined), ik: IK }) }
         catch (e) { const m = String((e as Error).message); return json({ error: m.startsWith('DocuSign') ? 'Signing isn’t available right now. Please try again later or call our office.' : m }, 400) }
       }
       const status = await refresh(db, l.filing_id)

@@ -25,7 +25,7 @@ export type Entity = {
   karbon_url: string | null
   karbon_status?: string | null
   client_group_id?: string | null
-  client_groups: { id?: string; name: string } | null
+  client_groups: { id?: string; name: string; bulk_email?: boolean } | null
 }
 
 export type PaymentLine = {
@@ -54,6 +54,7 @@ export type PaymentLine = {
   manual_entry?: boolean
   sent_payment_date: string | null
   entered_in_ultratax_at: string | null
+  phone_confirmed_at?: string | null
   date_from_due: boolean
   reminder_sent_at: string | null
   confirmation_sent_at: string | null
@@ -86,11 +87,12 @@ export type Filing = {
   sign_error?: string | null
   client_links?: { created_at: string; expires_at: string; used_at: string | null; cancelled_at: string | null; purpose?: string; opened_at?: string | null; last_opened_at?: string | null; open_count?: number }[]
   sign_signers?: { name: string; signed_at: string | null }[] | null
+  bulk_separate?: boolean
 }
 
 export const FILING_SELECT =
-  'id, tax_year, stage, status, auto_emails, sign_signers, last_pull_at, email_sent_at, client_responded_at, final_pull_at, filed_at, states_filed, ultratax_entered_at, sign_status, signed_at, sign_error, sign_needed, ' +
-  'entities(id, name, client_id, return_type, assigned_preparer, karbon_url, client_group_id, client_groups(id, name)), ' +
+  'id, tax_year, stage, status, auto_emails, sign_signers, last_pull_at, email_sent_at, client_responded_at, final_pull_at, filed_at, states_filed, ultratax_entered_at, sign_status, signed_at, sign_error, sign_needed, bulk_separate, ' +
+  'entities(id, name, client_id, return_type, assigned_preparer, karbon_url, client_group_id, client_groups(id, name, bulk_email)), ' +
   'payment_lines(*), flags(status, check_code, payment_line_id, box), box_fix_requests(box, requested_at), client_links(created_at, expires_at, used_at, cancelled_at, purpose, opened_at, last_opened_at, open_count)'
 
 export const yearPath = (f: Pick<Filing, 'tax_year' | 'stage'> & { entities: { id: string } }) =>

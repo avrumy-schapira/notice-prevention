@@ -7,6 +7,7 @@ import { nameMatch } from '../lib/format'
 import { Tabs, useTab } from '../components/Tabs'
 import { PlansList } from '../components/Plans'
 import { UpcomingGroup } from '../components/UpcomingGroup'
+import { BulkEmail } from '../components/BulkEmail'
 
 type E = { id: string; name: string; return_type: string | null; karbon_type: string | null }
 const TABS = ['entities', 'payments', 'bulk'] as const
@@ -71,6 +72,7 @@ export function GroupPage() {
           )}
         </Card>
       ) : tab === 'bulk' && bulkTab ? (
+        <>
         <Card>
           <div className="flex items-center gap-4 px-5 py-4">
             <div className="min-w-0 flex-1">
@@ -85,6 +87,8 @@ export function GroupPage() {
             </button>
           </div>
         </Card>
+        {bulk && <div className="mt-8"><BulkEmail groupId={groupId!} groupName={name} ents={(ents ?? []).filter((e) => BULK_TYPES.includes(e.karbon_type ?? e.return_type ?? ''))} /></div>}
+        </>
       ) : (
         <div className="space-y-8">
           <UpcomingGroup entityIds={ids} />

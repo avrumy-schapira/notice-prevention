@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useParams } from 'react-router-dom'
 import { Check, FileSignature, Loader2 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
@@ -61,8 +61,11 @@ const Note = ({ title, children }: { title: string; children?: ReactNode }) => (
 const Choice = ({ on, onClick, children }: { on: boolean; onClick: () => void; children: ReactNode }) => (
   <button type="button" onClick={onClick} className={`h-11 flex-1 rounded-lg border text-sm font-medium ${on ? 'border-zinc-900 bg-zinc-900 text-white' : 'border-zinc-300 bg-white text-zinc-800 hover:bg-zinc-50'}`}>{children}</button>
 )
-export function ClientPage() {
-  const { token } = useParams()
+// embed: the bulk page shows one filing's payments (mode 'payments') or signs it (mode 'sign') with this same code
+export type Embed = { token: string; mode: 'payments' | 'sign'; back: string; register?: (fn: () => Promise<boolean>) => void; onDone?: () => void }
+export function ClientPage({ embed }: { embed?: Embed } = {}) {
+  const params = useParams()
+  const token = embed?.token ?? params.token
   const [d, setD] = useState<Data | null>(null)
   const [ans, setAns] = useState<Record<string, Answer>>({})
   const [paid, setPaid] = useState<Record<string, boolean>>({})
@@ -100,7 +103,7 @@ export function ClientPage() {
     setFocused(false); setSigning(false); setFinishing(true)
     if (ev === 'decline') setSignMsg('You declined to sign. If this was a mistake, please call our office.')
     else if (ev && ev !== 'signing_complete' && ev !== 'viewing_complete') setSignMsg('Signing wasn’t finished. You can start again when you’re ready.')
-    callDs({ action: 'returned', token }).catch(() => {}).then(() => Promise.all([load(), loadSigners()])).finally(() => setFinishing(false))
+    callDs({ action: 'returned', token }).catch(() => {}).then(() => Promise.all([load(), loadSigners()])).finally(() => { setFinishing(false); embed?.onDone?.() })
   }
   const loadDsJs = () => new Promise<void>((ok, bad) => {
     const w = window as unknown as { DocuSign?: unknown }
@@ -112,7 +115,7 @@ export function ClientPage() {
   const startSigning = async (who?: string) => {
     setSigning(true); setSignMsg(null)
     let r: { url: string; ik: string }
-    try { r = await callDs({ action: 'start', token, who }) } catch (e) { setSignMsg((e as Error).message); setSigning(false); return }
+    try { r = await callDs({ action: 'start', token, who, ...(embed ? { back: embed.back } : {}) }) } catch (e) { setSignMsg((e as Error).message); setSigning(false); return }
     try {
       await loadDsJs()
       type Signing = { on: (ev: string, fn: (e: { type?: string; sessionEndType?: string }) => void) => void; mount: (sel: string) => void }
@@ -134,13 +137,16 @@ export function ClientPage() {
   }
   useEffect(() => {
     const q = new URLSearchParams(window.location.search)
-    if (!q.get('signed')) return
+    if (embed || !q.get('signed')) return
     const ev = q.get('event')
     window.history.replaceState(null, '', window.location.pathname)
     setTab(2)
     afterSigning(ev ?? undefined)
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { load() }, [token]) // eslint-disable-line react-hooks/exhaustive-deps
+  // bulk page, Sign: DocuSign opens right away
+  const started = useRef(false)
+  useEffect(() => { if (embed?.mode === 'sign' && d && !started.current) { started.current = true; startSigning() } }, [d]) // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!d) return <Shell><div className="flex justify-center py-20 text-zinc-400"><Loader2 className="h-6 w-6 animate-spin" /></div></Shell>
   if (d.state === 'not_found') return <Note title="This link isn’t valid">Please check the link in your email, or call our office.</Note>
@@ -271,9 +277,9 @@ export function ClientPage() {
     setAns(next)
   }
 
-  const submit = async (all: 'confirm' | 'answers') => {
+  const submit = async (all: 'confirm' | 'answers'): Promise<boolean> => {
     setTried(true)
-    if (all === 'answers' && lines.some((l) => problem(ans[l.id]))) return
+    if (all === 'answers' && lines.some((l) => problem(ans[l.id]))) return false
     setBusy(true); setErr(null)
     const answers = lines.map((l) => {
       const a = all === 'confirm' ? undefined : ans[l.id]
@@ -283,9 +289,12 @@ export function ClientPage() {
     })
     const { error } = await supabase.rpc('portal_submit', { p_token: token, p_answers: answers })
     setBusy(false)
-    if (error) return setErr(error.message)
-    setDone(true); setEditing(null); setTab(2); load()
+    if (error) { setErr(error.message); return false }
+    setDone(true); setEditing(null); if (!embed) setTab(2); load()
+    return true
   }
+  // the bulk page's one button confirms every filing: it calls this filing's submit
+  embed?.register?.(() => submit('answers'))
   const bad = rows.filter((r) => problem(ans[r.ids[0]])).length
 
   // how a payment is paid, in a few words (after a change: the new way)
@@ -407,6 +416,20 @@ export function ClientPage() {
     )
   }
 
+  if (embed?.mode === 'payments') return (
+    <div>
+      <div className="divide-y divide-zinc-100">{rows.map((r) => row(r))}</div>
+      {tried && bad > 0 && <p className="mt-2 text-sm text-red-600">Please finish the new account details above.</p>}
+      {err && <p className="mt-2 text-sm text-red-600">{err}</p>}
+    </div>
+  )
+  if (embed?.mode === 'sign') return (
+    focused ? <div key="ds" id="ds-agreement" className="min-h-0 flex-1" style={{ minHeight: 520 }} />
+      : <div className="flex flex-1 flex-col items-center justify-center p-8 text-center text-sm text-zinc-600">
+          {signMsg ? <><p>{signMsg}</p><button onClick={() => embed.onDone?.()} className="mt-4 h-10 rounded-lg border border-zinc-300 px-4 font-medium text-zinc-800">Back to the list</button></>
+            : <><Loader2 className="h-6 w-6 animate-spin text-zinc-400" /><p className="mt-3">{finishing ? 'Saving your signature…' : 'Opening DocuSign…'}</p></>}
+        </div>
+  )
   return (
     <Shell wide>
       <h1 className="text-xl font-semibold">{d.client}</h1>

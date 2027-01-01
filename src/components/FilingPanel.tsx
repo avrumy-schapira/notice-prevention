@@ -13,6 +13,7 @@ import { Modal } from './Modal'
 import { OtherStates, type OtherState } from './OtherStates'
 import { ClientLink } from './ClientLink'
 import { SigningSection } from './SigningSection'
+import { Link } from 'react-router-dom'
 
 type Flag = { id: string; payment_line_id: string | null; check_code: string; message: string; status: string; preparer_name: string | null; approved_at: string | null; box: string | null; box_dept: string | null; box_kind: string | null }
 type Change = { field: string; from?: string | null; to?: string | null }
@@ -277,6 +278,15 @@ export function FilingPanel({ filingId }: { filingId: string }) {
     return !!t && new Date(t) < new Date(lastEnter)
   }
   const filed = f.status === 'filed'
+  // Bulk Email: the group sends review emails in batches (unless this filing was set to go separately)
+  const BULK_TYPES = ['1040', '1040-X', '1040-SR', '1120', '1120-S', '1065', '1041']
+  const inBulk = !!f.entities.client_groups?.bulk_email && !f.bulk_separate && BULK_TYPES.includes(f.entities.return_type ?? '')
+  const bulkReady = (() => { const p = progress(f); return p.list === 'before' && ['Prepare DocuSign', 'DocuSign not sent yet', 'Pulled'].includes(p.status) })()
+  const setBulkSeparate = async (on: boolean) => {
+    const { error } = await supabase.rpc('set_bulk_separate', { p_filing: filingId, p_on: on })
+    if (error) return alert(error.message)
+    load()
+  }
   // an extension: add / remove a DocuSign
   const setSignNeeded = async (on: boolean) => {
     if (!on && !confirm('Remove the DocuSign from this extension?')) return
@@ -387,13 +397,20 @@ export function FilingPanel({ filingId }: { filingId: string }) {
       {emailing && <EmailModal filingId={filingId} entityId={f.entities.id} stage={f.stage} signing={signs(f)} openFlags={open.length} signReady={['ready', 'signed'].includes(f.sign_status ?? '')} update={emailing === 'update'} onClose={() => setEmailing(false)} onSent={load} />}
       <Card>
         <div className="flex h-16 items-center justify-between border-b border-zinc-100 px-5">
-          <ProgressLabel p={progress(f)} wide />
+          {inBulk && !f.email_sent_at ? (
+            <div className="flex items-center gap-3 text-sm">
+              <span className="h-2 w-2 rounded-full bg-blue-500" />
+              <span className="font-medium text-zinc-900">In bulk email · {bulkReady ? 'ready, not sent yet' : 'not ready'}</span>
+              <Link to={`/clients/${f.entities.client_groups?.id}?tab=bulk`} className="text-xs text-zinc-600 underline">Open Bulk Email</Link>
+              <button onClick={() => setBulkSeparate(true)} className="text-xs text-zinc-600 underline">Send separately</button>
+            </div>
+          ) : <ProgressLabel p={progress(f)} wide />}
           {canEmail && (
             <div className="flex gap-2">
               {isAdmin && (finalDue
                 ? <Button disabled={!!active} onClick={() => pull('final_pull')}><Download />Final pull</Button>
                 : !filed && <Button disabled={!!active} onClick={() => pull('pull')}>{f.last_pull_at ? <RefreshCw /> : <Download />}{f.last_pull_at ? 'Update' : 'Pull'}</Button>)}
-              {!filed && (ch.length
+              {!filed && !(inBulk && !f.email_sent_at) && (ch.length
                 ? <Button disabled={!!noEmail} title={noEmail ?? ''} onClick={() => setEmailing('update')}><Mail />Send update</Button>
                 : <Button disabled={!!noEmail || dsNotReady} title={noEmail ?? (dsNotReady ? 'Prepare the DocuSign first (Signing section)' : '')} onClick={() => setEmailing('email')}><Mail />Email client</Button>)}
               {isAdmin && !filed && <Button disabled={!!active} onClick={openEntry}><Upload />Enter in UltraTax</Button>}
@@ -563,7 +580,9 @@ export function FilingPanel({ filingId }: { filingId: string }) {
 
       <ClientLink filingId={filingId} filed={filed} isAdmin={canEmail} refreshKey={log} onChanged={load} />
 
-      {signs(f) && <SigningSection filingId={filingId} signStatus={f.sign_status} signedAt={f.signed_at} signError={f.sign_error} canEdit={isAdmin && !filed}
+      {signs(f) && inBulk && !f.email_sent_at ? (
+        <section><SectionTitle>Signing</SectionTitle><Card><div className="flex items-center gap-3 px-4 py-3 text-sm"><span className="flex-1 text-zinc-600">DocuSign is prepared in the Bulk Email tab.</span><Link to={`/clients/${f.entities.client_groups?.id}?tab=bulk`} className="text-xs text-zinc-600 underline">Open Bulk Email</Link></div></Card></section>
+      ) : signs(f) && <SigningSection filingId={filingId} signStatus={f.sign_status} signedAt={f.signed_at} signError={f.sign_error} canEdit={isAdmin && !filed}
         onRemove={f.stage === 'extension' ? () => setSignNeeded(false) : undefined} onChanged={load} />}
       {/* an extension: no DocuSign unless the admin adds one */}
       {!signs(f) && isAdmin && !filed && !f.email_sent_at && (

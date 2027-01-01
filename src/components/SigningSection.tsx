@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { date } from '../lib/format'
 import { Button, Card, SectionTitle } from './ui'
@@ -21,8 +21,9 @@ const toWho = (r: PlanR) => ({ signers: r.signers, template: r.template?.name ??
 // Returns only. 1) upload the forms to sign; who signs (names from the work item, the client's email) and the template are automatic,
 // 2) Prepare: DocuSign's own screen opens with the forms, the signers and the template's boxes; check them and press Send
 // (the client gets nothing from DocuSign), 3) the review email can go out, 4) the client signs on the site.
-export function SigningSection({ filingId, onRemove, signStatus, signedAt, signError, canEdit, onChanged }: {
-  filingId: string; onRemove?: () => void; signStatus?: string; signedAt?: string | null; signError?: string | null; canEdit: boolean; onChanged?: () => void
+// suggestEmail (Bulk Email): the email of the group's last prepared DocuSign; when the signer's email differs, the edit opens with it filled in
+export function SigningSection({ filingId, onRemove, signStatus, signedAt, signError, canEdit, onChanged, suggestEmail }: {
+  filingId: string; onRemove?: () => void; signStatus?: string; signedAt?: string | null; signError?: string | null; canEdit: boolean; onChanged?: () => void; suggestEmail?: string | null
 }) {
   const [docs, setDocs] = useState<Doc[]>([])
   const [busy, setBusy] = useState<string | null>(null)
@@ -53,6 +54,13 @@ export function SigningSection({ filingId, onRemove, signStatus, signedAt, signE
     })()
   }, [filingId, locked, canEdit, signStatus])
 
+  const suggested = useRef(false)
+  useEffect(() => {
+    if (!suggestEmail || locked || !who || suggested.current) return
+    suggested.current = true
+    if ((who.signers[0]?.email ?? '').toLowerCase() !== suggestEmail.toLowerCase())
+      setEdit({ names: who.signers.length ? who.signers.map((p) => p.name) : [''], email: suggestEmail })
+  }, [suggestEmail, locked, who])
   const refresh = useCallback(async () => {
     try { await callDs({ action: 'status', filing_id: filingId }); onChanged?.() } catch (e) { setErr((e as Error).message) }
   }, [filingId, onChanged])

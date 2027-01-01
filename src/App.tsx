@@ -1,3 +1,4 @@
+import { BulkClientPage } from './pages/BulkClientPage'
 import { BrowserRouter, Navigate, Route, Routes, useParams } from 'react-router-dom'
 import { useEffect, useState } from 'react'
 import { AuthProvider, useAuth } from './lib/auth'
@@ -60,12 +61,18 @@ function DsPrepared() {
   return <div className="mx-auto max-w-md p-10 text-center text-sm text-zinc-700"><h1 className="mb-2 text-lg font-semibold text-zinc-900">Done in DocuSign</h1>You can close this window.</div>
 }
 
+// a bulk review link (token b_…) opens every filing of the batch
+function ClientLink() {
+  const { token } = useParams()
+  return token?.startsWith('b_') ? <BulkClientPage /> : <ClientPage />
+}
+
 export default function App() {
   return (
     <AuthProvider>
       <BrowserRouter basename={location.hostname === 'access.schapiracpa.com' ? '/review' : undefined}>
         <Routes>
-          <Route path="/c/:token" element={<ClientPage />} />
+          <Route path="/c/:token" element={<ClientLink />} />
           <Route path="/ds-prepared" element={<DsPrepared />} />
           <Route path="/ds-template-done" element={<div className="mx-auto max-w-md p-10 text-center text-sm text-zinc-700"><h1 className="mb-2 text-lg font-semibold text-zinc-900">Template saved</h1>You can close this tab and go back to the filing.</div>} />
           <Route path="/ds-consent" element={<div className="mx-auto max-w-md p-10 text-center text-sm text-zinc-700"><h1 className="mb-2 text-lg font-semibold text-zinc-900">DocuSign is connected</h1>You can close this page.</div>} />

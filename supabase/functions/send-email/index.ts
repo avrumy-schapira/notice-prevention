@@ -31,6 +31,11 @@ const changed = (l: Line) => l.sent_amount == null || Number(l.amount) !== Numbe
 function shell(inner: string) {
   return `<!doctype html><html><body style="margin:0;padding:0;"><div style="font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.6;color:#222222;">${inner}</div></body></html>`
 }
+// the review email (and the bulk review email): Georgia, like Mendel's own emails
+const GEORGIA = "Georgia,'Times New Roman',serif"
+function shellGeorgia(inner: string) {
+  return `<!doctype html><html><body style="margin:0;padding:0;"><div style="font-family:${GEORGIA};font-size:15px;line-height:1.6;color:#222222;">${inner}</div></body></html>`
+}
 const P = (inner: string) => `<p style="margin:0 0 18px 0;line-height:1.6;">${inner}</p>`
 // every other email (update, reminder, did it go through): the card layout
 function shellCard(inner: string) {
@@ -64,8 +69,9 @@ function cleanTable(head: string[], rows: string[][], amountCol = 1) {
   const al = (i: number) => (i === 0 ? 'left' : 'center')
   const th = head.map((h, i) => `<th align="${al(i)}" style="text-align:${al(i)};padding:10px 12px;font-weight:bold;white-space:nowrap;">${h}</th>`).join('')
   const tr = rows.map((r) => '<tr>' + r.map((c, i) => `<td align="${al(i)}" style="text-align:${al(i)};padding:12px;border-bottom:1px solid #e5e5e5;white-space:nowrap;">${i === amountCol ? `<b>${c}</b>` : c}</td>`).join('') + '</tr>').join('')
-  return `<table width="600" cellpadding="0" cellspacing="0" style="border-collapse:collapse;width:600px;max-width:100%;margin:0 0 22px 0;font-family:Arial,Helvetica,sans-serif;font-size:15px;"><tr style="background:#f2f2f2;">${th}</tr>${tr}</table>`
+  return `<table width="600" cellpadding="0" cellspacing="0" style="border-collapse:collapse;width:600px;max-width:100%;margin:0 0 22px 0;font-family:inherit;font-size:15px;"><tr style="background:#f2f2f2;">${th}</tr>${tr}</table>`
 }
+const btnG = (href: string, label: string) => `<p style="margin:4px 0 22px 0;"><a href="${href}" style="display:inline-block;background:#18181b;color:#ffffff;padding:11px 22px;border-radius:6px;text-decoration:none;font-family:${GEORGIA};font-size:15px;font-weight:bold;">${label}</a></p>`
 const btn = (href: string, label: string) => `<p style="margin:4px 0 22px 0;"><a href="${href}" style="display:inline-block;background:#18181b;color:#ffffff;padding:11px 22px;border-radius:6px;text-decoration:none;font-family:Arial,Helvetica,sans-serif;font-size:15px;font-weight:bold;">${label}</a></p>`
 const TD = 'padding:6px 14px 6px 0;border-bottom:1px solid #e5e5e5;vertical-align:top;'
 
@@ -192,7 +198,7 @@ function build(kind: string, tpl: Tpl, client: string, year: number, stage: stri
   // a return: the client confirms the payments and signs on the same page
   const signToo = signing && kind === 'review'
   const label = kind === 'paid_check' ? 'Confirm payments' : kind === 'update' ? 'Review the update' : signToo ? 'Confirm Payments & Sign' : 'Review your payments'
-  blocks.button = kind === 'reminder' ? { html: '', text: '' } : { html: plain ? btn(link, label) : buttonCard(link, kind === 'paid_check' ? 'Confirm payments' : signToo ? 'Confirm Payments & Sign' : 'Review update'), text: `${label}: ${link}` }
+  blocks.button = kind === 'reminder' ? { html: '', text: '' } : { html: plain ? (kind === 'review' ? btnG : btn)(link, label) : buttonCard(link, kind === 'paid_check' ? 'Confirm payments' : signToo ? 'Confirm Payments & Sign' : 'Review update'), text: `${label}: ${link}` }
   // the copy to everyone but the signer: no button, just who has it
   if (copyFor) blocks.button = { html: P(`<i>This is a copy. The link to review and confirm was sent to ${esc(copyFor)}.</i>`), text: `This is a copy. The link to review and confirm was sent to ${copyFor}.` }
   // return only: the signer is asked to complete it within 2 days; the copy (people who don't sign) only gets the portal line
@@ -223,7 +229,7 @@ function build(kind: string, tpl: Tpl, client: string, year: number, stage: stri
     htmlParts.push(plain ? (signOff ? `<p style="margin:36px 0 0 0;line-height:1.6;">${esc(inline(p)).replace(/\n/g, '<br>')}</p>` : P(esc(inline(p)).replace(/\n/g, '<br>'))) : `<p style="margin:0 0 16px 0;">${esc(inline(p)).replace(/\n/g, '<br>')}</p>`)
     textParts.push(inline(p))
   }
-  return { subject: inline(tpl.subject), html: (plain ? shell : shellCard)(htmlParts.join('\n')), text: textParts.join('\n\n'), lines: due }
+  return { subject: inline(tpl.subject), html: (plain ? (kind === 'review' ? shellGeorgia : shell) : shellCard)(htmlParts.join('\n')), text: textParts.join('\n\n'), lines: due }
 }
 
 // the update email: one informational line, no button (sending it counts as the client being told)
@@ -339,6 +345,142 @@ async function runAuto(db: DB) {
     }
   }
   return { done: out, estimates: await runEstimates(db, isOn) }
+}
+
+
+// ---------- bulk review email: a client group's filings in one email, one link ----------
+const RETURN_TYPES = ['1040', '1040-X', '1040-SR', '1120', '1120-S', '1065', '1041']
+type BulkBody = { group_id: string; filing_ids: string[]; to?: string[]; cc?: string[]; pdf?: { name: string; base64: string }; preview?: boolean; test?: boolean }
+async function bulkReview(db: DB, uid: string, body: BulkBody) {
+  const to = (body.to ?? []).map((x) => x.trim().toLowerCase()).filter((x) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x))
+  const cc = (body.cc ?? []).map((x) => x.trim().toLowerCase()).filter((x) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x) && !to.includes(x))
+  if (!to.length) return { error: 'Enter the email to send to.' }
+  if (!body.filing_ids?.length) return { error: 'Pick at least one.' }
+  const { data: g } = await db.from('client_groups').select('id, name').eq('id', body.group_id).single()
+  if (!g) return { error: 'Group not found.' }
+  const { data: fs } = await db.from('filings').select('id, tax_year, stage, status, entity_id, sign_status, signers, sign_needed, last_pull_at, bulk_separate, entities(name, client_group_id)').in('id', body.filing_ids)
+  const rows = (fs ?? []) as unknown as { id: string; tax_year: number; stage: string; status: string; entity_id: string; sign_status: string | null; signers: { name?: string; email?: string }[] | null; sign_needed: boolean | null; last_pull_at: string | null; bulk_separate: boolean; entities: { name: string; client_group_id: string } }[]
+  if (rows.length !== body.filing_ids.length) return { error: 'A filing was not found.' }
+  const { data: sentAlready } = await db.from('bulk_batch_filings').select('filing_id, bulk_batches!inner(cancelled_at)').in('filing_id', body.filing_ids).is('bulk_batches.cancelled_at', null)
+  let signerName: string | null = null
+  for (const f of rows) {
+    const n = f.entities.name
+    if (f.entities.client_group_id !== g.id) return { error: `${n} is not in this group.` }
+    if (f.bulk_separate) return { error: `${n} is set to be sent separately.` }
+    if (f.status === 'filed') return { error: `${n} was already filed.` }
+    if ((sentAlready ?? []).some((x) => x.filing_id === f.id)) return { error: `${n} was already sent in a batch.` }
+    if (!f.last_pull_at) return { error: `${n}: pull from UltraTax first.` }
+    const { count } = await db.from('flags').select('id', { count: 'exact', head: true }).eq('filing_id', f.id).eq('status', 'open')
+    if ((count ?? 0) > 0) return { error: `${n}: clear the open checks first.` }
+    const signs = f.stage === 'return' || !!f.sign_needed
+    if (signs) {
+      if (f.sign_status !== 'ready') return { error: `${n}: prepare the DocuSign first.` }
+      const em = String(f.signers?.[0]?.email ?? '').trim().toLowerCase()
+      if (em !== to[0]) return { error: `${n}: the DocuSign is for ${em || 'another email'}, not ${to[0]}.` }
+      signerName ??= f.signers?.[0]?.name ?? null
+    }
+  }
+  // the subject: how many of the group's active clients with a return are in this batch
+  const { data: ents } = await db.from('entities').select('return_type, karbon_type, karbon_status').eq('client_group_id', g.id)
+  const total = ((ents ?? []) as { return_type: string | null; karbon_type: string | null; karbon_status: string | null }[])
+    .filter((e) => !['Inactive', 'Internal'].includes(e.karbon_status ?? '') && RETURN_TYPES.includes(e.karbon_type ?? e.return_type ?? '')).length
+  const year = Math.max(...rows.map((f) => f.tax_year))
+  const allExt = rows.every((f) => f.stage === 'extension'), anyExt = rows.some((f) => f.stage === 'extension')
+  const anySign = rows.some((f) => f.stage === 'return' || !!f.sign_needed)
+  const what = allExt ? 'tax extensions' : anyExt ? 'tax returns and extensions' : 'tax returns'
+  const subject = (body.test ? '[TEST] ' : '') + `${year} ${allExt ? 'Tax Extensions' : 'Tax Returns'} for ${g.name} (${rows.length}/${Math.max(total, rows.length)})`
+  const names = rows.map((f) => f.entities.name).sort()
+  const who = signerName || g.name
+  const link = (t: string) => `${SITE}/c/${t}`
+  const label = anySign ? 'Confirm Payments & Sign' : 'Review your payments'
+  const make = (href: string) => {
+    const paras = [
+      P(`Dear ${esc(who)},`),
+      P(`The following ${year} ${what} are ready to be filed:`),
+      P(names.map(esc).join('<br>')),
+      P('The payments are in the attached summary. Before we file, please review them and make sure we have the correct information on file:'),
+      btnG(href, label),
+      P('If anything has changed, you can update the bank account or payment method on that page.'),
+      ...(anySign ? [P(`<b>Please make sure to complete it within the next 2 days so we can file your ${allExt ? 'extensions' : 'returns'}.</b>`)] : []),
+      ...(anyExt && allExt ? [] : [P('A copy of each return will be available on our portal for your records.')]),
+      P('It is our pleasure to serve you, and please do not hesitate to contact us if you have any questions.'),
+      '<p style="margin:36px 0 0 0;line-height:1.6;">Sincerely,<br>Mendel Schapira, CPA</p>',
+    ]
+    const text = [`Dear ${who},`, `The following ${year} ${what} are ready to be filed:`, names.join('\n'),
+      'The payments are in the attached summary. Before we file, please review them and make sure we have the correct information on file:',
+      `${label}: ${href}`, 'If anything has changed, you can update the bank account or payment method on that page.',
+      ...(anySign ? [`Please make sure to complete it within the next 2 days so we can file your ${allExt ? 'extensions' : 'returns'}.`] : []),
+      ...(allExt ? [] : ['A copy of each return will be available on our portal for your records.']),
+      'It is our pleasure to serve you, and please do not hesitate to contact us if you have any questions.', 'Sincerely,\nMendel Schapira, CPA'].join('\n\n')
+    return { html: shellGeorgia(paras.join('\n')), text }
+  }
+  if (body.preview) return { ok: true, subject, html: make(link('preview')).html }
+  if (!body.pdf?.base64) return { error: 'The payments summary is missing.' }
+
+  const { data: ld } = await db.rpc('app_int', { p_key: 'client_link_days', p_default: 30 })
+  const expires = new Date(Date.now() + (Number(ld) || 30) * 864e5).toISOString()
+  const { data: b, error: be } = await db.from('bulk_batches').insert({ group_id: g.id, signer_name: who, sent_to: to, cc, subject, sent_by: uid, expires_at: expires, test: !!body.test }).select('id, token').single()
+  if (be) throw be
+  const now = new Date().toISOString()
+  const plans: { f: typeof rows[number]; lines: Line[]; open: string[] }[] = []
+  for (const f of rows) {
+    const { data: ls } = await db.from('payment_lines').select(LINE_COLS + ', phone_confirmed_at').eq('filing_id', f.id)
+    const { data: dueDate } = await db.rpc('filing_due_date', { p_filing: f.id })
+    const lines = ((ls ?? []) as unknown as (Line & { phone_confirmed_at: string | null })[]).map((l) =>
+      l.efw_on_requested_at && l.direction === 'due' && l.method !== 'efw' ? { ...l, method: 'efw', payment_date: l.payment_date ?? l.sent_payment_date ?? (dueDate as string) } : l)
+    const open = lines.filter((l) => !(l as { phone_confirmed_at: string | null }).phone_confirmed_at).map((l) => l.id)
+    plans.push({ f, lines, open })
+  }
+  for (const x of plans) {
+    const t = await newLink(db, x.f.id, 'review', !!body.test, x.lines.length ? x.open : null)
+    // nothing left for the client to confirm (no payments, or all confirmed by phone): the link goes straight to signing
+    if (!x.open.length) await db.from('client_links').update({ used_at: now }).eq('token', t)
+    await db.from('bulk_batch_filings').insert({ batch_id: b.id, filing_id: x.f.id, link_token: t })
+  }
+  const s = await gmailSend(db, 'review', [to[0]], subject, make(link(b.token)).html, make(link(b.token)).text,
+    [{ name: body.pdf.name, type: 'application/pdf', base64: body.pdf.base64 }], { cc: [...to.slice(1), ...cc] })
+  await db.from('bulk_batches').update({ sender: s.sender, gmail_id: s.gmailId, thread_id: s.threadId, message_id: s.messageId }).eq('id', b.id)
+  for (const x of plans) {
+    const { f, lines, open } = x
+    for (const l of lines) await db.from('payment_lines').update({ sent_amount: l.amount, sent_method: l.method, sent_bank_last4: l.bank_last4, sent_payment_date: l.payment_date,
+      ...(open.includes(l.id) ? { response: 'waiting', responded_at: null, new_method: null, new_bank_id: null, new_routing_enc: null, new_account_enc: null, new_account_type: null, new_last4: null } : {}) }).eq('id', l.id)
+    const answered = !open.length
+    await db.from('filings').update({ email_sent_at: now, email_sent_by: uid, client_responded_at: answered ? now : null, status: answered ? 'client_confirmed' : 'emailed_waiting' }).eq('id', f.id)
+    if (answered) await db.rpc('sync_bank_state', { p_filing: f.id })
+    await db.from('email_log').insert({ filing_id: f.id, kind: 'bulk_review', sent_to: [...to, ...cc], subject, sender: s.sender, sent_by: uid, gmail_id: s.gmailId, thread_id: s.threadId, message_id: s.messageId, test: !!body.test })
+    await db.from('activity_log').insert({ filing_id: f.id, entity_id: f.entity_id, actor: uid, action: 'email_sent', details: { bulk: b.id, to: to[0], ...(to.length > 1 || cc.length ? { cc: [...to.slice(1), ...cc].join(', ') } : {}), from: s.sender, test: !!body.test } })
+    if (!body.test) for (const e of to) await db.from('email_recipients').upsert({ entity_id: f.entity_id, email: e }, { onConflict: 'entity_id,email', ignoreDuplicates: true })
+  }
+  return { ok: true, batch: b.id, subject, to: to[0], link: link(b.token) }
+}
+// a batch's link: resend (same link, same thread), renew (30 more days, opens it again), cancel
+async function bulkLink(db: DB, uid: string, body: { batch_id: number; action: 'resend' | 'renew' | 'cancel' }) {
+  const { data: b } = await db.from('bulk_batches').select('*').eq('id', body.batch_id).single()
+  if (!b) return { error: 'Batch not found.' }
+  const { data: xs } = await db.from('bulk_batch_filings').select('filing_id, link_token').eq('batch_id', b.id)
+  const tokens = (xs ?? []).map((x) => x.link_token).filter(Boolean) as string[]
+  if (body.action === 'cancel') {
+    const now = new Date().toISOString()
+    await db.from('bulk_batches').update({ cancelled_at: now }).eq('id', b.id)
+    await db.from('client_links').update({ cancelled_at: now, cancelled_by: uid }).in('token', tokens).is('used_at', null)
+    for (const x of xs ?? []) await db.from('activity_log').insert({ filing_id: x.filing_id, actor: uid, action: 'link_cancelled', details: { bulk: b.id } })
+    return { ok: true }
+  }
+  let until = b.expires_at as string
+  if (body.action === 'renew') {
+    const { data: ld } = await db.rpc('app_int', { p_key: 'client_link_days', p_default: 30 })
+    until = new Date(Date.now() + (Number(ld) || 30) * 864e5).toISOString()
+    await db.from('bulk_batches').update({ expires_at: until, cancelled_at: null }).eq('id', b.id)
+    await db.from('client_links').update({ expires_at: until, cancelled_at: null, cancelled_by: null }).in('token', tokens)
+  } else if (b.cancelled_at || new Date(b.expires_at) <= new Date()) return { error: 'This link is not open. Use Renew.' }
+  const untilTxt = new Date(until).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'America/New_York' })
+  const href = `${SITE}/c/${b.token}`
+  const html = shellGeorgia(P('Here is your link again.') + btnG(href, 'Confirm Payments & Sign') + `<p style="margin:0;color:#555555;">This link works until ${untilTxt}.</p>`)
+  const text = `Here is your link again.\n\nConfirm Payments & Sign: ${href}\n\nThis link works until ${untilTxt}.`
+  const subject = 'Re: ' + String(b.subject ?? '').replace(/^(Re: )+/, '')
+  const s = await gmailSend(db, 'link_resend', [b.sent_to[0]], subject, html, text, [], { cc: [...b.sent_to.slice(1), ...(b.cc ?? [])], threadId: b.thread_id ?? b.gmail_id, inReplyTo: b.message_id })
+  for (const x of xs ?? []) await db.from('activity_log').insert({ filing_id: x.filing_id, actor: uid, action: body.action === 'renew' ? 'link_renewed' : 'link_resent', details: { bulk: b.id, from: s.sender } })
+  return { ok: true }
 }
 
 // ---------- estimated payment plans ----------
@@ -566,6 +708,8 @@ Deno.serve(async (req) => {
     // the plan email: anyone at the firm; every other client email: the admin, owner and managers
     if (body.kind === 'plan_report') { const r = await planReport(db, u.user.id, body); return json(r) }
     if (role !== 'admin' && role !== 'manager') return json({ error: 'Only the admin and managers can send client emails.' }, 403)
+    if (body.kind === 'bulk_review') return json(await bulkReview(db, u.user.id, body))
+    if (body.kind === 'bulk_link') return json(await bulkLink(db, u.user.id, body))
     // Resend / Renew a client link: the same link again, as a reply in the same thread, to the same people.
     // Renew also opens it again (expired or cancelled) for 30 more days.
     if (body.kind === 'resend') {

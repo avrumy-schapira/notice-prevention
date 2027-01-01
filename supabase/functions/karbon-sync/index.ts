@@ -50,7 +50,7 @@ Deno.serve(async (req) => {
   const body = await req.json().catch(() => ({}))
   try {
     // Read-only look at a Karbon list (used to map fields)
-    if (typeof body.probePath === 'string' && /^\/(WorkItems|Users|WorkTypes|TenantSettings)/.test(body.probePath)) return json(await kget(body.probePath))
+    if (typeof body.probePath === 'string' && /^\/(WorkItems|Users|WorkTypes|TenantSettings|Organizations|Contacts|ClientGroups)/.test(body.probePath)) return json(await kget(body.probePath))
 
     const started = Date.now()
     const [groups, contacts, orgs] = await Promise.all([kall('/ClientGroups'), kall('/Contacts'), kall('/Organizations')])
@@ -98,6 +98,17 @@ Deno.serve(async (req) => {
     const EXT = ['Ext - Send to Client', 'Send Ext to Client', 'Ext-Waiting for Signature', 'Extension- Awaiting Sig.', 'Extension - Ready to File', 'File Extension', 'Ext - Waiting for IRS', 'Ext-Waiting for Conf', 'Ext - Rejected']
     const RTN = ['Send Return to Client', 'Send Rtn to Client', 'Rtn - Waiting for Sig', 'Waiting for Client Sig', 'Obtain Return Filing Auth', 'Send Docusign', 'File Return', 'Rtn- Waiting for IRS', 'Send Confirmation', 'Send Conf to client', 'Waiting for confirmation']
     const items = (await kall("/WorkItems?$filter=contains(WorkType,'Tax:')")).filter((w: any) => !/amended|ptet/i.test((w.WorkTemplateTile ?? '') + ' ' + (w.Title ?? '')))
+    // entity type: the latest tax work item of each client (any year, any status)
+    const KTYPE: Record<string, string> = { '1065': '1065', '1040': '1040', '1120S (S-Corp)': '1120-S', '1120 (C corp)': '1120', '1041 (Trust)': '1041', '990 (Exempt)': '990', 'Schedule E': 'Schedule E', 'Schedule C': 'Schedule C', '8825': '8825' }
+    const latest = new Map<string, { t: string; d: string }>()
+    for (const w of items) {
+      const t = KTYPE[String(w.WorkType ?? '').replace(/^Tax:\s*/, '')]
+      if (!t || !w.ClientKey) continue
+      const d = String(w.DueDate ?? w.StartDate ?? '')
+      const cur = latest.get(w.ClientKey)
+      if (!cur || d > cur.d) latest.set(w.ClientKey, { t, d })
+    }
+    const { data: typed } = await db.rpc('karbon_set_types', { p: Object.fromEntries([...latest].map(([k, v]) => [k, v.t])) })
     const { data: prev } = await db.from('karbon_work_items').select('karbon_key, stage, first_seen_at')
     const prevMap = new Map((prev ?? []).map((r) => [r.karbon_key, r]))
     const eIds: any[] = []
@@ -127,7 +138,7 @@ Deno.serve(async (req) => {
     }
     const work = wRows.length
 
-    const result = { groups: full.length, entities: rows.length, work, seconds: Math.round((Date.now() - started) / 1000) }
+    const result = { groups: full.length, entities: rows.length, work, typed: typed ?? 0, seconds: Math.round((Date.now() - started) / 1000) }
     await db.from('activity_log').insert({ action: 'karbon_sync', details: result })
     return json({ ok: true, ...result })
   } catch (e) {
